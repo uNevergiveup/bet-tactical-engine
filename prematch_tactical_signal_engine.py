@@ -19,6 +19,20 @@ from prematch_pattern_engine import source_sides
 from prematch_opportunity_scanner import norm,match_identity,validate_snapshot,parse_line
 from prematch_tactical_history import LocalHistoryCache
 from market_quality_gate import market_kind, is_period, is_player_market
+from prematch_tactical_report_renderer import (
+    enrich_series_denominators,
+    build_window_slice,
+    build_period_and_support_metrics,
+    enrich_observations_from_raw,
+    build_coach_regime_summary,
+    enrich_signal_diagnostics,
+    build_matchup_cross_matrix,
+    build_tactical_scenarios,
+    build_pattern_library_diagnostics,
+    build_matchup_diagnostics,
+    render_research_profiles_md,
+    render_pattern_library_summary_md,
+)
 
 VERSION='2.0-descriptive-tactical-signals'
 METRICS=('goals','corners','shots','on_target','fouls','yellow','offsides','xg')
@@ -57,19 +71,20 @@ def summarize_series(records,metric,kind,venue):
         loo=[mean(values[:i]+values[i+1:]) for i in range(len(values))]
     requested_coverage=round(100*len(valid)/len(detailed_records),2) if detailed_records else None
     effective_coverage=round(100*len(valid)/all_n,2) if all_n else None
-    return {**summary,'history_n':all_n,'history_not_detailed_n':all_n-len(detailed_records),'expected_n':len(detailed_records),'missing_n':len(detailed_records)-len(valid),
-            # Backwards-compatible alias: it always meant coverage within details requested.
-            'coverage_pct':requested_coverage,
-            'historical_matches_available':all_n,
-            'historical_matches_detailed':len(detailed_records),
-            'historical_matches_not_detailed':all_n-len(detailed_records),
-            'metric_observations_valid':len(valid),
-            'metric_observations_missing':len(detailed_records)-len(valid),
-            'requested_data_coverage_pct':requested_coverage,
-            'historical_effective_coverage_pct':effective_coverage,
-            'venue':stats(venue_values),'recent':recent,'previous':previous,'trend_relative':trend,
-            'leave_one_out_mean_range':[round(min(loo),4),round(max(loo),4)] if loo else None,
-            'fixture_ids':[r['fixture_id'] for r,_ in valid]}
+    base={**summary,'history_n':all_n,'history_not_detailed_n':all_n-len(detailed_records),'expected_n':len(detailed_records),'missing_n':len(detailed_records)-len(valid),
+          # Backwards-compatible alias: it always meant coverage within details requested.
+          'coverage_pct':requested_coverage,
+          'historical_matches_available':all_n,
+          'historical_matches_detailed':len(detailed_records),
+          'historical_matches_not_detailed':all_n-len(detailed_records),
+          'metric_observations_valid':len(valid),
+          'metric_observations_missing':len(detailed_records)-len(valid),
+          'requested_data_coverage_pct':requested_coverage,
+          'historical_effective_coverage_pct':effective_coverage,
+          'venue':stats(venue_values),'recent':recent,'previous':previous,'trend_relative':trend,
+          'leave_one_out_mean_range':[round(min(loo),4),round(max(loo),4)] if loo else None,
+          'fixture_ids':[r['fixture_id'] for r,_ in valid]}
+    return enrich_series_denominators(base,records,detailed_records,valid,venue,metric)
 
 
 def profile_evidence(path,fixture,asof):
@@ -118,6 +133,9 @@ def aggregate_series(fixture,side,metric,kind):
     requested_coverage=round(100*n/detailed,2) if detailed else None
     effective_coverage=round(100*n/available,2) if available else None
     return {'n':n,'mean':avg,'cv':cv,'expected_n':detailed,'missing_n':detailed-n,
+            'zero_n':None,'positive_n':None,'metric_observations_zero':None,'metric_observations_positive':None,
+            'unobserved_total_n':available-n,'zero_fixture_ids':[],'missing_fixture_ids':[],'not_detailed_fixture_ids':[],
+            'denominator_rule':'AGGREGATED_PRESELECTION',
             'coverage_pct':requested_coverage,
             'history_n':available,'history_not_detailed_n':available-detailed,
             'historical_matches_available':available,'historical_matches_detailed':detailed,
@@ -211,13 +229,14 @@ def build_signal(fixture,side,metric,observations,profiles):
                 if denom:corr=sum((x-ma)*(y-mb) for x,y in pairs)/denom
             volume.append({'metric':support,'paired_n':len(pairs),'pearson_descriptive':round(corr,4) if corr is not None else None,
                            'limitation':'ASSOCIATION_NOT_PRESSING_OR_CAUSATION'})
-    return {'volume_associations':volume,'signal_id':f'{fixture["fixture_id"]}:{side}:{metric}','metric':metric,'family':FAMILY[metric],
-            'team_side':side,'team_id':fixture.get(side+'_id'),'status':status,'priority_score':round(score,2),
-            'components':parts,'own':own,'opponent_conceded':conceded,'source_mode':source,
-            'contradictions':contradictions,'profile_claim_ids':[p['claim_id'] for p in relevant],
-            'confidence_level':'MODERATE_DESCRIPTIVE' if status=='SUPPORTED_DESCRIPTIVE_SIGNAL' and n>=10 and source=='FIXTURE_OBSERVATIONS' else 'LIMITED_DESCRIPTIVE',
-            'hypothesis':f'Investigar la distribución de {metric} de {fixture[side]} confrontando producción propia y concesión rival; mecanismo táctico no confirmado.',
-            'limitations':caveats,'market_status':'PENDIENTE_MERCADO','markets':[]}
+    sig={'volume_associations':volume,'signal_id':f'{fixture["fixture_id"]}:{side}:{metric}','metric':metric,'family':FAMILY[metric],
+         'team_side':side,'team_id':fixture.get(side+'_id'),'status':status,'priority_score':round(score,2),
+         'components':parts,'own':own,'opponent_conceded':conceded,'source_mode':source,
+         'contradictions':contradictions,'profile_claim_ids':[p['claim_id'] for p in relevant],
+         'confidence_level':'MODERATE_DESCRIPTIVE' if status=='SUPPORTED_DESCRIPTIVE_SIGNAL' and n>=10 and source=='FIXTURE_OBSERVATIONS' else 'LIMITED_DESCRIPTIVE',
+         'hypothesis':f'Investigar la distribución de {metric} de {fixture[side]} confrontando producción propia y concesión rival; mecanismo táctico no confirmado.',
+         'limitations':caveats,'market_status':'PENDIENTE_MERCADO','markets':[]}
+    return enrich_signal_diagnostics(sig,fixture)
 
 
 def classify_market(market,fixture):
@@ -597,7 +616,7 @@ def run_engine(preselection,pattern,out,root=None,preflights=(),scanner=None,pro
 def research_profiles(preselection, output, asof, interpretation=None, contexts=(), retrospective=True, library=None):
     """Offline research using verified histories; immutable, resumable artifacts."""
     from datetime import timedelta
-    from prematch_tactical_history import longitudinal_profile,contextual_segments,evolve_tactical_library
+    from prematch_tactical_history import longitudinal_profile,contextual_segments,evolve_tactical_library,tactical_rule_value
     from prematch_predictive_evidence_ranking_v1 import write_once
     def persist(path,value):
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -618,6 +637,8 @@ def research_profiles(preselection, output, asof, interpretation=None, contexts=
     started=time.perf_counter()
     library=Path(library) if library else Path(output)/'pattern_library'
     source=Path(preselection);pre=t.read(source);source_hash=t.sha(source);teams={};matches=[];ledger=[];sources=[];context_map={}
+    cache_root=next((p for p in [source.resolve(),*source.resolve().parents] if (p/'outputs/data/cache/preselect_api').is_dir()),None)
+    local_cache=LocalHistoryCache(cache_root,when) if cache_root else None
     if t.dt(pre.get('generated_at_utc')) and t.dt(pre['generated_at_utc'])>when:raise ValueError('RESEARCH_SOURCE_AFTER_ASOF')
     for path in contexts:
         path=Path(path);d=t.read(path);stamp=t.dt(d.get('generated_at'))
@@ -658,9 +679,12 @@ def research_profiles(preselection, output, asof, interpretation=None, contexts=
                     own=block(f[side+'_id']);con=block(r['teams'][opp]['id']);own['goals']=r['goals'].get(owner);con['goals']=r['goals'].get(opp)
                     new={'fixture_id':r['fixture']['id'],'team_id':f[side+'_id'],'opponent_id':r['teams'][opp]['id'],'kickoff_utc':r['fixture']['date'],'league_id':r['league']['id'],'season':r['league']['season'],'venue':'HOME' if home else 'AWAY','status':'FT','statistics_requested':True,'own':own,'conceded':con}
                     lineups=[l for l in r.get('lineups',[]) if l.get('team',{}).get('id')==f[side+'_id']]
-                    if len(lineups)==1:new.update(formation=lineups[0].get('formation'),coach_id=(lineups[0].get('coach') or {}).get('id') or None)
+                    if len(lineups)==1:
+                        coach=lineups[0].get('coach') or {};cid=coach.get('id');cname=coach.get('name')
+                        new.update(formation=lineups[0].get('formation'),coach_id=cid if isinstance(cid,int) and not isinstance(cid,bool) else None)
+                        if cname:new['coach_name']=cname
                     observations[side]=[x for x in observations[side] if x['fixture_id']!=new['fixture_id']]+[new]
-        f['analysis_cutoff_utc']=when.isoformat();f['statistical_observations']=observations;profiles=[]
+        f['analysis_cutoff_utc']=when.isoformat();f['statistical_observations']=observations;profiles=[];side_profiles={}
         for side in ('home','away'):
             rows=sorted(observations[side],key=lambda r:str(r.get('kickoff_utc','')),reverse=True)
             rows=[r for r in rows if t.dt(r.get('kickoff_utc')) and t.dt(r['kickoff_utc'])<when and r.get('team_id')==f[side+'_id'] and r.get('status')=='FT' and r['fixture_id']!=f['fixture_id']]
@@ -683,27 +707,55 @@ def research_profiles(preselection, output, asof, interpretation=None, contexts=
             for cached in sorted(old_datasets,key=lambda x:x['observed_at']):
                 for raw in cached.get('raw_rows',[]):
                     if raw['fixture']['id']!=f['fixture_id'] and t.dt(raw['fixture']['date'])<when:raw_history[raw['fixture']['id']]=raw
+            if local_cache:
+                for r in rows:
+                    fid=r['fixture_id']
+                    if fid in local_cache.records and fid not in raw_history:
+                        _,raw,_=local_cache.records[fid]
+                        pair=raw.get('teams') or {};ids={pair.get('home',{}).get('id'),pair.get('away',{}).get('id')}
+                        if ids=={r.get('team_id'),r.get('opponent_id')} and t.dt(raw.get('fixture',{}).get('date'))==t.dt(r.get('kickoff_utc')):
+                            raw_history[fid]=raw
             for raw in raw_by_team.get(side,[]):raw_history[raw['fixture']['id']]=raw
-            raw_by_team[side]=list(raw_history.values())
+            raw_by_team[side]=sorted(raw_history.values(),key=lambda r:r['fixture']['id'])
+            enrich_observations_from_raw(rows,raw_by_team[side],f[side+'_id'])
+            observations[side]=rows
             dataset={'team_id':f[side+'_id'],'season':f['season'],'observed_at':when.isoformat(),'observations':rows,'raw_rows':raw_by_team[side]}
 
             dataset_key=hashlib.sha256(json.dumps(dataset,sort_keys=True).encode()).hexdigest()
             persist(library/'team_history'/str(f[side+'_id'])/(dataset_key+'.json'),dataset)
             same,rejected=filtered_observations(rows,f,side,when)
-            profile={'team_id':f[side+'_id'],'season':f['season'],'league_id':f['league_id'],
+            venue_side='HOME' if side=='home' else 'AWAY'
+            period_metrics,support_metrics=build_period_and_support_metrics(same,venue_side,stats,finite)
+            longi=longitudinal_profile(f[side+'_id'],rows,raw_by_team.get(side,[]))
+            coach_summary=build_coach_regime_summary(f[side+'_id'],same,rows,longi.get('coaches',[]),stats,finite)
+            longi['coach_regime_summary']=coach_summary
+            profile={'team_id':f[side+'_id'],'team_name':f.get(side),'venue_in_target_fixture':venue_side,
+                'season':f['season'],'league_id':f['league_id'],
                 'fixture_ids':[r['fixture_id'] for r in rows],'observations':rows,'rejections':rejected,
                 'source_refs':[{'path':str(source.resolve()),'sha256':source_hash}]+sources,
-                'metrics':{m:{k:summarize_series(same,m,k,'HOME' if side=='home' else 'AWAY') for k in ('own','conceded')} for m in METRICS},
-                'windows':{},'longitudinal':longitudinal_profile(f[side+'_id'],rows,raw_by_team.get(side,[])),
+                'metrics':{m:{k:summarize_series(same,m,k,venue_side) for k in ('own','conceded')} for m in METRICS},
+                'period_metrics':period_metrics,'support_metrics':support_metrics,
+                'coach_regime_summary':coach_summary,
+                'windows':{},'longitudinal':longi,
                 'validation':'DESCRIPTIVE_ONLY','actionable_bet':False}
-            for label,sample in [('GLOBAL',rows),('HOME',[r for r in rows if r['venue']=='HOME']),('AWAY',[r for r in rows if r['venue']=='AWAY'])]+[(k,[r for r in rows if str(r['league_id'])+':'+str(r['season'])==k]) for k in profile['longitudinal']['competition_season_samples']]:
-                profile['windows'][label]={str(n):{'fixture_ids':[r['fixture_id'] for r in sample[:n]],'metrics':{m:stats([r.get('own',{}).get(m) for r in sample[:n] if finite(r.get('own',{}).get(m))]) for m in METRICS}} for n in (5,10,20)}
-                profile['windows'][label]['PREVIOUS_L5']={'fixture_ids':[r['fixture_id'] for r in sample[5:10]],'metrics':{m:stats([r.get('own',{}).get(m) for r in sample[5:10] if finite(r.get('own',{}).get(m))]) for m in METRICS}}
+            target_comp_key=f"{f['league_id']}:{f['season']}"
+            window_samples=[
+                ('GLOBAL',rows),
+                ('HOME',[r for r in rows if r['venue']=='HOME']),
+                ('AWAY',[r for r in rows if r['venue']=='AWAY']),
+                (f"{target_comp_key}:HOME",[r for r in same if r['venue']=='HOME']),
+                (f"{target_comp_key}:AWAY",[r for r in same if r['venue']=='AWAY']),
+            ]+[(k,[r for r in rows if str(r['league_id'])+':'+str(r['season'])==k]) for k in profile['longitudinal']['competition_season_samples']]
+            for label,sample in window_samples:
+                profile['windows'][label]={str(n):build_window_slice(sample[:n],METRICS,stats,finite) for n in (5,10,20)}
+                profile['windows'][label]['PREVIOUS_L5']=build_window_slice(sample[5:10],METRICS,stats,finite)
             profile['contextual']=contextual_segments(profile)
-            key=hashlib.sha256(json.dumps(profile,sort_keys=True).encode()).hexdigest();teams[key]=profile;profiles.append(key)
+            key=hashlib.sha256(json.dumps(profile,sort_keys=True).encode()).hexdigest();teams[key]=profile;profiles.append(key);side_profiles[side]=profile
             persist(Path(output)/'team_store'/str(profile['team_id'])/(key+'.json'),profile)
         x=analyze_fixture(f,when,observations)
-        matches.append({'fixture_id':f['fixture_id'],'teams':[f['home_id'],f['away_id']],'kickoff':kickoff.isoformat(),'profile_ids':profiles,'data_quality':x['data_coverage'],'pattern_strength':x['tactical_research_score'],'tactical_compatibility':None,'risk':'UNASSESSED','target_lineups':context['context'].get('lineups') if context else None,'lineup_status':'API_STRUCTURED_NOT_OFFICIAL_CERTIFICATION' if context else 'UNAVAILABLE','signals':x['signals'],'potential_market_families':x['signal_families'],'actionable_bet':False})
+        cross_matrix=build_matchup_cross_matrix(f,side_profiles['home'],side_profiles['away'],x['signals'],stats,finite)
+        tactical_scenarios=build_tactical_scenarios(f,side_profiles['home'],side_profiles['away'],x['signals'],cross_matrix)
+        matches.append({'fixture_id':f['fixture_id'],'teams':[f['home_id'],f['away_id']],'team_names':{'home':f.get('home'),'away':f.get('away')},'league_id':f['league_id'],'season':f['season'],'kickoff':kickoff.isoformat(),'profile_ids':profiles,'data_quality':x['data_coverage'],'pattern_strength':x['tactical_research_score'],'tactical_compatibility':None,'risk':'UNASSESSED','target_lineups':context['context'].get('lineups') if context else None,'lineup_status':'API_STRUCTURED_NOT_OFFICIAL_CERTIFICATION' if context else 'UNAVAILABLE','signals':x['signals'],'matchup_cross_matrix':cross_matrix,'tactical_scenarios':tactical_scenarios,'potential_market_families':x['signal_families'],'actionable_bet':False})
     if set(context_map)-{m['fixture_id'] for m in matches}:raise ValueError('UNUSED_OR_WRONG_CONTEXT')
     doc={'schema_version':'1.1-research-exchange','mode':'RETROSPECTIVE_RECONSTRUCTED' if retrospective else 'PREMATCH_RESEARCH',
          'asof':when.isoformat(),'source':str(source.resolve()),'source_sha256':source_hash,'code_sha256':t.sha(Path(__file__)),
@@ -740,6 +792,7 @@ def research_profiles(preselection, output, asof, interpretation=None, contexts=
     proposals=doc.get('interpretation',{}).get('team_patterns',[])
     if proposals and not retrospective and (not t.dt(doc['interpretation'].get('generated_at')) or t.dt(doc['interpretation']['generated_at'])>when):raise ValueError('PATTERN_IMPORT_TIME_UNVERIFIED')
     doc['pattern_library']=evolve_tactical_library(list(teams.values()),proposals,library,when,persist,retrospective)
+    doc['pattern_library']['diagnostics']=build_pattern_library_diagnostics(list(teams.values()),proposals,doc['pattern_library'],bool(interpretation),tactical_rule_value)
     for match in matches:
         byside={side:[e for e in doc['pattern_library']['evaluations'] if e['team_id']==tid] for side,tid in zip(('home','away'),match['teams'])}
         match['pattern_matchup']={'home':byside['home'],'away':byside['away'],
@@ -759,6 +812,8 @@ def research_profiles(preselection, output, asof, interpretation=None, contexts=
         if not review.get('scenarios') or not review.get('counter_scenario') or not review.get('falsifier'):raise ValueError('MATCHUP_REASONING_REQUIRED')
         match['pattern_matchup']['codex_review']=review
         match['pattern_matchup']['status']='CONDITIONAL_SCOUT_REVIEW_NOT_VALIDATED'
+    for match in matches:
+        match['pattern_matchup']['diagnostics']=build_matchup_diagnostics(match,doc['pattern_library'],bool(interpretation))
     packets=[]
     for profile in teams.values():
         payload={'team_id':profile['team_id'],'season':profile['season'],'observations':profile['observations'],
@@ -771,15 +826,8 @@ def research_profiles(preselection, output, asof, interpretation=None, contexts=
     doc['ranking']=sorted([{'fixture_id':m['fixture_id'],'pattern_strength':m['pattern_strength'],'data_quality':m['data_quality'],'tactical_compatibility':None,'risk':m['risk']} for m in matches],key=lambda m:(-m['pattern_strength'],-m['data_quality'],m['fixture_id']))
     token=hashlib.sha256(json.dumps(doc,sort_keys=True).encode()).hexdigest()[:20];out=Path(output)/token
     persist(out/'research_profiles.json',doc)
-    body='# Investigación táctica: '+doc['mode']+'\n\nSin cuotas, EV ni autorización comercial. Fuerza y cobertura son indicadores descriptivos, no probabilidades.\n\n'
-    for m in doc['ranking']:body+=f"- Fixture {m['fixture_id']}: fuerza {m['pattern_strength']}; cobertura {m['data_quality']}; compatibilidad y riesgo pendientes.\n"
-    for c in doc.get('interpretation',{}).get('claims',[]):body+='\n## '+str(c['fixture_id'])+' — '+c.get('title',c['status'])+'\n\n'+c['status']+' | Fixtures: '+str(c['fixture_ids'])+'\n\n'+c['mechanism']+'\n\nContrario: '+c['counter_scenario']+'\n\nComprobación: '+c['falsifier']+'\n'
-    persist(out/'research_profiles.md',body.encode())
-    for match in matches:
-        review=match['pattern_matchup'].get('codex_review')
-        if review:body+='\n## Cruce '+str(match['fixture_id'])+'\n\n'+str(review['scenarios'])+'\n\nContrario: '+review['counter_scenario']+'\n\nFalsador: '+review['falsifier']+'\n'
-    for e in doc['pattern_library']['evaluations']:body+='\n- Patrón '+str(e['team_id'])+': '+str(e['title'])+' | '+e['state']+' | n='+str(e['n'])+' | contraejemplos='+str(e['counterexamples'])+'\n'
-    persist(out/'pattern_library_summary.md',body.encode())
+    persist(out/'research_profiles.md',render_research_profiles_md(doc).encode('utf-8'))
+    persist(out/'pattern_library_summary.md',render_pattern_library_summary_md(doc).encode('utf-8'))
     for ref in sources:
         if t.sha(Path(ref['path']))!=ref['sha256']:raise ValueError('SOURCE_CHANGED_DURING_RESEARCH')
     if t.sha(source)!=source_hash:raise ValueError('SOURCE_CHANGED_DURING_RESEARCH')
