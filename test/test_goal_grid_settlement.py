@@ -25,11 +25,15 @@ class TestGoalGridSettlement(unittest.TestCase):
         self.assertFalse(settle_goal_grid_selection("GOALS_TEAM", "home_over_1_5_goals", hg=1, ag=3))
         self.assertTrue(settle_goal_grid_selection("GOALS_TEAM", "away_under_0_5_goals", hg=2, ag=0))
 
-    def test_match_result_1x2(self) -> None:
-        self.assertTrue(settle_goal_grid_selection("MATCH_RESULT_1X2", "home_win", hg=2, ag=1))
-        self.assertTrue(settle_goal_grid_selection("MATCH_RESULT_1X2", "draw", hg=1, ag=1))
-        self.assertTrue(settle_goal_grid_selection("MATCH_RESULT_1X2", "away_win", hg=0, ag=1))
-        self.assertFalse(settle_goal_grid_selection("MATCH_RESULT_1X2", "home_win", hg=0, ag=1))
+    def test_match_result_1x2_accepts_catalog_and_evaluator_names(self) -> None:
+        # Corrección de revisión (bug silencioso): bwin_catalog.py emite "1X2" en crudo en
+        # comparisons/cierre.json; sin normalizar, esto salía siempre NOT_SUPPORTED en
+        # producción aunque "MATCH_RESULT_1X2" (nombre interno del evaluador) sí funcionara.
+        for fam in ("1X2", "MATCH_RESULT_1X2", "match_result_1x2"):
+            self.assertTrue(settle_goal_grid_selection(fam, "home_win", hg=2, ag=1), fam)
+            self.assertTrue(settle_goal_grid_selection(fam, "draw", hg=1, ag=1), fam)
+            self.assertTrue(settle_goal_grid_selection(fam, "away_win", hg=0, ag=1), fam)
+            self.assertFalse(settle_goal_grid_selection(fam, "home_win", hg=0, ag=1), fam)
 
     def test_double_chance(self) -> None:
         self.assertTrue(settle_goal_grid_selection("DOUBLE_CHANCE", "double_chance_1x", hg=1, ag=1))
@@ -42,10 +46,11 @@ class TestGoalGridSettlement(unittest.TestCase):
         self.assertFalse(settle_goal_grid_selection("BTTS", "btts_yes", hg=1, ag=0))
         self.assertTrue(settle_goal_grid_selection("BTTS", "btts_no", hg=1, ag=0))
 
-    def test_dnb_pushes_on_draw(self) -> None:
-        self.assertEqual(settle_goal_grid_selection("DNB", "dnb_home", hg=1, ag=1), PUSH)
-        self.assertTrue(settle_goal_grid_selection("DNB", "dnb_home", hg=2, ag=1))
-        self.assertFalse(settle_goal_grid_selection("DNB", "dnb_away", hg=2, ag=1))
+    def test_dnb_pushes_on_draw_accepts_catalog_and_evaluator_names(self) -> None:
+        for fam in ("DNB", "DRAW_NO_BET"):
+            self.assertEqual(settle_goal_grid_selection(fam, "dnb_home", hg=1, ag=1), PUSH, fam)
+            self.assertTrue(settle_goal_grid_selection(fam, "dnb_home", hg=2, ag=1), fam)
+            self.assertFalse(settle_goal_grid_selection(fam, "dnb_away", hg=2, ag=1), fam)
 
     def test_multigoal_team_range_and_open(self) -> None:
         self.assertTrue(settle_goal_grid_selection("MULTIGOAL_TEAM", "home_multigoal_1_2", hg=2, ag=0))

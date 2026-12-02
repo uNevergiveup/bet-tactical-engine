@@ -1899,7 +1899,9 @@ def refresh(args, steps):
             "Cierra el documento con un bloque ```json``` (el ÚLTIMO del archivo) con exactamente estas claves: "
             '`{"decision": "PICK|PICK_TACTICO_PROP|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de comparisons>", '
             '"stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`. '
-            "`stake_pct` debe ser 0.0 si decision es NO_BET o SOLO_CANDIDATO_EXPLORATORIO. "
+            "`stake_pct` debe ser 0.0 si decision es NO_BET o SOLO_CANDIDATO_EXPLORATORIO. `selection_id` puede ser "
+            "null solo en esos dos casos si el veto es global al partido (varios candidatos, ninguno elegido); "
+            "PICK y PICK_TACTICO_PROP siempre lo exigen. "
             "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida.",
         ])
         if row.get("model_json"):
@@ -1933,6 +1935,7 @@ def settle(args, steps):
     MULTIGOAL_TEAM, RESULT_AND_GOALS); el resto queda NOT_SUPPORTED explícito, nunca
     liquidado a ciegas.
     """
+    from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
     from bet_engine.markets.goal_grid_settlement import settle_selection_record
 
     now = steps._now_utc()
@@ -1962,19 +1965,40 @@ def settle(args, steps):
     status = ((fx.get("fixture") or {}).get("status") or {}).get("short")
     if status not in ("FT", "AET", "PEN"):
         raise ValueError(f"FIXTURE_NOT_FINISHED:{status}")
-    goals = fx.get("goals") or {}
-    hg, ag = goals.get("home"), goals.get("away")
+    # Los mercados FT de Bwin liquidan a 90' + descuento. En AET/PEN, fx["goals"] de
+    # API-Football trae el marcador tras la prórroga (120'), no el reglamentario: hay que
+    # usar fx["score"]["fulltime"] siempre, nunca "goals" (corrección de revisión, bug crítico:
+    # con escritura append-only, un partido con prórroga quedaba liquidado mal para siempre).
+    fulltime = ((fx.get("score") or {}).get("fulltime")) or {}
+    hg, ag = fulltime.get("home"), fulltime.get("away")
     if not isinstance(hg, int) or not isinstance(ag, int):
-        raise ValueError("FIXTURE_API_MISSING_FINAL_SCORE")
+        raise ValueError("FIXTURE_API_MISSING_FULLTIME_SCORE")
 
     comparisons = fixture_row.get("comparisons") or []
-    settled = [settle_selection_record(c, hg=hg, ag=ag) for c in comparisons]
+    allocations = (fixture_row.get("execution_ticket") or {}).get("allocations") or []
+    alloc_by_id = {a.get("selection_id"): a for a in allocations}
+    settled = [
+        settle_selection_record(c, hg=hg, ag=ag, allocation=alloc_by_id.get(c.get("selection_id")))
+        for c in comparisons
+    ]
+
+    # Veredicto del LLM (hallazgo 10), si ya está escrito y es válido: una liquidación sin
+    # esto solo dice si la línea salió verde o roja, no si el LLM mejoró o empeoró a Shadow.
+    llm_decision = None
+    llm_response_path = event_output / "resultado_cierre_llm.md"
+    if llm_response_path.is_file():
+        offered_ids = {c.get("selection_id") for c in comparisons if c.get("selection_id")}
+        llm_decision = validate_cierre_llm_markdown(
+            llm_response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids
+        )
+
     doc = {
-        "schema_version": "1.0-hour-batch-settlement",
+        "schema_version": "1.1-hour-batch-settlement",
         "fixture_id": args.fixture_id,
         "cierre_json_path": str(cierre_path),
         "cierre_json_sha256": steps._sha256_file(cierre_path),
         "final_score": {"hg": hg, "ag": ag, "status": status},
+        "llm_decision": llm_decision,
         "api_response_sha256": hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
         "settled_at_utc": steps._now_utc().isoformat(),
         "selections": settled,

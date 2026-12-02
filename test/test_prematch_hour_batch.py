@@ -421,7 +421,8 @@ class HourBatchTests(TestCase):
 
         def fixture_result(fixture_id):
             return {"get": "fixtures", "parameters": {"id": str(fixture_id)}, "errors": [], "response": [
-                {"fixture": {"id": fixture_id, "status": {"short": "FT"}}, "goals": {"home": 2, "away": 1}}
+                {"fixture": {"id": fixture_id, "status": {"short": "FT"}}, "goals": {"home": 2, "away": 1},
+                 "score": {"fulltime": {"home": 2, "away": 1}}}
             ]}
 
         with patch.object(batch, "_fetch_fixture", side_effect=fixture_result):
@@ -438,6 +439,13 @@ class HourBatchTests(TestCase):
         self.assertEqual(doc["selections"][0]["outcome"], True)
         self.assertEqual(doc["selections"][0]["status"], "SETTLED")
         self.assertEqual(doc["cierre_json_sha256"], steps._sha256_file(cierre_json))
+        # Corrección de revisión: cuota de CIERRE (1.95, refrescada en el refresh), nunca la
+        # cuota inicial de prepare (2.10) que seguía en comparisons[0]["odd"].
+        self.assertEqual(ready["comparisons"][0]["odd"], "2.1")
+        self.assertEqual(doc["selections"][0]["odd"], 1.95)
+        self.assertIn(doc["selections"][0]["execution"]["decision"], ("BET", "NO_BET"))
+        self.assertIn("p_model", doc["selections"][0]["execution"])
+        self.assertIsNone(doc["llm_decision"])  # no se escribió resultado_cierre_llm.md
 
         # Append-only: una segunda liquidación no sobrescribe ni vuelve a llamar a la API.
         before = settlement_path.read_bytes()
@@ -449,6 +457,80 @@ class HourBatchTests(TestCase):
             self.assertEqual(code2, 0)
             fetch_again.assert_not_called()
         self.assertEqual(settlement_path.read_bytes(), before)
+
+    def test_settle_embeds_llm_decision_when_response_already_written(self):
+        """Corrección de revisión: la liquidación debe cruzar el veredicto estructurado de
+        resultado_cierre_llm.md (hallazgo 10), no solo si la línea quedó verde o roja."""
+        directory, shortlist = self.initial_shortlist()
+        self.now = self.now.replace(hour=12, minute=55)
+        raw = {"response": [
+            {"team": {"id": team}, "formation": "4-3-3", "startXI": [
+                {"player": {"id": offset + i, "name": f"Jugador {offset + i}"}} for i in range(1, 12)
+            ]}
+            for team, offset in ((529, 100), (533, 200))
+        ], "_acquired_at_utc": self.now.isoformat()}
+
+        def refresh_capture(_, root, run, target):
+            return self.local_capture(target, price="1.95")
+
+        with patch.object(batch, "_fetch_lineups", return_value=raw), \
+                patch.object(batch, "_capture", side_effect=lambda *a, **kw: refresh_capture(*a)):
+            self.cli("hour-batch-refresh", "--shortlist", str(shortlist), "--confirm-external")
+        refreshed = [steps._read_json(p)["fixtures"][0] for p in directory.glob("refresh/*/cierre.json")]
+        ready = next(r for r in refreshed if r["status"] == "LISTO_REVISION_FINAL")
+        selection_id = ready["comparisons"][0]["selection_id"]
+        response_path = Path(ready["brief_cierre"]).with_name("resultado_cierre_llm.md")
+        valid_block = json.dumps({"decision": "PICK", "selection_id": selection_id, "stake_pct": 1.0,
+                                   "veto_reasons": [], "ratifies_quant_decision": True})
+        response_path.write_text(f"## DECISIÓN\nPICK.\n\n```json\n{valid_block}\n```\n", encoding="utf-8")
+
+        def fixture_result(fixture_id):
+            return {"response": [
+                {"fixture": {"id": fixture_id, "status": {"short": "FT"}}, "score": {"fulltime": {"home": 2, "away": 1}}}
+            ]}
+
+        with patch.object(batch, "_fetch_fixture", side_effect=fixture_result):
+            self.cli("hour-batch-settle", "--fixture-id", str(self.fid), "--confirm-external")
+        cierre_json = next(directory.glob("refresh/*/cierre.json"))
+        doc = steps._read_json(cierre_json.with_name(str(self.fid)) / "liquidacion.json")
+        self.assertEqual(doc["llm_decision"]["status"], "OK")
+        self.assertEqual(doc["llm_decision"]["decision_block"]["decision"], "PICK")
+        self.assertEqual(doc["llm_decision"]["decision_block"]["selection_id"], selection_id)
+
+    def test_settle_uses_fulltime_score_not_aet_extra_time_goals(self):
+        """Corrección de revisión (bug crítico): en AET/PEN, fx["goals"] de API-Football trae
+        el marcador tras la prórroga, no el reglamentario que liquida Bwin. Con escritura
+        append-only, liquidar con "goals" en vez de "score.fulltime" quedaría mal para siempre."""
+        directory, shortlist = self.initial_shortlist()
+        self.now = self.now.replace(hour=12, minute=55)
+        raw = {"response": [
+            {"team": {"id": team}, "formation": "4-3-3", "startXI": [
+                {"player": {"id": offset + i, "name": f"Jugador {offset + i}"}} for i in range(1, 12)
+            ]}
+            for team, offset in ((529, 100), (533, 200))
+        ], "_acquired_at_utc": self.now.isoformat()}
+
+        def refresh_capture(_, root, run, target):
+            return self.local_capture(target, price="1.95")
+
+        with patch.object(batch, "_fetch_lineups", return_value=raw), \
+                patch.object(batch, "_capture", side_effect=lambda *a, **kw: refresh_capture(*a)):
+            self.cli("hour-batch-refresh", "--shortlist", str(shortlist), "--confirm-external")
+
+        def fixture_result_aet(fixture_id):
+            # Reglamentario 1-1 (bajo 2,5 -> Más de 2,5 pierde); tras la prórroga 3-1.
+            return {"response": [
+                {"fixture": {"id": fixture_id, "status": {"short": "AET"}},
+                 "goals": {"home": 3, "away": 1},
+                 "score": {"fulltime": {"home": 1, "away": 1}, "extratime": {"home": 2, "away": 0}}}
+            ]}
+
+        with patch.object(batch, "_fetch_fixture", side_effect=fixture_result_aet):
+            self.cli("hour-batch-settle", "--fixture-id", str(self.fid), "--confirm-external")
+        cierre_json = next(directory.glob("refresh/*/cierre.json"))
+        doc = steps._read_json(cierre_json.with_name(str(self.fid)) / "liquidacion.json")
+        self.assertEqual(doc["final_score"], {"hg": 1, "ag": 1, "status": "AET"})
+        self.assertEqual(doc["selections"][0]["outcome"], False)
 
     def test_settle_requires_confirm_external_and_finished_match(self):
         directory, shortlist = self.initial_shortlist()

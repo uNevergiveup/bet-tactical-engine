@@ -12,6 +12,12 @@ signo en la línea es peor que no liquidarlos; se devuelve NOT_SUPPORTED explíc
 de arriesgar un resultado incorrecto. Tampoco cubre córners/tarjetas/tiros/faltas ni props
 de jugador: necesitan estadísticas completas del partido, no solo el marcador (fixtures?id=
 de API-Football solo trae el marcador), eso es trabajo aparte.
+
+Corrección de revisión (ronda posterior): `settle_selection_record` cruza cada selección con
+su entrada de `execution_ticket.allocations` (mismo `selection_id`) para usar la cuota de
+CIERRE ya refrescada -- nunca la cuota inicial de `comparisons`, que puede llevar horas de
+antigüedad -- y para registrar la decisión real (`decision`, `stake_pct_bank`, `p_model`,
+`ev_model`, `fair_odd`), no solo si la selección ganó o perdió.
 """
 
 from __future__ import annotations
@@ -19,11 +25,17 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .calibration_accreditation import canonical_family
+
 PUSH = "PUSH"
 NOT_SUPPORTED = "NOT_SUPPORTED"
 
+# Nombres canónicos (post canonical_family). bwin_catalog.py emite "1X2"/"DNB" en crudo;
+# canonical_family (la MISMA normalización de calibration_accreditation.py, no una propia)
+# los traduce a "MATCH_RESULT_1X2"/"DRAW_NO_BET" antes de comparar (corrección de revisión:
+# "1X2" real nunca coincidía con "MATCH_RESULT_1X2" y siempre salía NOT_SUPPORTED).
 SUPPORTED_FAMILIES = frozenset({
-    "GOALS_FT", "GOALS_TEAM", "MATCH_RESULT_1X2", "DOUBLE_CHANCE", "BTTS", "DNB",
+    "GOALS_FT", "GOALS_TEAM", "MATCH_RESULT_1X2", "DOUBLE_CHANCE", "BTTS", "DRAW_NO_BET",
     "MULTIGOAL_TEAM", "RESULT_AND_GOALS",
 })
 
@@ -52,7 +64,7 @@ def settle_goal_grid_selection(
     `NOT_SUPPORTED` (familia o canonical_key no cubiertos todavía: nunca se arriesga un
     veredicto a partir de una clave que no se reconoce exactamente).
     """
-    fam = str(market_family or "").upper()
+    fam = canonical_family(market_family)
     ck = str(canonical_key or "")
     if fam not in SUPPORTED_FAMILIES or not ck:
         return NOT_SUPPORTED
@@ -92,7 +104,7 @@ def settle_goal_grid_selection(
             return not both_scored
         return NOT_SUPPORTED
 
-    if fam == "DNB":
+    if fam == "DRAW_NO_BET":
         if ck not in ("dnb_home", "dnb_away"):
             return NOT_SUPPORTED
         if hg == ag:
@@ -127,19 +139,43 @@ def settle_goal_grid_selection(
     return NOT_SUPPORTED
 
 
-def settle_selection_record(selection: dict[str, Any], *, hg: int, ag: int) -> dict[str, Any]:
-    """Liquida una entrada de `comparisons`/`execution_ticket.allocations` (debe traer
-    `market_family` y `canonical_key`) y devuelve un registro trazable para el ledger."""
+def settle_selection_record(
+    selection: dict[str, Any], *, hg: int, ag: int, allocation: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Liquida una entrada de `comparisons` (debe traer `market_family` y `canonical_key`)
+    y devuelve un registro trazable para el ledger.
+
+    `allocation` es la entrada correspondiente de `execution_ticket.allocations` (mismo
+    `selection_id`), si se encontró: trae la cuota de CIERRE (`odd`, ya refrescada, nunca la
+    cuota inicial de `comparisons`) y la decisión real tomada (`decision`, `stake_pct_bank`,
+    `p_model`, `ev_model`, `fair_odd`). Sin `allocation`, se usa la cuota inicial como
+    respaldo y `execution` queda en `None` (no se finge una decisión que no se cruzó).
+    """
     outcome = settle_goal_grid_selection(
         selection.get("market_family"), selection.get("canonical_key"), hg=hg, ag=ag
     )
+    alloc = allocation or {}
+    closing_odd = alloc.get("odd") if allocation is not None else selection.get("odd")
     return {
         "selection_id": selection.get("selection_id"),
         "market_family": selection.get("market_family"),
         "canonical_key": selection.get("canonical_key"),
         "market_header_literal": selection.get("market_header_literal"),
         "selection_literal": selection.get("selection_literal"),
-        "odd": selection.get("odd"),
+        "odd": closing_odd,
         "outcome": outcome,
         "status": "SETTLED" if outcome in (True, False, PUSH) else NOT_SUPPORTED,
+        "execution": (
+            {
+                "decision": alloc.get("decision"),
+                "bet_authorized": alloc.get("decision") == "BET",
+                "stake_pct_bank": alloc.get("stake_pct_bank"),
+                "stake_amount": alloc.get("stake_amount"),
+                "p_model": alloc.get("p_model"),
+                "ev_model": alloc.get("ev_model"),
+                "fair_odd": alloc.get("fair_odd"),
+            }
+            if allocation is not None
+            else None
+        ),
     }

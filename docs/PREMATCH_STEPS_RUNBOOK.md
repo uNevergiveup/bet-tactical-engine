@@ -349,13 +349,17 @@ contra el marcador real:
 ```
 
 Hace una sola llamada a `fixtures?id=` (misma puerta `--confirm-external` que el
-refresco de kickoff), toma el último `cierre.json` de refresh para ese fixture y
-escribe `liquidacion.json` de forma append-only (una segunda llamada no reescribe
-nada ni repite la consulta). Solo liquida familias derivadas de la grilla de goles
-(GOALS_FT/GOALS_TEAM, MATCH_RESULT_1X2, DOUBLE_CHANCE, BTTS, DNB, MULTIGOAL_TEAM,
-RESULT_AND_GOALS); el resto queda `NOT_SUPPORTED` explícito — necesitan estadísticas
-completas del partido, no solo el marcador, y liquidarlas sin esa base sería
-inventar el resultado.
+refresco de kickoff) y usa el marcador de 90' (`score.fulltime`, nunca `goals`: en
+AET/PEN este último incluye la prórroga). Toma el último `cierre.json` de refresh
+para ese fixture y escribe `liquidacion.json` de forma append-only (una segunda
+llamada no reescribe nada ni repite la consulta). Solo liquida familias derivadas
+de la grilla de goles (GOALS_FT/GOALS_TEAM, MATCH_RESULT_1X2, DOUBLE_CHANCE, BTTS,
+DRAW_NO_BET, MULTIGOAL_TEAM, RESULT_AND_GOALS); el resto queda `NOT_SUPPORTED`
+explícito — necesitan estadísticas completas del partido, no solo el marcador, y
+liquidarlas sin esa base sería inventar el resultado. Cada selección se cruza con
+`execution_ticket.allocations` (cuota de cierre ya refrescada, no la inicial, y la
+decisión real: `decision`/`stake_pct_bank`/`p_model`/`ev_model`) y, si ya existe,
+con el bloque de decisión de `resultado_cierre_llm.md` (hallazgo 10).
 
 ## 5. Márgenes efectivos, cierre y auditoría
 
