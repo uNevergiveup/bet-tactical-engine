@@ -342,6 +342,60 @@ class HourBatchTests(TestCase):
         self.assertIn(final_path.with_name("resultado_cierre_llm.md"), files.values())
         self.assertIn((shortlist, steps._sha256_file(shortlist)), recorded)
 
+    def test_check_cierre_decision_validates_existing_llm_response(self):
+        """Hallazgo 10: comando standalone que valida resultado_cierre_llm.md contra el
+        esquema de CLAUDE.md §4, en vez de dejarlo sin auditar como hoy."""
+        directory, shortlist = self.initial_shortlist()
+        self.now = self.now.replace(hour=12, minute=55)
+        raw = {"response": [
+            {"team": {"id": team}, "formation": "4-3-3", "startXI": [
+                {"player": {"id": offset + i, "name": f"Jugador {offset + i}"}} for i in range(1, 12)
+            ]}
+            for team, offset in ((529, 100), (533, 200))
+        ], "_acquired_at_utc": self.now.isoformat()}
+
+        def refresh_capture(_, root, run, target):
+            return self.local_capture(target, price="1.95")
+
+        with patch.object(batch, "_fetch_lineups", return_value=raw), \
+                patch.object(batch, "_capture", side_effect=lambda *a, **kw: refresh_capture(*a)):
+            self.cli("hour-batch-refresh", "--shortlist", str(shortlist), "--confirm-external")
+        refreshed = [steps._read_json(p)["fixtures"][0] for p in directory.glob("refresh/*/cierre.json")]
+        ready = next(r for r in refreshed if r["status"] == "LISTO_REVISION_FINAL")
+        cierre_json = next(directory.glob("refresh/*/cierre.json"))
+        response_path = Path(ready["brief_cierre"]).with_name("resultado_cierre_llm.md")
+        selection_id = ready["comparisons"][0]["selection_id"]
+
+        response_path.write_text("## DECISIÓN\nNO BET sin bloque estructurado.\n", encoding="utf-8")
+        out = StringIO()
+        with redirect_stdout(out):
+            code = steps.main(["check-cierre-decision", "--response", str(response_path),
+                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid)])
+        self.assertEqual(code, 1)
+        self.assertIn("INVALIDO_FORMATO", out.getvalue())
+        self.assertIn("DECISION_BLOCK_NOT_FOUND_OR_NOT_JSON", out.getvalue())
+
+        valid_block = json.dumps({"decision": "NO_BET", "selection_id": selection_id, "stake_pct": 0.0,
+                                   "veto_reasons": ["EV_INSUFICIENTE"], "ratifies_quant_decision": True})
+        response_path.write_text(f"## DECISIÓN\nNO BET.\n\n```json\n{valid_block}\n```\n", encoding="utf-8")
+        out = StringIO()
+        with redirect_stdout(out):
+            code = steps.main(["check-cierre-decision", "--response", str(response_path),
+                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid)])
+        self.assertEqual(code, 0)
+        self.assertIn("OK", out.getvalue())
+        self.assertIn(selection_id, out.getvalue())
+
+        fabricated_block = json.dumps({"decision": "NO_BET", "selection_id": "no-existe", "stake_pct": 0.0,
+                                        "veto_reasons": [], "ratifies_quant_decision": True})
+        response_path.write_text(f"```json\n{fabricated_block}\n```\n", encoding="utf-8")
+        out = StringIO()
+        with redirect_stdout(out):
+            code = steps.main(["check-cierre-decision", "--response", str(response_path),
+                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid)])
+        self.assertEqual(code, 1)
+        self.assertIn("DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET", out.getvalue())
+
     def test_early_refresh_reuses_packet_and_limits_shadow_to_independent_selection(self):
         extra = "\nMERCADO: Total de goles | Tiempo reglamentario\nMenos de 2,5 : 1.75\n"
         with patch.object(batch, "_capture", side_effect=lambda _, root, run, target: self.local_capture(target, extra=extra)):

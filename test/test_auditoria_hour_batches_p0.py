@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import prematch_hour_batch as hb
+from bet_engine.context import cierre_decision_schema as cds
 from bet_engine.context.closing_brief import _extract_unique_team_signals, build_closing_brief
 from bet_engine.markets import calibration_accreditation as ca
 from bet_engine.markets.staking_and_policy import (
@@ -230,6 +231,77 @@ class TestPrefinalistAnchoringGuard(unittest.TestCase):
         valued, exploratory = hb._valuable_market_families(packet)
         self.assertEqual(valued, ["GOALS_FT"])
         self.assertEqual(exploratory, ["PLAYER_SHOTS"])
+
+
+def _valid_block(**overrides):
+    block = {"decision": "PICK", "selection_id": "s1", "stake_pct": 1.0,
+             "veto_reasons": [], "ratifies_quant_decision": True}
+    block.update(overrides)
+    return block
+
+
+class TestCierreDecisionSchema(unittest.TestCase):
+    """Hallazgo 10: bloque de decisión parseable y validable al final de resultado_cierre_llm.md."""
+
+    def test_extracts_last_json_fence_only(self) -> None:
+        text = "```json\n{\"a\": 1}\n```\ntexto\n```json\n" + json.dumps(_valid_block()) + "\n```\n"
+        self.assertEqual(cds.extract_decision_block(text), _valid_block())
+
+    def test_no_fence_returns_none(self) -> None:
+        self.assertIsNone(cds.extract_decision_block("## DECISIÓN\nNO BET.\n"))
+
+    def test_malformed_json_returns_none(self) -> None:
+        self.assertIsNone(cds.extract_decision_block("```json\n{not json\n```\n"))
+
+    def test_valid_block_passes(self) -> None:
+        valid, reason, normalized = cds.validate_decision_block(_valid_block(), offered_selection_ids={"s1"})
+        self.assertTrue(valid)
+        self.assertIsNone(reason)
+        self.assertEqual(normalized["decision"], "PICK")
+
+    def test_missing_keys_fail_closed(self) -> None:
+        block = _valid_block()
+        del block["stake_pct"]
+        valid, reason, _ = cds.validate_decision_block(block)
+        self.assertFalse(valid)
+        self.assertIn("DECISION_BLOCK_MISSING_KEYS", reason)
+
+    def test_invalid_decision_value_fails(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(decision="QUIZAS"))
+        self.assertFalse(valid)
+        self.assertIn("DECISION_BLOCK_INVALID_DECISION", reason)
+
+    def test_fabricated_selection_id_fails_closed(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(), offered_selection_ids={"other"})
+        self.assertFalse(valid)
+        self.assertIn("DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET", reason)
+
+    def test_nonzero_stake_for_no_bet_fails(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(decision="NO_BET", stake_pct=0.5))
+        self.assertFalse(valid)
+        self.assertIn("DECISION_BLOCK_NONZERO_STAKE_FOR(NO_BET)", reason)
+
+    def test_zero_stake_no_bet_passes(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(decision="NO_BET", stake_pct=0.0))
+        self.assertTrue(valid, reason)
+
+    def test_stake_above_max_fails(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(stake_pct=3.0))
+        self.assertFalse(valid)
+        self.assertIn("DECISION_BLOCK_INVALID_STAKE_PCT", reason)
+
+    def test_non_bool_ratifies_fails(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(ratifies_quant_decision="si"))
+        self.assertFalse(valid)
+        self.assertIn("DECISION_BLOCK_INVALID_RATIFIES_QUANT_DECISION", reason)
+
+    def test_full_markdown_ok_and_invalid(self) -> None:
+        ok_text = f"## DECISIÓN\nPICK.\n\n```json\n{json.dumps(_valid_block())}\n```\n"
+        self.assertEqual(cds.validate_cierre_llm_markdown(ok_text)["status"], "OK")
+        bad_text = "## DECISIÓN\nPICK sin bloque.\n"
+        verdict = cds.validate_cierre_llm_markdown(bad_text)
+        self.assertEqual(verdict["status"], "INVALIDO_FORMATO")
+        self.assertEqual(verdict["reason"], "DECISION_BLOCK_NOT_FOUND_OR_NOT_JSON")
 
 
 class _Steps:

@@ -1887,6 +1887,11 @@ def refresh(args, steps):
             "Aplica el límite de vigencia de la captura y el margen anterior al kickoff; si el margen se agotó o hay bloqueo de identidad, "
             "emite únicamente auditoría retrospectiva sin recomendación ejecutable.",
             f"Escribe exclusivamente en `{response}` y presenta a lo sumo una selección final. Conserva resultados existentes y usa un sufijo si hace falta.",
+            "Cierra el documento con un bloque ```json``` (el ÚLTIMO del archivo) con exactamente estas claves: "
+            '`{"decision": "PICK|PICK_TACTICO_PROP|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de comparisons>", '
+            '"stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`. '
+            "`stake_pct` debe ser 0.0 si decision es NO_BET o SOLO_CANDIDATO_EXPLORATORIO. "
+            "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida.",
         ])
         if row.get("model_json"):
             lines.append(f"- Diagnóstico Shadow `{row['model_json']}`.")

@@ -2171,6 +2171,44 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
+    """Valida el bloque de decisión estructurado al final de resultado_cierre_llm.md contra
+    el esquema mínimo de CLAUDE.md §4 (hallazgo 10, auditoría hour_batches 2026-12-02).
+
+    De 12 resultado_cierre_llm.md reales, solo 2 tenían un patrón de decisión reconocible por
+    regex simple. Este comando reemplaza ese escaneo manual por una validación explícita que
+    falla cerrado (exit 1) si el bloque falta, está mal formado o cita un selection_id que no
+    estaba en el paquete de este fixture.
+    """
+    from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
+
+    response_path = args.response.expanduser().resolve()
+    if not response_path.is_file():
+        print(f"RESPONSE_FILE_NOT_FOUND:{response_path}")
+        return 1
+    offered_ids = None
+    if args.cierre_json:
+        cierre_doc = _read_json(args.cierre_json.expanduser().resolve())
+        row = next((r for r in cierre_doc.get("fixtures") or [] if r.get("fixture_id") == args.fixture_id), None)
+        if row is None:
+            print(f"FIXTURE_NOT_IN_CIERRE_JSON:{args.fixture_id}")
+            return 1
+        offered_ids = {c.get("selection_id") for c in row.get("comparisons") or [] if c.get("selection_id")}
+    verdict = validate_cierre_llm_markdown(
+        response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids
+    )
+    if verdict["status"] != "OK":
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}")
+        return 1
+    block = verdict["decision_block"]
+    print(
+        f"OK fixture={args.fixture_id} decision={block['decision']} selection_id={block['selection_id']} "
+        f"stake_pct={block['stake_pct']} veto_reasons={block['veto_reasons']} "
+        f"ratifies_quant_decision={block['ratifies_quant_decision']}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=Path(__file__).resolve().parent, help="Raíz del proyecto")
@@ -2393,6 +2431,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_stat = sub.add_parser("status", parents=[common], help="Consultar estado del pipeline modular")
     p_stat.set_defaults(func=cmd_status)
+
+    p_ccd = sub.add_parser(
+        "check-cierre-decision",
+        help="Validar el bloque JSON de decisión al final de resultado_cierre_llm.md (hallazgo 10)",
+    )
+    p_ccd.add_argument("--response", required=True, type=Path, help="Ruta a resultado_cierre_llm.md")
+    p_ccd.add_argument("--cierre-json", type=Path,
+                       help="cierre.json del mismo refresh, para exigir selection_id ofrecido en el paquete")
+    p_ccd.add_argument("--fixture-id", required=True, type=int)
+    p_ccd.set_defaults(func=cmd_check_cierre_decision)
 
     p_es = sub.add_parser("early-scout", parents=[common], help="EARLY_TACTICAL_SCOUT independiente sin cuotas (EXPERIMENTAL_SHADOW)")
     p_es.add_argument("--fixture-id", type=int)

@@ -79,3 +79,12 @@ Escribe una única evaluación concisa, trazable y sin duplicados con:
 6. **Evaluación profunda de hasta 3 finalistas** (contrato literal, muestra acumulada vs reciente, encaje táctico, limitaciones `CRÍTICA` / `RELEVANTE` / `ACCESORIA`).
 7. **Contraste con `Shadow` y `execution_ticket`** (distinguiendo Carril 1 vs Carril 2 y justificando ratificación, ajuste o veto).
 8. **Doble conclusión final**: (a) mejor lectura futbolística del partido y (b) veredicto financiero ejecutable.
+9. **Bloque de decisión estructurado** (hallazgo 10, auditoría hour_batches 2026-12-02): cierra el documento con un
+   bloque ```json``` — el ÚLTIMO del archivo — con exactamente estas claves:
+   `{"decision": "PICK|PICK_TACTICO_PROP|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de
+   comparisons/cierre.json>", "stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`.
+   `stake_pct` debe ser `0.0` si `decision` es `NO_BET` o `SOLO_CANDIDATO_EXPLORATORIO`. Valídalo con
+   `bet_engine/context/cierre_decision_schema.py` o `python prematch_steps.py check-cierre-decision --response
+   <ruta> --cierre-json <ruta> --fixture-id <id>` antes de considerar la decisión ejecutable: un bloque ausente,
+   mal formado o con un `selection_id` que no esté en el paquete se marca `INVALIDO_FORMATO` y no se audita como
+   decisión válida.
