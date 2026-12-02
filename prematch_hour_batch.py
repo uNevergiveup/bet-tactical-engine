@@ -175,7 +175,8 @@ def _market_options(allowed, target, pre_match, tactical, now, price_status, pla
         pre_match.get("league") or target.get("league"),
         target.get("country"),
     )
-    accredited_fams = frozenset({"GOALS_FT"}) if not cross_league else frozenset()
+    from bet_engine.markets.calibration_accreditation import lookup as calibration_lookup
+    calibration, accredited_fams = _calibration_assessments(target, now, league=pre_match.get("league"))
     # Use the exact catalogued price and rule. Conflicting quotes for the same
     # canonical key stay exploratory rather than selecting the favourable price.
     odds, _ = _verified_catalog_prices(allowed)
@@ -285,6 +286,7 @@ def _market_options(allowed, target, pre_match, tactical, now, price_status, pla
             is_cross_league=cross_league,
             tactical_warnings=option.tactical_warnings if option else (),
             settlement_verified=(entry.get("settlement_status") == "VERIFIED_STANDARD"),
+            calibration=calibration_lookup(calibration, option.market_family if option else entry["market_family"]),
         )
         options.append(row)
     return sorted(options, key=_option_order)
@@ -316,6 +318,22 @@ def _target_row(target):
 def _target_context(target):
     # Fuera de _target_row: esa clave se compara con el paquete inicial, que no trae estos campos.
     return {key: (target or {}).get(key) for key in ("home_id", "away_id", "country", "league", "league_id")}
+
+
+def _calibration_assessments(target, now, *, league=None):
+    """Acreditación por artefacto (config/calibration/) para el ámbito del partido.
+    Sustituye la constante {"GOALS_FT"}: sin artefacto válido la familia es NO_ACREDITADA."""
+    from bet_engine.context.observation_store import _classify_stratum
+    from bet_engine.markets.calibration_accreditation import accredited_families, assess_accreditations
+    from bet_engine.markets.staking_and_policy import is_cross_league_club_competition
+
+    league = league or target.get("league")
+    cross_league = is_cross_league_club_competition(league, target.get("country"))
+    competition_type = None if not league else _classify_stratum(
+        league, target.get("league_type"), league_id=target.get("league_id"), country=target.get("country"))
+    assessments = assess_accreditations(league_id=target.get("league_id"), competition_type=competition_type,
+                                        now_utc=now, cross_league=cross_league)
+    return assessments, accredited_families(assessments)
 
 
 def _initial_packet_brief_inputs(steps, previous):
@@ -1176,9 +1194,7 @@ def _refresh_event(steps, args, root, run, output, target, previous):
         status = "LIQUIDACION_PENDIENTE" if reasons == ["SETTLEMENT_UNVERIFIED"] else "CONTRATO_PENDIENTE"
         return {**result, "status": status, "reason": ",".join(reasons)}
     model_dir = output / "model"
-    from bet_engine.markets.staking_and_policy import is_cross_league_club_competition
-    cross_league = is_cross_league_club_competition(target.get("league"), target.get("country"))
-    accredited_fams = frozenset({"GOALS_FT"}) if not cross_league else frozenset()
+    _, accredited_fams = _calibration_assessments(target, now)
     stages = argparse.Namespace(
         command="model", root=root, eval_dir=run, asof=None, fixture_id=target["fixture_id"],
         event_id=eid, min_lead=minimum, odds_file=Path(snapshot["path"]), output_dir=model_dir,
@@ -1257,6 +1273,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
         extract_min_acceptable_odd,
         is_cross_league_club_competition,
     )
+    from bet_engine.markets.calibration_accreditation import lookup as calibration_lookup
 
     boleta_fixtures = []
     total_batch_bets = 0
@@ -1268,6 +1285,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
         target = targets.get(fid) or row
         prev_map = {opt["selection_id"]: (item, opt) for item, _, opt in (by_fixture.get(fid) or [])}
         cross_league = is_cross_league_club_competition(target.get("league"), target.get("country"))
+        calibration, _ = _calibration_assessments(target, published)
 
         devig_map = {}
         if row.get("catalog") and Path(row["catalog"]).is_file():
@@ -1331,6 +1349,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
                     tactical_warnings=sh_opt.get("tactical_warnings") or (),
                     min_acceptable_odd=min_odd,
                     settlement_verified=(price_block.get("settlement_after") == "VERIFIED_STANDARD"),
+                    calibration=calibration_lookup(calibration, fam),
                 )
                 if not collective_gate_open and qd.get("bet_authorized"):
                     qd = {

@@ -11,10 +11,16 @@ from tempfile import TemporaryDirectory
 
 import prematch_hour_batch as hb
 from bet_engine.context.closing_brief import _extract_unique_team_signals, build_closing_brief
+from bet_engine.markets import calibration_accreditation as ca
 from bet_engine.markets.staking_and_policy import (
     MAX_MODEL_MARKET_DIVERGENCE,
     evaluate_collective_quant_policy,
 )
+
+
+ACCREDITED = {"level": "ACREDITADA", "calibration_status": "CALIBRATED_OUT_OF_SAMPLE", "reason": "TEST"}
+LIMITED = {"level": "LIMITADA",
+           "calibration_status": "OUT_OF_SAMPLE_EVALUATED_LIMITED_SAMPLE_NOT_DECLARED_CALIBRATED", "reason": "TEST"}
 
 
 def _goals_ft(**overrides):
@@ -29,6 +35,7 @@ def _goals_ft(**overrides):
         raw_sample_n=16,
         effective_sample_n=13.5,
         devig_info={"p_market_fair": 0.545, "overround": 0.052},
+        calibration=ACCREDITED,
     )
     kwargs.update(overrides)
     return evaluate_collective_quant_policy(**kwargs)
@@ -189,6 +196,141 @@ class TestClosingBriefInitialPacketFallback(unittest.TestCase):
         self.assertEqual(signals[0]["team_side"], "home")
         self.assertEqual(signals[0]["own"]["n"], 8)
         self.assertEqual(signals[0]["opponent_conceded"]["mean"], 1.5)
+
+
+def _artifact(root, *, family="GOALS_FT", ctype="DOMESTIC_LEAGUE", generated="2026-11-30T00:00:00+00:00",
+              aggregate=None, by_league=None, name="goals_ft_domestic.json", **overrides):
+    code = Path(root) / "code.py"
+    code.write_text("x = 1\n", encoding="utf-8")
+    corpus = Path(root) / "corpus.csv"
+    corpus.write_text("a,b\n", encoding="utf-8")
+    metrics = {"oos_n": 600, "ece": 0.06, "brier": 0.20, "baseline_brier": 0.22,
+               "log_loss": 0.60, "baseline_log_loss": 0.63, "brier_improvement_ci95_low": 0.004}
+    doc = {
+        "schema_version": ca.ARTIFACT_SCHEMA_VERSION, "family": family, "competition_type": ctype,
+        "model_version": "test", "generated_utc": generated, "generator_command": "test",
+        "code_hashes": {"code.py": hashlib.sha256(code.read_bytes()).hexdigest()},
+        "corpus_sources": [{"path": "corpus.csv", "sha256": hashlib.sha256(corpus.read_bytes()).hexdigest()}],
+        "oos_window": {"start_utc": "2026-01-01T00:00:00+00:00", "end_utc": "2026-11-01T00:00:00+00:00"},
+        "leakage_violations": 0,
+        "aggregate": aggregate or metrics,
+        "by_league": by_league if by_league is not None else {},
+    }
+    doc.update(overrides)
+    art_dir = Path(root) / "calibration"
+    art_dir.mkdir(exist_ok=True)
+    (art_dir / name).write_text(json.dumps(doc), encoding="utf-8")
+    return art_dir
+
+
+_NOW = datetime(2026, 12, 2, tzinfo=timezone.utc)
+_STRONG_LEAGUE = {"oos_n": 250, "ece": 0.03, "brier": 0.19, "baseline_brier": 0.22, "log_loss": 0.58,
+                  "baseline_log_loss": 0.63, "brier_improvement_ci95_low": 0.01}
+
+
+class TestCalibrationAccreditationLevels(unittest.TestCase):
+    def _assess(self, root, art_dir, league_id=140, ctype="DOMESTIC_LEAGUE", cross=False):
+        return ca.assess_accreditations(league_id=league_id, competition_type=ctype, now_utc=_NOW,
+                                        cross_league=cross, artifact_dir=art_dir, repo_root=Path(root))
+
+    def test_no_artifact_is_not_accredited(self) -> None:
+        with TemporaryDirectory() as tmp:
+            res = self._assess(tmp, Path(tmp) / "missing")
+        self.assertEqual(res, {})
+        self.assertEqual(ca.lookup(res, "GOALS_FT")["level"], ca.LEVEL_NONE)
+        self.assertEqual(ca.accredited_families(res), frozenset())
+
+    def test_league_evidence_gives_accredited(self) -> None:
+        with TemporaryDirectory() as tmp:
+            art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE})
+            res = self._assess(tmp, art)
+        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_ACCREDITED)
+        self.assertEqual(res["GOALS_FT"]["calibration_status"], "CALIBRATED_OUT_OF_SAMPLE")
+        self.assertEqual(len(res["GOALS_FT"]["artifact_sha256"]), 64)
+        self.assertEqual(ca.accredited_families(res), frozenset({"GOALS_FT"}))
+
+    def test_uncovered_league_is_limited(self) -> None:
+        # Caso Bolivia (liga 344): agregado aceptable pero liga sin evidencia propia.
+        with TemporaryDirectory() as tmp:
+            art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE})
+            res = self._assess(tmp, art, league_id=344)
+        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_LIMITED)
+        self.assertEqual(res["GOALS_FT"]["reason"], "LEAGUE_NOT_COVERED")
+        self.assertEqual(res["GOALS_FT"]["calibration_status"],
+                         "OUT_OF_SAMPLE_EVALUATED_LIMITED_SAMPLE_NOT_DECLARED_CALIBRATED")
+
+    def test_short_league_sample_is_limited(self) -> None:
+        with TemporaryDirectory() as tmp:
+            art = _artifact(tmp, by_league={"140": {**_STRONG_LEAGUE, "oos_n": 199}})
+            res = self._assess(tmp, art)
+        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_LIMITED)
+        self.assertEqual(res["GOALS_FT"]["reason"], "LEAGUE_EVIDENCE_INSUFFICIENT")
+
+    def test_weak_aggregate_is_not_accredited(self) -> None:
+        with TemporaryDirectory() as tmp:
+            art = _artifact(tmp, aggregate={"oos_n": 499, "ece": 0.06, "brier": 0.20, "baseline_brier": 0.22,
+                                            "log_loss": 0.6, "baseline_log_loss": 0.63})
+            res = self._assess(tmp, art, league_id=344)
+        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_NONE)
+
+    def test_integrity_failures_fail_closed(self) -> None:
+        cases = {
+            "stale": dict(generated="2026-08-01T00:00:00+00:00"),
+            "future": dict(generated="2026-12-05T00:00:00+00:00"),
+            "leak": dict(leakage_violations=1),
+            "code": dict(code_hashes={"code.py": "0" * 64}),
+            "corpus": dict(corpus_sources=[{"path": "nope.csv", "sha256": "0" * 64}]),
+            "schema": dict(schema_version="0.1"),
+        }
+        for label, kwargs in cases.items():
+            with TemporaryDirectory() as tmp:
+                art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE}, **kwargs)
+                res = self._assess(tmp, art)
+            self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_NONE, label)
+
+    def test_cross_league_unknown_type_and_ambiguity_fail_closed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE})
+            self.assertEqual(self._assess(tmp, art, cross=True)["GOALS_FT"]["reason"], "CROSS_LEAGUE_NOT_COVERED")
+            _artifact(tmp, by_league={"140": _STRONG_LEAGUE}, name="dup.json")
+            self.assertEqual(self._assess(tmp, art)["GOALS_FT"]["reason"], "AMBIGUOUS_ARTIFACTS")
+            _artifact(tmp, ctype="UNKNOWN", name="unknown.json")
+            self.assertEqual(self._assess(tmp, art, ctype="UNKNOWN")["GOALS_FT"]["reason"], "COMPETITION_TYPE_UNKNOWN")
+
+    def test_catalog_aliases_resolve(self) -> None:
+        res = {"MATCH_RESULT_1X2": {"level": ca.LEVEL_LIMITED}}
+        self.assertEqual(ca.lookup(res, "1X2")["level"], ca.LEVEL_LIMITED)
+
+    def test_repo_has_no_artifacts_today(self) -> None:
+        # Efecto esperado del hallazgo 1: hoy no hay artefactos, nada queda acreditado.
+        self.assertFalse(any(ca.ACCREDITATION_DIR.glob("*.json")) if ca.ACCREDITATION_DIR.is_dir() else False)
+
+
+class TestCollectivePolicyCalibrationLevels(unittest.TestCase):
+    def test_not_accredited_is_exploratory_only(self) -> None:
+        res = _goals_ft(calibration=None)
+        self.assertFalse(res["bet_authorized"])
+        self.assertEqual(res["status"], "SOLO_EXPLORATORIO_CALIBRACION_NO_ACREDITADA")
+        self.assertEqual(res["calibration_level"], ca.LEVEL_NONE)
+        self.assertEqual(res["raw_kelly_stake_pct"], 0.0)
+
+    def test_limited_shrinks_harder_and_caps_stake(self) -> None:
+        kw = dict(odd=2.10, p_model=0.62, p_low=0.55, p_high=0.70, raw_sample_n=20, effective_sample_n=20,
+                  devig_info={"p_market_fair": 0.52, "overround": 0.04})
+        full = _goals_ft(**kw)
+        lim = _goals_ft(calibration=LIMITED, **kw)
+        self.assertTrue(full["bet_authorized"])
+        self.assertAlmostEqual(lim["p_model"], 0.57, places=4)
+        self.assertLess(lim["p_model"], full["p_model"])
+        self.assertEqual(lim["calibration_level"], ca.LEVEL_LIMITED)
+        self.assertLessEqual(lim["raw_kelly_stake_pct"], ca.LIMITED_MAX_STAKE_PCT)
+        self.assertGreater(full["raw_kelly_stake_pct"], ca.LIMITED_MAX_STAKE_PCT)
+
+    def test_limited_blocks_lower_divergence(self) -> None:
+        kw = dict(odd=2.10, p_model=0.67, p_low=0.58, p_high=0.75, raw_sample_n=20, effective_sample_n=20,
+                  devig_info={"p_market_fair": 0.52, "overround": 0.04})
+        self.assertNotEqual(_goals_ft(**kw)["status"], "REVISION_DIVERGENCIA_EXTREMA")
+        self.assertEqual(_goals_ft(calibration=LIMITED, **kw)["status"], "REVISION_DIVERGENCIA_EXTREMA")
 
 
 _REAL_PACKET = Path(

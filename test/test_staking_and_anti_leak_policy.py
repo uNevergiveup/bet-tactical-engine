@@ -113,6 +113,8 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
             effective_sample_n=13.5,
             devig_info={"p_market_fair": 0.545, "overround": 0.052},
             min_acceptable_odd=1.68,
+            # Desde la auditoría 2026-12-02 la acreditación viene de un artefacto, no de una constante.
+            calibration={"level": "ACREDITADA", "calibration_status": "CALIBRATED_OUT_OF_SAMPLE"},
         )
         self.assertTrue(goals_ok["bet_authorized"])
         self.assertGreaterEqual(goals_ok["raw_kelly_stake_pct"], 0.50)
@@ -130,6 +132,7 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
             raw_sample_n=16,
             effective_sample_n=13.5,
             min_acceptable_odd=1.65,
+            calibration={"level": "ACREDITADA", "calibration_status": "CALIBRATED_OUT_OF_SAMPLE"},
         )
         self.assertFalse(goals_dropped["bet_authorized"])
         self.assertIn("CUOTA_BAJO_PISO_DECLARADO", goals_dropped["status"])

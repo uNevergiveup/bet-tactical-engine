@@ -447,10 +447,26 @@ def evaluate_collective_quant_policy(
     tactical_warnings: tuple[str, ...] | list[str] = (),
     min_acceptable_odd: float | None = None,
     settlement_verified: bool = True,
+    calibration: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Aplica reglas anti-fuga, control de margen (devigging) y autorización cuantitativa
     sobre mercados colectivos de equipo/partido.
+
+    `calibration` es la evaluación de `calibration_accreditation` para la familia. Sin ella
+    la familia es NO_ACREDITADA y solo puede quedar como exploratoria (falla cerrado).
     """
+    from .calibration_accreditation import (
+        LEVEL_ACCREDITED,
+        LEVEL_LIMITED,
+        LIMITED_MARKET_SHRINK_MODEL_WEIGHT,
+        LIMITED_MAX_MODEL_MARKET_DIVERGENCE,
+        LIMITED_MAX_STAKE_PCT,
+        lookup,
+    )
+
+    cal = calibration if calibration is not None else lookup(None, market_family)
+    cal_level = cal.get("level")
+    cal_limited = cal_level == LEVEL_LIMITED
     fam = str(market_family or "").upper()
     dir_up = str(direction or "").upper()
     scope_t = str(temporal_scope or "FT").upper()
@@ -492,6 +508,12 @@ def evaluate_collective_quant_policy(
                 p_lo_eff = round(0.55 * p_lo_eff + 0.45 * float(p_mkt_fair), 4)
         elif mkt_diff is not None and mkt_diff > 0.18:
             p_eff = round(0.75 * float(p_model) + 0.25 * float(p_mkt_fair), 4)
+        if cal_limited:
+            # LIMITADA: encogimiento hacia el mercado siempre y más fuerte que los anteriores.
+            w = LIMITED_MARKET_SHRINK_MODEL_WEIGHT
+            p_eff = round(w * float(p_model) + (1.0 - w) * float(p_mkt_fair), 4)
+            if p_low is not None:
+                p_lo_eff = round(w * float(p_low) + (1.0 - w) * float(p_mkt_fair), 4)
 
     fair_odd = round(1.0 / p_eff, 3) if p_eff > 1e-6 else None
     ev_mod = round(p_eff * odd_f - 1.0, 4)
@@ -546,11 +568,16 @@ def evaluate_collective_quant_policy(
     # Divergencia extrema modelo-mercado: bloqueo duro independiente de la cuota.
     # Sin precio limpio (p_market_fair) la divergencia no es verificable -> falla cerrado.
     divergence_review = False
+    max_divergence = LIMITED_MAX_MODEL_MARKET_DIVERGENCE if cal_limited else MAX_MODEL_MARKET_DIVERGENCE
     if mkt_diff is None:
         blocks.append("DIVERGENCIA_MODELO_MERCADO_NO_VERIFICABLE(sin_p_market_fair)")
-    elif abs(mkt_diff) > MAX_MODEL_MARKET_DIVERGENCE:
+    elif abs(mkt_diff) > max_divergence:
         divergence_review = True
-        blocks.insert(0, f"DIVERGENCIA_EXTREMA_MODELO_MERCADO(|{mkt_diff:+.3f}|>{MAX_MODEL_MARKET_DIVERGENCE:.2f})")
+        blocks.insert(0, f"DIVERGENCIA_EXTREMA_MODELO_MERCADO(|{mkt_diff:+.3f}|>{max_divergence:.2f})")
+
+    not_accredited = cal_level not in (LEVEL_ACCREDITED, LEVEL_LIMITED)
+    if not_accredited:
+        blocks.append(f"CALIBRACION_NO_ACREDITADA({cal.get('reason')})")
 
     # 3. Regla de autorización principal para GOALS_FT (la familia más sólida) y colectivos limpios
     is_goals_ft = fam in {"GOALS_FT", "GOALS_TOTAL", "GOALS_TEAM"} and scope_t == "FT"
@@ -579,6 +606,7 @@ def evaluate_collective_quant_policy(
         effective_n=n_eff,
         p_low=p_lo_eff,
         p_high=p_high,
+        max_single_pct=LIMITED_MAX_STAKE_PCT if cal_limited else MAX_SINGLE_STAKE_PCT,
     )
     if not blocks and stake_pct < MIN_SINGLE_STAKE_PCT:
         blocks.append("EV_INSUFICIENTE_PARA_STAKE_MINIMO")
@@ -588,6 +616,8 @@ def evaluate_collective_quant_policy(
         status = "BET_COLECTIVO_AUTORIZADO"
     elif divergence_review:
         status = "REVISION_DIVERGENCIA_EXTREMA"
+    elif not_accredited:
+        status = "SOLO_EXPLORATORIO_CALIBRACION_NO_ACREDITADA"
     else:
         status = "BLOQUEADO_FUGA_ESTRUCTURAL" if leak_blocked else f"NO_BET:{blocks[0]}"
 
@@ -608,6 +638,10 @@ def evaluate_collective_quant_policy(
         "opposite_odd": opp_odd,
         "model_minus_market_fair": mkt_diff,
         "model_market_divergence_review": divergence_review,
+        "calibration_level": cal_level,
+        "calibration_status": cal.get("calibration_status"),
+        "calibration_reason": cal.get("reason"),
+        "calibration_artifact_sha256": cal.get("artifact_sha256"),
         "break_even_prob": be_prob,
         "fair_odd": fair_odd,
         "ev_model": ev_mod,
