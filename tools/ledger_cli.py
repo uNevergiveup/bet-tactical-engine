@@ -16,7 +16,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import store  # noqa: E402
+from bet_engine.ledger import metrics, store  # noqa: E402
 
 
 def _sha256_file(path: Path) -> str:
@@ -114,6 +114,20 @@ def ingest_settlement(liquidacion_path: Path | str, db_path: Path | str) -> dict
     return counters
 
 
+def build_report(db_path: Path | str, *, min_n: int = 30) -> dict[str, Any]:
+    """Informe modelo vs mercado, CLV y ROI, por `market_family` y total."""
+    rows = store.fetch_rows(db_path)
+    by_family: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_family.setdefault(r.get("market_family") or "DESCONOCIDA", []).append(r)
+    return {
+        "schema_version": store.SCHEMA_VERSION,
+        "min_n": min_n,
+        "total": metrics.summarize(rows, min_n=min_n),
+        "by_market_family": {fam: metrics.summarize(rs, min_n=min_n) for fam, rs in sorted(by_family.items())},
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ledger de selecciones (modelo vs mercado)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -123,6 +137,9 @@ def build_parser() -> argparse.ArgumentParser:
     q = sub.add_parser("ingest-settlement", help="Ingiere un liquidacion.json")
     q.add_argument("--liquidacion-json", type=Path, required=True)
     q.add_argument("--db", type=Path, default=None)
+    r = sub.add_parser("report", help="Informe modelo vs mercado, CLV y ROI")
+    r.add_argument("--db", type=Path, default=None)
+    r.add_argument("--min-n", type=int, default=30)
     return parser
 
 
@@ -134,6 +151,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "ingest-settlement":
         print(json.dumps(ingest_settlement(args.liquidacion_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "report":
+        print(json.dumps(build_report(db, min_n=args.min_n), ensure_ascii=False, indent=2))
         return 0
     return 2
 
