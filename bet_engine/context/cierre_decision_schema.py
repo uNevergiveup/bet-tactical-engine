@@ -12,6 +12,10 @@ documento:
     {"decision": "PICK|PICK_TACTICO_PROP|SOLO_CANDIDATO_EXPLORATORIO|NO_BET",
      "selection_id": "...", "stake_pct": 0.0, "veto_reasons": [...],
      "ratifies_quant_decision": true|false}
+
+`selection_id` puede ser `null` (o "") SOLO en NO_BET/SOLO_CANDIDATO_EXPLORATORIO cuando el
+veto es global al partido (varios candidatos, ninguno elegido en particular); PICK y
+PICK_TACTICO_PROP siempre actúan sobre una selección concreta y la exigen.
 """
 
 from __future__ import annotations
@@ -69,11 +73,22 @@ def validate_decision_block(
     if decision not in DECISION_VALUES:
         return False, f"DECISION_BLOCK_INVALID_DECISION({decision!r})", None
 
-    selection_id = block.get("selection_id")
-    if not isinstance(selection_id, str) or not selection_id.strip():
+    # selection_id puede ser null/"" SOLO en NO_BET/SOLO_CANDIDATO_EXPLORATORIO globales (varios
+    # candidatos, ninguno elegido): PICK/PICK_TACTICO_PROP siempre actúan sobre una selección
+    # concreta y la exigen (corrección de revisión: antes esto rechazaba como INVALIDO_FORMATO
+    # un NO_BET global legítimo con varios candidatos en el partido).
+    raw_selection_id = block.get("selection_id")
+    no_pick = raw_selection_id is None or (isinstance(raw_selection_id, str) and not raw_selection_id.strip())
+    if no_pick:
+        if decision not in ZERO_STAKE_DECISIONS:
+            return False, "DECISION_BLOCK_INVALID_SELECTION_ID", None
+        selection_id = None
+    elif isinstance(raw_selection_id, str):
+        selection_id = raw_selection_id
+        if offered_selection_ids is not None and selection_id not in offered_selection_ids:
+            return False, f"DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET({selection_id})", None
+    else:
         return False, "DECISION_BLOCK_INVALID_SELECTION_ID", None
-    if offered_selection_ids is not None and selection_id not in offered_selection_ids:
-        return False, f"DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET({selection_id})", None
 
     stake_pct = block.get("stake_pct")
     if not _is_number(stake_pct) or stake_pct < 0.0 or stake_pct > MAX_STAKE_PCT:

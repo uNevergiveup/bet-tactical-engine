@@ -277,6 +277,29 @@ class TestCierreDecisionSchema(unittest.TestCase):
         self.assertFalse(valid)
         self.assertIn("DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET", reason)
 
+    def test_global_no_bet_accepts_null_or_empty_selection_id(self) -> None:
+        # Corrección de revisión: un NO_BET global (varios candidatos, ninguno elegido) no debe
+        # rechazarse por no nombrar un selection_id concreto.
+        for raw in (None, "", "   "):
+            valid, reason, normalized = cds.validate_decision_block(
+                _valid_block(decision="NO_BET", selection_id=raw, stake_pct=0.0)
+            )
+            self.assertTrue(valid, (raw, reason))
+            self.assertIsNone(normalized["selection_id"])
+        valid, _, normalized = cds.validate_decision_block(
+            _valid_block(decision="SOLO_CANDIDATO_EXPLORATORIO", selection_id=None, stake_pct=0.0)
+        )
+        self.assertTrue(valid)
+        self.assertIsNone(normalized["selection_id"])
+
+    def test_pick_still_requires_a_real_selection_id(self) -> None:
+        valid, reason, _ = cds.validate_decision_block(_valid_block(decision="PICK", selection_id=None))
+        self.assertFalse(valid)
+        self.assertEqual(reason, "DECISION_BLOCK_INVALID_SELECTION_ID")
+        valid2, reason2, _ = cds.validate_decision_block(_valid_block(decision="PICK_TACTICO_PROP", selection_id=""))
+        self.assertFalse(valid2)
+        self.assertEqual(reason2, "DECISION_BLOCK_INVALID_SELECTION_ID")
+
     def test_nonzero_stake_for_no_bet_fails(self) -> None:
         valid, reason, _ = cds.validate_decision_block(_valid_block(decision="NO_BET", stake_pct=0.5))
         self.assertFalse(valid)
@@ -562,9 +585,18 @@ class TestCalibrationAccreditationLevels(unittest.TestCase):
         res = {"MATCH_RESULT_1X2": {"level": ca.LEVEL_LIMITED}}
         self.assertEqual(ca.lookup(res, "1X2")["level"], ca.LEVEL_LIMITED)
 
-    def test_repo_has_no_artifacts_today(self) -> None:
-        # Efecto esperado del hallazgo 1: hoy no hay artefactos, nada queda acreditado.
-        self.assertFalse(any(ca.ACCREDITATION_DIR.glob("*.json")) if ca.ACCREDITATION_DIR.is_dir() else False)
+    def test_goals_ft_domestic_league_artifact_is_limited_not_accredited(self) -> None:
+        # Corrección del hallazgo 4 (ronda de revisión): tools/generate_calibration_artifact.py
+        # generó config/calibration/goals_ft_domestic_league.json a partir del backtest ya
+        # comprometido (audit/iteracion_2_1a/BASELINE_REPRODUCIBLE.json). Sin columna de liga en
+        # el CSV de origen, GOALS_FT queda en LIMITADA (nunca ACREDITADA) para cualquier liga.
+        path = ca.ACCREDITATION_DIR / "goals_ft_domestic_league.json"
+        self.assertTrue(path.is_file(), "ejecuta tools/generate_calibration_artifact.py")
+        res = ca.assess_accreditations(league_id=140, competition_type="DOMESTIC_LEAGUE",
+                                       now_utc=datetime.now(timezone.utc))
+        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_LIMITED)
+        self.assertEqual(res["GOALS_FT"]["reason"], "LEAGUE_NOT_COVERED")
+        self.assertEqual(ca.accredited_families(res), frozenset())
 
 
 class TestCollectivePolicyCalibrationLevels(unittest.TestCase):
