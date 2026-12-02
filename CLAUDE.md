@@ -48,6 +48,9 @@ El motor Python evalúa los mercados en **dos carriles complementarios**. Entend
   - Cuando el XI confirmado desmonte el mecanismo (p. ej., cambio de rol, regreso de pivotes que absorben la recuperación, suplencia de las piezas rivales que generaban el roce o alta probabilidad de sustitución en el 60').
   - Cuando el mercado tenga ambigüedad crítica de liquidación sin base cuantitativa ni ventaja clara (ej. `Más tarjetas` 3-way sin modelo ni perfil arbitral).
 
+- **Regla de monotonía**: el stake del bloque de decisión no puede superar `stake_pct_bank` de la asignación de `execution_ticket` ni elegir una selección sin asignación. Solo puedes vetar o reducir. `check-cierre-decision` lo valida.
+- **Props en modo exploratorio**: los props de jugador están en modo exploratorio (`PROPS_EXPLORATORY_ONLY = True` en `staking_and_policy.py`): `PICK_TACTICO_PROP` solo procede si el usuario reactiva el flag. Tope 0.75 %.
+
 ---
 
 ## 3. Cómo exprimir el análisis futbolístico más allá de medias crudas
@@ -90,3 +93,6 @@ Escribe una única evaluación concisa, trazable y sin duplicados con:
    <ruta> --cierre-json <ruta> --fixture-id <id>` antes de considerar la decisión ejecutable: un bloque ausente,
    mal formado o con un `selection_id` que no esté en el paquete se marca `INVALIDO_FORMATO` y no se audita como
    decisión válida.
+   Además, el bloque debe respetar la regla de monotonía: el `stake_pct` no puede superar `stake_pct_bank` de la
+   asignación de `execution_ticket` ni elegir una selección sin asignación (solo vetar o reducir); si no, se marca
+   `INVALIDO_FORMATO`. Los props de jugador están en modo exploratorio (`PROPS_EXPLORATORY_ONLY = True`, tope 0.75 %).
