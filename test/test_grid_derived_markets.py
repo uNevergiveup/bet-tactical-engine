@@ -67,6 +67,21 @@ class TestGridDerivedMarkets(unittest.TestCase):
         with self.assertRaises(ValueError):
             gdm.prob_win_margin_exact(self.grid, "home", 0)
 
+    def test_win_margin_at_least_sums_exact_margins_from_threshold_up(self) -> None:
+        at_least_1 = gdm.prob_win_margin_at_least(self.grid, "home", 1)
+        exact_sum = sum(gdm.prob_win_margin_exact(self.grid, "home", m) for m in range(1, 3))
+        self.assertAlmostEqual(at_least_1, exact_sum, places=4)
+
+    def test_result_and_btts_partition_sums_to_result(self) -> None:
+        home_win = gdm.prob_result_and_total(self.grid, "home_win", 0, None)
+        parts = gdm.prob_result_and_btts(self.grid, "home_win", "yes") + gdm.prob_result_and_btts(self.grid, "home_win", "no")
+        self.assertAlmostEqual(parts, home_win, places=4)
+
+    def test_double_chance_and_btts_partition_sums_to_double_chance(self) -> None:
+        dc_12 = gdm.prob_double_chance_and_goals(self.grid, "12", 0, None)
+        parts = gdm.prob_double_chance_and_btts(self.grid, "12", "yes") + gdm.prob_double_chance_and_btts(self.grid, "12", "no")
+        self.assertAlmostEqual(parts, dc_12, places=4)
+
     def test_exact_total_goals_matches_range(self) -> None:
         self.assertEqual(gdm.prob_exact_total_goals(self.grid, 2), gdm.prob_goal_range(self.grid, 2, 2))
 

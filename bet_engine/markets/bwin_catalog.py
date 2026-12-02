@@ -228,6 +228,8 @@ def is_default_modeled_key(canonical_key: str | None, market_family: str) -> boo
         "EXACT_SCORE",
         "EUROPEAN_HANDICAP_1X2",
         "HANDICAP_1_2",
+        "MULTIGOAL_TEAM",
+        "RESULT_AND_GOALS",
     }:
         return not canonical_key.endswith("_draw")
     if market_family == "ON_TARGET_COLLECTIVE":
@@ -791,6 +793,56 @@ def _classify_selection(
         if sel_low == "no":
             ckey = f"{pref_btts}btts_no"
             return fam, ckey, "no", None, "MATCH", None, True, "VERIFIED_STANDARD", "OK"
+
+    # 5b. Multigol por equipo y Resultado + total de goles: particiones puras de la misma
+    # grilla conjunta de goles que ya usa el hándicap europeo (hallazgo 8, auditoría
+    # hour_batches 2026-12-02; literales confirmados en TXT reales capturados).
+    m_team_multigoal = re.fullmatch(r"(.+?)\s*-\s*multigol", base)
+    if m_team_multigoal:
+        team_part = m_team_multigoal.group(1).strip()
+        side, ent = None, None
+        if _match_team_key(team_part, home_keys):
+            side, ent = "HOME", home_name
+        elif _match_team_key(team_part, away_keys):
+            side, ent = "AWAY", away_name
+        fam = "MULTIGOAL_TEAM"
+        m_range = re.fullmatch(r"(\d+)-(\d+)\s*s[ií]", sel_low)
+        m_open = re.fullmatch(r"(\d+)\+\s*s[ií]", sel_low)
+        if side and m_range:
+            lo, hi = int(m_range.group(1)), int(m_range.group(2))
+            ckey = f"{side.lower()}_multigoal_{lo}_{hi}"
+            return fam, ckey, "between", f"{lo}-{hi}", side, ent, True, "VERIFIED_STANDARD", "GRID_DERIVED_SUM"
+        if side and m_open:
+            lo = int(m_open.group(1))
+            ckey = f"{side.lower()}_multigoal_{lo}_plus"
+            return fam, ckey, "at_least", f"{lo}+", side, ent, True, "VERIFIED_STANDARD", "GRID_DERIVED_SUM"
+        return fam, None, None, None, side or "UNKNOWN", ent, False, "SETTLEMENT_UNVERIFIED", "MULTIGOAL_TEAM_UNRESOLVED"
+
+    if base.startswith("resultado del partido y total de goles"):
+        m_rg = re.fullmatch(r"(.+?)\s+y\s+(mas de|m[aá]s de|menos de)\s+(\d+(?:[.,]\d+)?)\s*goles", sel_low)
+        fam = "RESULT_AND_GOALS"
+        if m_rg:
+            prefix, dir_txt, line_txt = m_rg.groups()
+            prefix = prefix.strip()
+            direction = "over" if dir_txt.startswith(("mas", "más")) else "under"
+            try:
+                line_dec = Decimal(line_txt.replace(",", "."))
+            except InvalidOperation:
+                line_dec = None
+            if line_dec is not None and (line_dec * 2) % 1 == 0:
+                if prefix == "empate":
+                    result = "draw"
+                elif _match_team_key(prefix, home_keys):
+                    result = "home_win"
+                elif _match_team_key(prefix, away_keys):
+                    result = "away_win"
+                else:
+                    result = None
+                if result:
+                    l_slug = str(line_dec).replace(".", "_")
+                    ckey = f"result_and_goals_{result}_{direction}_{l_slug}"
+                    return fam, ckey, direction, str(line_dec), "MATCH", None, True, "VERIFIED_STANDARD", "GRID_DERIVED_SUM"
+        return fam, None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "RESULT_AND_GOALS_UNRESOLVED"
 
     # 6. 1X2, Double Chance, DNB, Handicap 1X2, Exact Score, First to score, Combos
     if base == "resultado del partido":

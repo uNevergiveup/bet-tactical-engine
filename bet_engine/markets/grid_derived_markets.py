@@ -12,9 +12,9 @@ Familias cubiertas aquí (derivables con confianza, sin datos adicionales):
 - Doble oportunidad + total de goles combinado.
 - Resultado (1/X/2) + total de goles combinado.
 - Rangos de goles por umbrales (equivalente a multigol con límites abiertos).
-- Margen de victoria exacto (gana por exactamente N goles).
+- Margen de victoria exacto o abierto (gana por exactamente N goles, o por N o más).
 - Goles totales exactos (partido o por equipo).
-- Gana y ambos marcan (BTTS) combinado.
+- Gana y ambos marcan (BTTS) combinado, con resultado 1X2 o con doble oportunidad.
 - Par/impar de goles totales.
 
 Explícitamente NO cubiertas aquí (requieren datos o lógica que la matriz de goles no
@@ -133,6 +133,71 @@ def prob_win_and_btts(grid: Grid, side: str) -> float:
             if side == "home" and i <= j:
                 continue
             if side == "away" and j <= i:
+                continue
+            total += grid[i][j]
+    return round(max(0.0, min(1.0, total)), 4)
+
+
+def prob_win_margin_at_least(grid: Grid, side: str, margin: int) -> float:
+    """P(`side` gana por `margin` goles o más). `side` en {"home", "away"}, `margin` >= 1.
+    Complementa `prob_win_margin_exact` para líneas abiertas tipo "gana por 4 o más goles"."""
+    if side not in ("home", "away"):
+        raise ValueError(f"UNKNOWN_SIDE:{side}")
+    if margin < 1:
+        raise ValueError("MARGIN_MUST_BE_POSITIVE")
+    mg = _max_idx(grid)
+    total = 0.0
+    for i in range(mg + 1):
+        for j in range(mg + 1):
+            diff = (i - j) if side == "home" else (j - i)
+            if diff >= margin:
+                total += grid[i][j]
+    return round(max(0.0, min(1.0, total)), 4)
+
+
+def prob_result_and_btts(grid: Grid, result: str, btts: str) -> float:
+    """P(resultado 1X2 `result` AND ambos equipos marcan `btts`). `result` en
+    {"home_win", "draw", "away_win"}, `btts` en {"yes", "no"}."""
+    if result not in ("home_win", "draw", "away_win"):
+        raise ValueError(f"UNKNOWN_RESULT:{result}")
+    if btts not in ("yes", "no"):
+        raise ValueError(f"UNKNOWN_BTTS:{btts}")
+    mg = _max_idx(grid)
+    total = 0.0
+    for i in range(mg + 1):
+        for j in range(mg + 1):
+            if result == "home_win" and i <= j:
+                continue
+            if result == "draw" and i != j:
+                continue
+            if result == "away_win" and i >= j:
+                continue
+            both_scored = i > 0 and j > 0
+            if (btts == "yes") != both_scored:
+                continue
+            total += grid[i][j]
+    return round(max(0.0, min(1.0, total)), 4)
+
+
+def prob_double_chance_and_btts(grid: Grid, chance: str, btts: str) -> float:
+    """P(doble oportunidad `chance` AND ambos equipos marcan `btts`). `chance` en
+    {"1X", "X2", "12"}, `btts` en {"yes", "no"}."""
+    if chance not in ("1X", "X2", "12"):
+        raise ValueError(f"UNKNOWN_DOUBLE_CHANCE:{chance}")
+    if btts not in ("yes", "no"):
+        raise ValueError(f"UNKNOWN_BTTS:{btts}")
+    mg = _max_idx(grid)
+    total = 0.0
+    for i in range(mg + 1):
+        for j in range(mg + 1):
+            if chance == "1X" and i < j:
+                continue
+            if chance == "X2" and i > j:
+                continue
+            if chance == "12" and i == j:
+                continue
+            both_scored = i > 0 and j > 0
+            if (btts == "yes") != both_scored:
                 continue
             total += grid[i][j]
     return round(max(0.0, min(1.0, total)), 4)

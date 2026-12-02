@@ -180,6 +180,8 @@ def _family_calibration_info(
         "DRAW_NO_BET",
         "EUROPEAN_HANDICAP_1X2",
         "HANDICAP_1_2",
+        "MULTIGOAL_TEAM",
+        "RESULT_AND_GOALS",
     ):
         return False, "JOINT_MATCH_CALIBRATION_NOT_ACCREDITED"
     if "H1" in family:
@@ -885,6 +887,59 @@ class BwinMarketEvaluator:
                 if sk in odds:
                     pm, pl, ph = _eval_grid_predicate(ft_grids, ft_center, pred)
                     _append_quoted_derived(fam=fam, skey=sk, p_mod=pm, p_lo=pl, p_hi=ph, settlement=stl, s_n=sample_ft)
+
+            # Multigol por equipo FT (hallazgo 8, auditoría 2026-12-02): suma pura sobre la
+            # misma grilla, sin estimación nueva. Rango cerrado [lo,hi] o abierto "lo+".
+            for side_tag in ("home", "away"):
+                for lo in range(0, 7):
+                    for hi in range(lo, 7):
+                        sk = f"{side_tag}_multigoal_{lo}_{hi}"
+                        if sk in odds:
+                            pred = (
+                                (lambda i, j, lo=lo, hi=hi: lo <= i <= hi)
+                                if side_tag == "home"
+                                else (lambda i, j, lo=lo, hi=hi: lo <= j <= hi)
+                            )
+                            pm, pl, ph = _eval_grid_predicate(ft_grids, ft_center, pred)
+                            _append_quoted_derived(
+                                fam="MULTIGOAL_TEAM", skey=sk, p_mod=pm, p_lo=pl, p_hi=ph,
+                                settlement="MULTIGOAL_TEAM_REGULATION_TIME", s_n=sample_ft,
+                            )
+                    sk_open = f"{side_tag}_multigoal_{lo}_plus"
+                    if lo >= 1 and sk_open in odds:
+                        pred = (
+                            (lambda i, j, lo=lo: i >= lo) if side_tag == "home" else (lambda i, j, lo=lo: j >= lo)
+                        )
+                        pm, pl, ph = _eval_grid_predicate(ft_grids, ft_center, pred)
+                        _append_quoted_derived(
+                            fam="MULTIGOAL_TEAM", skey=sk_open, p_mod=pm, p_lo=pl, p_hi=ph,
+                            settlement="MULTIGOAL_TEAM_REGULATION_TIME", s_n=sample_ft,
+                        )
+
+            # Resultado del partido + total de goles FT (hallazgo 8): partición resultado AND
+            # línea O/U, misma grilla que ya usa el 1X2 y el hándicap europeo.
+            for result_tag, pred_result in (
+                ("home_win", lambda i, j: i > j),
+                ("draw", lambda i, j: i == j),
+                ("away_win", lambda i, j: i < j),
+            ):
+                for line in (0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5):
+                    l_slug = str(line).replace(".", "_")
+                    over_thresh = int(line + 0.5)
+                    for direction, pred_dir in (
+                        ("over", lambda i, j, th=over_thresh: (i + j) >= th),
+                        ("under", lambda i, j, th=over_thresh: (i + j) < th),
+                    ):
+                        sk = f"result_and_goals_{result_tag}_{direction}_{l_slug}"
+                        if sk in odds:
+                            pred = (
+                                lambda i, j, pr=pred_result, pd=pred_dir: pr(i, j) and pd(i, j)
+                            )
+                            pm, pl, ph = _eval_grid_predicate(ft_grids, ft_center, pred)
+                            _append_quoted_derived(
+                                fam="RESULT_AND_GOALS", skey=sk, p_mod=pm, p_lo=pl, p_hi=ph,
+                                settlement="RESULT_AND_GOALS_REGULATION_TIME", s_n=sample_ft,
+                            )
 
             # Marcador exacto FT: solo se preserva auditoría de contratos equivalentes (0-0 y 1-1); el resto queda descartado por sobre-margen
             for sk, odd_val in sorted(odds.items()):

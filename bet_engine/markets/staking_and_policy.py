@@ -592,8 +592,13 @@ def evaluate_collective_quant_policy(
     if not_accredited:
         blocks.append(f"CALIBRACION_NO_ACREDITADA({cal.get('reason')})")
 
-    # 3. Regla de autorización principal para GOALS_FT (la familia más sólida) y colectivos limpios
-    is_goals_ft = fam in {"GOALS_FT", "GOALS_TOTAL", "GOALS_TEAM"} and scope_t == "FT"
+    # 3. Regla de autorización principal para GOALS_FT (la familia más sólida) y colectivos limpios.
+    # MULTIGOAL_TEAM/RESULT_AND_GOALS (hallazgo 8) se derivan de la misma grilla de goles: se les
+    # exige como mínimo la misma disciplina que a GOALS_FT, nunca más laxa. En la práctica no hay
+    # par devig de 2 vías para estas selecciones (no son complementarias), así que
+    # DIVERGENCIA_MODELO_MERCADO_NO_VERIFICABLE las bloquea de todas formas hasta que exista un
+    # devig multi-vía o un umbral de margen propio para estas familias (pendiente overround real).
+    is_goals_ft = fam in {"GOALS_FT", "GOALS_TOTAL", "GOALS_TEAM", "MULTIGOAL_TEAM", "RESULT_AND_GOALS"} and scope_t == "FT"
     if is_goals_ft:
         min_n_goals = 10 if not is_cross_league else 12
         # La puerta usa la muestra más pequeña entre n bruto y n efectivo; sin n efectivo falla cerrado.
