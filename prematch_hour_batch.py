@@ -1989,7 +1989,8 @@ def settle(args, steps):
     if llm_response_path.is_file():
         offered_ids = {c.get("selection_id") for c in comparisons if c.get("selection_id")}
         llm_decision = validate_cierre_llm_markdown(
-            llm_response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids
+            llm_response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids,
+            allocations=allocations,
         )
 
     doc = {

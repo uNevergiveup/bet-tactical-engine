@@ -113,15 +113,48 @@ def validate_decision_block(
     }
 
 
+# Carril de evaluación que exige cada decisión que apuesta (CLAUDE.md §2).
+_LANE_BY_DECISION = {"PICK": "QUANT_CALIBRATED", "PICK_TACTICO_PROP": "TACTICAL_PROP_LLM_GATED"}
+
+
+def check_monotonic_against_quant(block: dict[str, Any], allocations: list[dict[str, Any]]) -> tuple[bool, str | None]:
+    """Regla de monotonía: el LLM solo puede vetar o reducir stake, nunca escalar.
+
+    `block` es el bloque ya normalizado (salida de `validate_decision_block`) y `allocations`
+    las asignaciones de `execution_ticket`. Devuelve (ok, motivo_si_falla)."""
+    alloc_by_id = {a.get("selection_id"): a for a in allocations if a.get("decision") == "BET"}
+    decision = block.get("decision")
+    if decision in ZERO_STAKE_DECISIONS:
+        return True, None  # vetar siempre se permite
+    selection_id = block.get("selection_id")
+    alloc = alloc_by_id.get(selection_id)
+    if alloc is None:
+        return False, f"LLM_ESCALA_SELECCION_NO_AUTORIZADA({selection_id})"
+    quant_stake = float(alloc.get("stake_pct_bank") or 0.0)
+    llm_stake = float(block.get("stake_pct") or 0.0)
+    if llm_stake > quant_stake + 1e-9:
+        return False, f"LLM_STAKE_SUPERA_CUANTITATIVO(llm={llm_stake},quant={quant_stake})"
+    if alloc.get("evaluation_lane") != _LANE_BY_DECISION.get(decision):
+        return False, "LLM_DECISION_CARRIL_INCOHERENTE"
+    return True, None
+
+
 def validate_cierre_llm_markdown(
     markdown_text: str,
     *,
     offered_selection_ids: set[str] | frozenset[str] | None = None,
+    allocations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Punto de entrada único para el flujo de refresh/cierre: lee el markdown completo y
-    devuelve un veredicto de formato, nunca lanza. `status` es `OK` o `INVALIDO_FORMATO`."""
+    devuelve un veredicto de formato, nunca lanza. `status` es `OK` o `INVALIDO_FORMATO`.
+
+    Si `allocations` no es None se aplica además la regla de monotonía frente al cuantitativo."""
     block = extract_decision_block(markdown_text)
     valid, reason, normalized = validate_decision_block(block, offered_selection_ids=offered_selection_ids)
     if not valid:
         return {"status": "INVALIDO_FORMATO", "reason": reason, "decision_block": None}
+    if allocations is not None:
+        ok, mono_reason = check_monotonic_against_quant(normalized, allocations)
+        if not ok:
+            return {"status": "INVALIDO_FORMATO", "reason": mono_reason, "decision_block": None}
     return {"status": "OK", "reason": None, "decision_block": normalized}

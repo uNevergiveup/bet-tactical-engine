@@ -2187,6 +2187,7 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         print(f"RESPONSE_FILE_NOT_FOUND:{response_path}")
         return 1
     offered_ids = None
+    allocations = None
     if args.cierre_json:
         cierre_doc = _read_json(args.cierre_json.expanduser().resolve())
         row = next((r for r in cierre_doc.get("fixtures") or [] if r.get("fixture_id") == args.fixture_id), None)
@@ -2194,8 +2195,9 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
             print(f"FIXTURE_NOT_IN_CIERRE_JSON:{args.fixture_id}")
             return 1
         offered_ids = {c.get("selection_id") for c in row.get("comparisons") or [] if c.get("selection_id")}
+        allocations = (row.get("execution_ticket") or {}).get("allocations") or []
     verdict = validate_cierre_llm_markdown(
-        response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids
+        response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids, allocations=allocations
     )
     if verdict["status"] != "OK":
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}")
