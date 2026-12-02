@@ -708,6 +708,13 @@ def prepare(args, steps):
     evidence_path = output / "lote_evidencia.json"
     steps._atomic_json(evidence_path, _evidence_only_packet(packet))
     valued_families, exploratory_only_families = _valuable_market_families(packet)
+    from bet_engine.markets.bias_monitor import check_batch_for_directional_bias
+
+    bias_report = check_batch_for_directional_bias(packet)
+    bias_path = output / "sesgo_direccional.json"
+    steps._atomic_json(bias_path, bias_report)
+    for warn_msg in bias_report["warnings"]:
+        print(f"  [WARN] {warn_msg}")
     auto_shortlist_path = output / "prefinalistas_quant_auto.json"
     auto_shortlist = _build_auto_quant_shortlist(packet)
     steps._atomic_json(auto_shortlist_path, auto_shortlist)
@@ -771,6 +778,7 @@ def prepare(args, steps):
         prompt, response, lines, instruction_name="instruccion_analista_cuotas.txt")
     print(f"  lote_json: {path}")
     print(f"  lote_evidencia_json: {evidence_path}")
+    print(f"  sesgo_direccional_json: {bias_path}")
     print(f"  prefinalistas_quant_auto_json: {auto_shortlist_path}")
     print(f"  prompt_analista_cuotas: {prompt}")
     print(f"  prefinalistas_json: {response}")

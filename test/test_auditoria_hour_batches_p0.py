@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import prematch_hour_batch as hb
 from bet_engine.context import cierre_decision_schema as cds
 from bet_engine.context.closing_brief import _extract_unique_team_signals, build_closing_brief
+from bet_engine.markets import bias_monitor as bm
 from bet_engine.markets import calibration_accreditation as ca
 from bet_engine.markets.staking_and_policy import (
     MAX_MODEL_MARKET_DIVERGENCE,
@@ -302,6 +303,60 @@ class TestCierreDecisionSchema(unittest.TestCase):
         verdict = cds.validate_cierre_llm_markdown(bad_text)
         self.assertEqual(verdict["status"], "INVALIDO_FORMATO")
         self.assertEqual(verdict["reason"], "DECISION_BLOCK_NOT_FOUND_OR_NOT_JSON")
+
+
+def _biased_option(market_family, direction, p_model_raw, p_market_fair):
+    return {"market_family": market_family, "direction": direction,
+            "quant_policy": {"p_model_raw": p_model_raw, "p_market_fair": p_market_fair}}
+
+
+class TestDirectionalBiasMonitor(unittest.TestCase):
+    """Hallazgo 4: chequeo automatizado del sesgo modelo-mercado hacia UNDER por lote,
+    sobre TODAS las opciones con p_model (no solo las autorizadas)."""
+
+    def test_pure_under_bias_detected_above_threshold(self) -> None:
+        options = [
+            _biased_option("GOALS_FT", "UNDER", 0.60, 0.55),
+            _biased_option("GOALS_FT", "UNDER", 0.58, 0.50),
+            _biased_option("GOALS_FT", "OVER", 0.42, 0.45),
+        ]
+        report = bm.compute_directional_bias(options)
+        stats = report["GOALS_FT"]
+        self.assertEqual(stats["n"], 3)
+        self.assertGreater(stats["mean_model_minus_market_toward_under"], bm.MAX_ABS_MEAN_DIRECTIONAL_BIAS)
+        self.assertTrue(stats["exceeds_threshold"])
+        self.assertAlmostEqual(stats["pct_favors_under"], 1.0)
+
+    def test_balanced_options_do_not_trigger(self) -> None:
+        options = [
+            _biased_option("GOALS_FT", "UNDER", 0.52, 0.50),
+            _biased_option("GOALS_FT", "OVER", 0.49, 0.50),
+        ]
+        stats = bm.compute_directional_bias(options)["GOALS_FT"]
+        self.assertFalse(stats["exceeds_threshold"])
+
+    def test_options_without_quant_or_unmonitored_family_are_ignored(self) -> None:
+        options = [
+            {"market_family": "GOALS_FT", "direction": "UNDER", "quant_policy": {}},
+            _biased_option("CORNERS", "UNDER", 0.60, 0.40),
+        ]
+        self.assertEqual(bm.compute_directional_bias(options), {})
+
+    def test_check_batch_aggregates_across_fixtures_and_warns(self) -> None:
+        packet = {"fixtures": [
+            {"fixture_id": 1, "priced_and_linked_options": [
+                _biased_option("GOALS_FT", "UNDER", 0.60, 0.50),
+                _biased_option("GOALS_H1", "UNDER", 0.55, 0.50),
+            ]},
+            {"fixture_id": 2, "priced_and_linked_options": [
+                _biased_option("GOALS_FT", "UNDER", 0.58, 0.50),
+            ]},
+        ]}
+        result = bm.check_batch_for_directional_bias(packet)
+        self.assertEqual(result["by_family"]["GOALS_FT"]["n"], 2)
+        self.assertEqual(len(result["warnings"]), 2)
+        self.assertTrue(any("GOALS_FT" in w for w in result["warnings"]))
+        self.assertTrue(any("GOALS_H1" in w for w in result["warnings"]))
 
 
 class _Steps:
