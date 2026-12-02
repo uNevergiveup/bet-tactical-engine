@@ -186,6 +186,52 @@ class TestOtherLeakGuardsUseEffectiveN(unittest.TestCase):
                               for b in passing["blocking_reasons"]), passing["blocking_reasons"])
 
 
+class TestPrefinalistAnchoringGuard(unittest.TestCase):
+    """Hallazgo 9: la evidencia que redacta case_for no debe traer EV/p_model del motor."""
+
+    def _option(self, **overrides):
+        opt = {
+            "selection_id": "s1", "market_family": "GOALS_FT", "market_header_literal": "Total de goles",
+            "selection_literal": "Menos de 2,5", "odd": "1.85", "signals": [], "card_review": None,
+            "accredited_p_model": 0.65,
+            "model_evidence": {"p_model": 0.65, "ev_model": 0.12, "calibration_status": "CALIBRATED_OUT_OF_SAMPLE"},
+            "quant_policy": {"p_model": 0.65, "ev_model": 0.12, "status": "BET_COLECTIVO_AUTORIZADO",
+                             "bet_authorized": True},
+        }
+        opt.update(overrides)
+        return opt
+
+    def test_evidence_only_option_strips_quant_fields(self) -> None:
+        stripped = hb._evidence_only_option(self._option())
+        self.assertNotIn("accredited_p_model", stripped)
+        self.assertNotIn("model_evidence", stripped)
+        self.assertNotIn("quant_policy", stripped)
+        self.assertEqual(stripped["selection_literal"], "Menos de 2,5")
+
+    def test_evidence_only_packet_strips_every_fixture(self) -> None:
+        packet = {"fixtures": [{"fixture_id": 1, "status": "REVISABLE",
+                                 "priced_and_linked_options": [self._option()]}]}
+        evidence = hb._evidence_only_packet(packet)
+        dumped = json.dumps(evidence)
+        self.assertNotIn("quant_policy", dumped)
+        self.assertNotIn("ev_model", dumped)
+        self.assertNotIn("0.65", dumped)
+
+    def test_valuable_market_families_splits_by_p_model_presence(self) -> None:
+        packet = {"fixtures": [
+            {"fixture_id": 1, "status": "REVISABLE", "priced_and_linked_options": [
+                self._option(market_family="GOALS_FT"),
+                self._option(market_family="PLAYER_SHOTS", quant_policy={"p_model": None}),
+            ]},
+            {"fixture_id": 2, "status": "COBERTURA_LIMITADA", "priced_and_linked_options": [
+                self._option(market_family="CORNERS"),
+            ]},
+        ]}
+        valued, exploratory = hb._valuable_market_families(packet)
+        self.assertEqual(valued, ["GOALS_FT"])
+        self.assertEqual(exploratory, ["PLAYER_SHOTS"])
+
+
 class _Steps:
     @staticmethod
     def _sha256_file(path):

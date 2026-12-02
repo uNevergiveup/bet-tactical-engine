@@ -498,6 +498,46 @@ def _market_review_rules():
     ]
 
 
+_QUANT_OPTION_FIELDS = ("accredited_p_model", "model_evidence", "quant_policy")
+
+
+def _evidence_only_option(option):
+    """Copia de una opción de mercado sin EV/p_model/quant_policy del motor (hallazgo 9,
+    auditoría 2026-12-02): evita que el analista ancle su tesis futbolística a la cifra
+    cuantitativa antes de formularla, igual que ya se hace en el brief de cierre
+    (anchoring_guard=FREE_OF_SHADOW_AND_EXECUTION_TICKET_VERDICTS)."""
+    return {k: v for k, v in option.items() if k not in _QUANT_OPTION_FIELDS}
+
+
+def _evidence_only_packet(packet):
+    rows = []
+    for row in packet["fixtures"]:
+        row_copy = dict(row)
+        options = row.get("priced_and_linked_options")
+        if options:
+            row_copy["priced_and_linked_options"] = [_evidence_only_option(o) for o in options]
+        rows.append(row_copy)
+    return {**packet, "fixtures": rows}
+
+
+def _valuable_market_families(packet):
+    """Familias con p_model propio del motor en este lote vs. las que solo pueden quedar
+    como exploratorias (hallazgo 9): evita que el analista proponga candidatos que nunca
+    podrán recibir una estimación cuantitativa."""
+    valued, seen = set(), set()
+    for row in packet["fixtures"]:
+        if row.get("status") != "REVISABLE":
+            continue
+        for opt in row.get("priced_and_linked_options") or []:
+            fam = opt.get("market_family")
+            if not fam:
+                continue
+            seen.add(fam)
+            if (opt.get("quant_policy") or {}).get("p_model") is not None:
+                valued.add(fam)
+    return sorted(valued), sorted(seen - valued)
+
+
 def _export_gemini(steps, output, packet, response):
     """A portable inventory without workstation paths, with a row for every quote."""
     fields = ("selection_id", "market_header_literal", "selection_literal", "odd", "market_family", "temporal_scope",
@@ -665,6 +705,9 @@ def prepare(args, steps):
               "created_at_utc": steps._now_utc().isoformat(), "fixtures": results}
     path = output / "lote.json"
     steps._atomic_json(path, packet)
+    evidence_path = output / "lote_evidencia.json"
+    steps._atomic_json(evidence_path, _evidence_only_packet(packet))
+    valued_families, exploratory_only_families = _valuable_market_families(packet)
     auto_shortlist_path = output / "prefinalistas_quant_auto.json"
     auto_shortlist = _build_auto_quant_shortlist(packet)
     steps._atomic_json(auto_shortlist_path, auto_shortlist)
@@ -681,11 +724,25 @@ def prepare(args, steps):
     response = output / "prefinalistas.json"
     lines = [
         f"# Revisión comercial del lote {slot:%Y-%m-%d %H:%M}–{batch_end:%Y-%m-%d %H:%M} Europe/Madrid", "",
-        f"Abre `{path}` desde el proyecto y revisa `priced_and_linked_options` de cada fixture `REVISABLE`.",
+        "## Fase 1 · Evidencia descriptiva (sin EV/p_model del motor)",
+        f"Abre `{evidence_path}` y revisa `priced_and_linked_options` de cada fixture `REVISABLE`. Este archivo "
+        "no incluye quant_policy ni p_model/EV del motor: fórmate una tesis futbolística para cada candidato "
+        "ANTES de ver cualquier cifra cuantitativa, igual que el cierre separa evidencia de veredicto financiero "
+        "(anchoring_guard).",
         "Lee los catálogos y contrasta los finalistas con los TXT de cuotas y las fuentes estadísticas locales indicadas abajo. "
         "Coteja identidad, corte, línea, selección y precio en los archivos del partido.",
         "Usa el lote y los snapshots guardados en esta corrida como evidencia. Acota las lecturas al lote y a las filas pertinentes de cada archivo compartido.",
         *_market_review_rules(),
+        "",
+        "## Fase 2 · Contraste cuantitativo (después de formular la tesis)",
+        f"Abre ahora `{path}` (incluye quant_policy/p_model/EV) solo para verificar o descartar los candidatos que "
+        "ya redactaste en la Fase 1. `case_for` no debe repetir ni parafrasear EV, p_model ni cuota justa del "
+        "motor: es tu argumento futbolístico independiente, verificable sin esas cifras; usa quant_policy solo "
+        "para decidir si el candidato sobrevive, nunca como argumento de la tesis.",
+        "Familias con p_model propio del motor en este lote (valorables hoy): "
+        + (", ".join(valued_families) or "ninguna")
+        + ". Sin estimación propia (solo exploratorias; no gastes contexto en candidatos exclusivos de ellas): "
+        + (", ".join(exploratory_only_families) or "ninguna") + ".",
         f"Escribe el resumen de cobertura en `{output / 'revision_mercados.md'}`.",
         f"Escribe directamente `{response}` como JSON sin Markdown. Selecciona de cero a tres prefinalistas "
         "y, si aporta valor, un suplente. Usa los fixture_id y selection_id de lote.json.",
@@ -713,6 +770,7 @@ def prepare(args, steps):
     instruction_file, instruction = _write_agent_prompt(
         prompt, response, lines, instruction_name="instruccion_analista_cuotas.txt")
     print(f"  lote_json: {path}")
+    print(f"  lote_evidencia_json: {evidence_path}")
     print(f"  prefinalistas_quant_auto_json: {auto_shortlist_path}")
     print(f"  prompt_analista_cuotas: {prompt}")
     print(f"  prefinalistas_json: {response}")
