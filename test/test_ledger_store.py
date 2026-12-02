@@ -1,0 +1,73 @@
+"""Ledger SQLite (paso 3 del plan)."""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from bet_engine.ledger import store
+
+
+def _row(**kw):
+    base = {
+        "fixture_id": 1, "selection_id": "S1", "bwin_event_id": "E1", "league_id": 39,
+        "kickoff_utc": "2026-12-02T15:00:00Z", "market_family": "GOALS_FT", "odd_open": 2.0,
+        "odd_open_utc": "t0", "p_model_raw": 0.55, "p_model_eff": 0.54, "p_market_fair_open": 0.48,
+        "p_market_fair_last": 0.48, "ev_model": 0.08, "evaluation_lane": "QUANT_CALIBRATED",
+        "bet_authorized": 1, "stake_pct": 1.0, "source_cierre_sha256": "a",
+    }
+    base.update(kw)
+    return base
+
+
+class LedgerStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.db = Path(self._td.name) / "sub" / "l.sqlite"
+
+    def test_init_idempotente_y_meta(self) -> None:
+        store.init_db(self.db)
+        store.init_db(self.db)
+        with sqlite3.connect(self.db) as c:
+            v = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
+        self.assertEqual(v, store.SCHEMA_VERSION)
+
+    def test_insert_y_update_conserva_apertura(self) -> None:
+        self.assertEqual(store.upsert_observation(self.db, _row()), "inserted")
+        r = store.fetch_rows(self.db)[0]
+        self.assertEqual(r["odd_last"], 2.0)
+        upd = _row(odd_open=9.9, odd_open_utc="otro", p_market_fair_open=0.1, odd_last=1.8,
+                   odd_last_utc="t1", p_market_fair_last=0.52, source_cierre_sha256="b")
+        self.assertEqual(store.upsert_observation(self.db, upd), "updated")
+        rows = store.fetch_rows(self.db)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(r["odd_open"], 2.0)
+        self.assertEqual(r["odd_open_utc"], "t0")
+        self.assertEqual(r["p_market_fair_open"], 0.48)
+        self.assertEqual(r["odd_last"], 1.8)
+        self.assertEqual(r["p_market_fair_last"], 0.52)
+        self.assertEqual(r["source_cierre_sha256"], "b")
+
+    def test_set_result(self) -> None:
+        store.upsert_observation(self.db, _row())
+        ok = store.set_result(self.db, 1, "S1", result=1, settlement_status="SETTLED",
+                              settled_utc="t2", llm_decision="NO_BET", llm_stake_pct=0.0, llm_ratifies=False)
+        self.assertTrue(ok)
+        r = store.fetch_rows(self.db, "fixture_id = ?", (1,))[0]
+        self.assertEqual((r["result"], r["settlement_status"], r["llm_decision"], r["llm_ratifies"]),
+                         (1, "SETTLED", "NO_BET", 0))
+        self.assertFalse(store.set_result(self.db, 9, "X", result=None, settlement_status="VOID", settled_utc="t"))
+
+    def test_restriccion_unica(self) -> None:
+        store.upsert_observation(self.db, _row())
+        with sqlite3.connect(self.db) as c:
+            with self.assertRaises(sqlite3.IntegrityError):
+                c.execute("INSERT INTO observations(fixture_id, selection_id) VALUES (1, 'S1')")
+
+
+if __name__ == "__main__":
+    unittest.main()
