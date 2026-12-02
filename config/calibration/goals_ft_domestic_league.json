@@ -3,7 +3,7 @@
   "family": "GOALS_FT",
   "competition_type": "DOMESTIC_LEAGUE",
   "model_version": "CoherentMatchModeler_baseline_2.0_2.1A",
-  "generated_utc": "2026-12-02T09:22:29.795966+00:00",
+  "generated_utc": "2026-12-02T21:19:20.484839+00:00",
   "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_calibration_artifact.py",
   "code_hashes": {
     "bet_engine/modeling/distributions.py": "3f690ae1493a30df63fc20301db133af0449935857f82d6b10b3febbf8c68b26"
@@ -29,7 +29,10 @@
     "brier": 0.236105,
     "baseline_brier": 0.242008,
     "log_loss": 0.664699,
-    "baseline_log_loss": 0.677076
+    "baseline_log_loss": 0.677076,
+    "brier_improvement_mean": 0.005896,
+    "brier_improvement_ci95_low": 0.001996,
+    "brier_improvement_ci95_high": 0.009695
   },
   "by_league": {}
 }

@@ -25,6 +25,7 @@ import csv
 import hashlib
 import json
 import math
+import random
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,6 +53,40 @@ def _oos_window_from_csv() -> tuple[str, str]:
     return min(kickoffs), max(kickoffs)
 
 
+def _club_l20_rows() -> list[dict[str, str]]:
+    """Filas CLUB/L20 del split de test del CSV de predicciones OOS."""
+    with PREDICTIONS_CSV.open(newline="", encoding="utf-8") as fh:
+        return [
+            row for row in csv.DictReader(fh)
+            if row["window"] == "L20" and row["in_split_2248_test"] == "True" and row["stratum"] != "NATIONAL_TEAM"
+        ]
+
+
+def paired_bootstrap_mean_ci(values: list[float], reps: int = 2000, seed: int = 42) -> tuple[float, float]:
+    """IC 95% (percentiles 2.5% y 97.5%) del bootstrap pareado de la media de `values`."""
+    if not values:
+        raise ValueError("paired_bootstrap_mean_ci requiere al menos un valor")
+    rng = random.Random(seed)
+    n = len(values)
+    means = sorted(sum(values[rng.randrange(n)] for _ in range(n)) / n for _ in range(reps))
+    return means[int(0.025 * (reps - 1))], means[int(0.975 * (reps - 1))]
+
+
+def brier_improvement_stats(rows: list[dict[str, str]]) -> dict[str, float]:
+    """Mejora de Brier (over 2.5) del modelo frente al pronóstico constante = tasa observada,
+    con IC bootstrap pareado. d_i = (obs_rate - y_i)^2 - (p_i - y_i)^2 (positivo = mejora)."""
+    ys = [int(r["actual_o25"]) for r in rows]
+    ps = [float(r["p_over_2_5"]) for r in rows]
+    obs_rate = sum(ys) / len(ys)
+    diffs = [(obs_rate - y) ** 2 - (p - y) ** 2 for y, p in zip(ys, ps)]
+    lo, hi = paired_bootstrap_mean_ci(diffs)
+    return {
+        "brier_improvement_mean": round(sum(diffs) / len(diffs), 6),
+        "brier_improvement_ci95_low": round(lo, 6),
+        "brier_improvement_ci95_high": round(hi, 6),
+    }
+
+
 def main() -> None:
     backtest = json.loads(BACKTEST_JSON.read_text(encoding="utf-8"))
     club_l20 = backtest["split_2248_deterministic"]["L20"]["CLUB"]
@@ -66,6 +101,7 @@ def main() -> None:
     baseline_log_loss = round(-(p * math.log(p) + (1.0 - p) * math.log(1.0 - p)), 6)
 
     start_utc, end_utc = _oos_window_from_csv()
+    improvement = brier_improvement_stats(_club_l20_rows())
 
     doc = {
         "schema_version": "1.0-calibration-accreditation",
@@ -92,6 +128,7 @@ def main() -> None:
             "baseline_brier": baseline_brier,
             "log_loss": over25["log_loss"],
             "baseline_log_loss": baseline_log_loss,
+            **improvement,
         },
         # Vacío a propósito: PREDICCIONES_OOS.csv no tiene columna de liga, así que no hay
         # evidencia por liga para ninguna -- nunca queda en ACREDITADA, solo LIMITADA.
@@ -101,6 +138,7 @@ def main() -> None:
     OUT_PATH.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Escrito: {OUT_PATH}")
     print(f"  oos_n={oos_n} ece={over25['ece_5bins']} brier={over25['brier']}<baseline={baseline_brier}")
+    print(f"  mejora Brier={improvement['brier_improvement_mean']} IC95=[{improvement['brier_improvement_ci95_low']}, {improvement['brier_improvement_ci95_high']}]")
 
 
 if __name__ == "__main__":
