@@ -92,7 +92,7 @@ class IngestSettlementTests(unittest.TestCase):
             lp.write_text(json.dumps(liq), encoding="utf-8")
             counters = ledger_cli.ingest_settlement(lp, db)
             self.assertEqual(counters, {"settled": 4, "missing_in_ledger": 1, "skipped_no_selection_id": 1})
-            rows = {r["selection_id"]: r for r in store.fetch_rows(db)}
+            rows = {r["selection_id"]: r for r in store.fetch_rows(db, "fixture_id = ?", (1,))}
             self.assertEqual((rows["A"]["result"], rows["A"]["settlement_status"]), (1, "SETTLED"))
             self.assertEqual((rows["B"]["result"], rows["B"]["settlement_status"]), (0, "SETTLED"))
             self.assertEqual((rows["C"]["result"], rows["C"]["settlement_status"]), (None, "VOID"))
