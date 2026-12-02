@@ -480,9 +480,11 @@ class HourBatchTests(TestCase):
         ready = next(r for r in refreshed if r["status"] == "LISTO_REVISION_FINAL")
         selection_id = ready["comparisons"][0]["selection_id"]
         response_path = Path(ready["brief_cierre"]).with_name("resultado_cierre_llm.md")
-        valid_block = json.dumps({"decision": "PICK", "selection_id": selection_id, "stake_pct": 1.0,
+        # Regla de monotonía (paso 1): la asignación cuantitativa es NO_BET, así que el LLM solo
+        # puede vetar; un PICK sobre esa selección sería INVALIDO_FORMATO.
+        valid_block = json.dumps({"decision": "NO_BET", "selection_id": selection_id, "stake_pct": 0.0,
                                    "veto_reasons": [], "ratifies_quant_decision": True})
-        response_path.write_text(f"## DECISIÓN\nPICK.\n\n```json\n{valid_block}\n```\n", encoding="utf-8")
+        response_path.write_text(f"## DECISIÓN\nNO_BET.\n\n```json\n{valid_block}\n```\n", encoding="utf-8")
 
         def fixture_result(fixture_id):
             return {"response": [
@@ -494,7 +496,7 @@ class HourBatchTests(TestCase):
         cierre_json = next(directory.glob("refresh/*/cierre.json"))
         doc = steps._read_json(cierre_json.with_name(str(self.fid)) / "liquidacion.json")
         self.assertEqual(doc["llm_decision"]["status"], "OK")
-        self.assertEqual(doc["llm_decision"]["decision_block"]["decision"], "PICK")
+        self.assertEqual(doc["llm_decision"]["decision_block"]["decision"], "NO_BET")
         self.assertEqual(doc["llm_decision"]["decision_block"]["selection_id"], selection_id)
 
     def test_settle_uses_fulltime_score_not_aet_extra_time_goals(self):
