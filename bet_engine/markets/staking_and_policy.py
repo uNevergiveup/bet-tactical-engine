@@ -26,6 +26,13 @@ MAX_SINGLE_STAKE_PCT: float = 2.00
 MAX_MATCH_EXPOSURE_PCT: float = 3.00
 MAX_PICKS_PER_MATCH: int = 2
 MAX_ACCEPTABLE_OVERROUND: float = 0.105
+# PROVISIONAL (auditoría hour_batches 2026-12-02, no calibrado ni validado OOS):
+# divergencia absoluta máxima |p_model_raw - p_market_fair| tolerada antes de exigir
+# revisión. 0.20 = 2x la tolerancia ECE (<0.10) que calibration.py exige para declarar
+# un modelo de goles "baseline superior", y queda justo por encima del umbral de
+# encogimiento hacia el mercado (0.18), que sigue aplicándose en la franja 0.18-0.20.
+# Bloqueo duro e independiente de la cuota.
+MAX_MODEL_MARKET_DIVERGENCE: float = 0.20
 
 _OU_PAIR_RE = re.compile(
     r"^((?:h1_)?(?:(?:home|away)_)?)(over|under)_(\d+_\d+_(?:goals|corners|cards|shots|on_target|fouls))$"
@@ -536,6 +543,15 @@ def evaluate_collective_quant_policy(
         leak_blocked = True
         blocks.append(f"COLA_EXTREMA_NO_ACCIONABLE(odd={odd_f:.2f})")
 
+    # Divergencia extrema modelo-mercado: bloqueo duro independiente de la cuota.
+    # Sin precio limpio (p_market_fair) la divergencia no es verificable -> falla cerrado.
+    divergence_review = False
+    if mkt_diff is None:
+        blocks.append("DIVERGENCIA_MODELO_MERCADO_NO_VERIFICABLE(sin_p_market_fair)")
+    elif abs(mkt_diff) > MAX_MODEL_MARKET_DIVERGENCE:
+        divergence_review = True
+        blocks.insert(0, f"DIVERGENCIA_EXTREMA_MODELO_MERCADO(|{mkt_diff:+.3f}|>{MAX_MODEL_MARKET_DIVERGENCE:.2f})")
+
     # 3. Regla de autorización principal para GOALS_FT (la familia más sólida) y colectivos limpios
     is_goals_ft = fam in {"GOALS_FT", "GOALS_TOTAL", "GOALS_TEAM"} and scope_t == "FT"
     if is_goals_ft:
@@ -561,11 +577,12 @@ def evaluate_collective_quant_policy(
         blocks.append("EV_INSUFICIENTE_PARA_STAKE_MINIMO")
 
     authorized = len(blocks) == 0 and stake_pct >= MIN_SINGLE_STAKE_PCT
-    status = (
-        "BET_COLECTIVO_AUTORIZADO"
-        if authorized
-        else ("BLOQUEADO_FUGA_ESTRUCTURAL" if leak_blocked else f"NO_BET:{blocks[0]}")
-    )
+    if authorized:
+        status = "BET_COLECTIVO_AUTORIZADO"
+    elif divergence_review:
+        status = "REVISION_DIVERGENCIA_EXTREMA"
+    else:
+        status = "BLOQUEADO_FUGA_ESTRUCTURAL" if leak_blocked else f"NO_BET:{blocks[0]}"
 
     return {
         "status": status,
@@ -583,6 +600,7 @@ def evaluate_collective_quant_policy(
         "market_overround": overround,
         "opposite_odd": opp_odd,
         "model_minus_market_fair": mkt_diff,
+        "model_market_divergence_review": divergence_review,
         "break_even_prob": be_prob,
         "fair_odd": fair_odd,
         "ev_model": ev_mod,
