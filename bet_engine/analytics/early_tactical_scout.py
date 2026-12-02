@@ -335,17 +335,27 @@ def evaluate_external_reports(
         path = rep.get("path")
         raw_text = rep.get("raw_text")
         digest = None
+        file_mtime_utc: datetime | None = None
         if raw_text is None and path:
             try:
-                raw = Path(path).read_bytes()
+                p_obj = Path(path)
+                raw = p_obj.read_bytes()
                 digest = hashlib.sha256(raw).hexdigest()
                 raw_text = raw.decode("utf-8-sig")
+                file_mtime_utc = datetime.fromtimestamp(p_obj.stat().st_mtime, tz=timezone.utc)
             except (OSError, UnicodeError):
                 rejected.append({"source": source_name, "path": str(path), "reason": "REPORT_UNREADABLE"})
                 continue
         raw_text = str(raw_text or "")
         remainder = raw_text.replace(RESEARCH_PLACEHOLDER, "").strip()
-        if not remainder and (rep.get("discovered") or RESEARCH_PLACEHOLDER in raw_text):
+        stripped_body = re.sub(r"<!--.*?-->", "", remainder, flags=re.S)
+        stripped_body = re.sub(
+            r"^[ \t]*(?:#{1,6}[ \t].*|(?:[-*] )?[\w`]+_\w*[`*]*:.*|provider:.*|\x60{3}.*)$",
+            "",
+            stripped_body,
+            flags=re.M | re.I,
+        ).strip()
+        if not stripped_body and (rep.get("discovered") or RESEARCH_PLACEHOLDER in raw_text) and (not remainder or RESEARCH_PLACEHOLDER in raw_text):
             ignored.append({"source": source_name, "path": str(path) if path else None, "reason": "PENDING_RESPONSE"})
             continue
         if not raw_text.strip():
@@ -353,10 +363,7 @@ def evaluate_external_reports(
             warnings.append(f"EXTERNAL_REPORT_EMPTY:{source_name}")
             continue
         if rep.get("discovered"):
-            body = re.sub(r"<!--.*?-->", "", remainder, flags=re.S)
-            body = re.sub(r"^[ \t]*(?:#{1,6}[ \t].*|(?:[-*] )?[\w`]+_\w*[`*]*:.*|provider:.*|\x60{3}.*)$",
-                          "", body, flags=re.M | re.I)
-            if not body.strip():
+            if not stripped_body:
                 rejected.append({"source": source_name, "path": str(path) if path else None, "reason": "REPORT_WITHOUT_FINDINGS"})
                 continue
 
@@ -395,17 +402,29 @@ def evaluate_external_reports(
         # 2. Temporal verification (cutoff / generated timestamp & post-kickoff check)
         cutoff_dt = parsed.get("cutoff_utc")
         gen_dt = parsed.get("generated_utc")
+        req_cutoff_dt = _parse_iso_utc(rep.get("request_generated_at_utc"))
         declared_ts = gen_dt or cutoff_dt
         rep_warnings: list[str] = []
 
-        if evidence_cutoff_utc is not None and (
-            gen_dt is None or any(stamp and stamp > evidence_cutoff_utc for stamp in (gen_dt, cutoff_dt))
-            or (cutoff_dt and cutoff_dt > gen_dt)
-        ):
-            rejected.append({"source": source_name, "path": str(path) if path else None,
-                             "reason": "REPORT_TIME_NOT_COMPATIBLE_WITH_RESEARCH_CUTOFF"})
-            warnings.append(f"REPORT_TIME_NOT_COMPATIBLE_WITH_RESEARCH_CUTOFF:{source_name}")
-            continue
+        if evidence_cutoff_utc is not None:
+            declared_incompatible = (
+                any(stamp and stamp > evidence_cutoff_utc for stamp in (gen_dt, cutoff_dt, req_cutoff_dt))
+                or (cutoff_dt is not None and gen_dt is not None and cutoff_dt > gen_dt)
+            )
+            undated_incompatible = declared_ts is None and (
+                (file_mtime_utc is not None and file_mtime_utc > evidence_cutoff_utc)
+                or (
+                    file_mtime_utc is None
+                    and req_cutoff_dt is None
+                    and kickoff_utc is not None
+                    and evidence_cutoff_utc >= kickoff_utc
+                )
+            )
+            if declared_incompatible or undated_incompatible:
+                rejected.append({"source": source_name, "path": str(path) if path else None,
+                                 "reason": "REPORT_TIME_NOT_COMPATIBLE_WITH_RESEARCH_CUTOFF"})
+                warnings.append(f"REPORT_TIME_NOT_COMPATIBLE_WITH_RESEARCH_CUTOFF:{source_name}")
+                continue
         if declared_ts is None:
             rep_warnings.append("MISSING_VERIFIABLE_TIMESTAMP")
             warnings.append(f"MISSING_VERIFIABLE_TIMESTAMP:{source_name}")
@@ -446,15 +465,21 @@ def evaluate_external_reports(
             player_claims.setdefault(pname, []).extend(claims)
         explicit_contras.extend(exp_c)
 
+        eff_cutoff_dt = cutoff_dt or req_cutoff_dt
+        ts_provenance = (
+            "PROVIDER_DECLARED"
+            if declared_ts is not None
+            else ("REQUEST_HANDOFF_BOUND" if req_cutoff_dt is not None else "MISSING")
+        )
         accepted.append({
             "source": source_name,
             "path": str(path) if path else None,
             "sha256": digest or _sha256_text(raw_text),
             "identity_binding": "EXACT_ID" if (fix_found or ev_found) else "PROBABLE_NAME_MATCH",
-            "cutoff_utc": cutoff_dt.isoformat() if cutoff_dt else None,
+            "cutoff_utc": eff_cutoff_dt.isoformat() if eff_cutoff_dt else None,
             "generated_utc": gen_dt.isoformat() if gen_dt else None,
             "timestamp_status": "VERIFIED_PREMATCH" if declared_ts is not None else "NO_VERIFICADO",
-            "timestamp_provenance": "PROVIDER_DECLARED" if declared_ts else "MISSING",
+            "timestamp_provenance": ts_provenance,
             "has_source_registry": bool(parsed.get("has_source_registry")),
             "citation_urls": parsed["citation_urls"],
             "invalid_citation_urls": parsed["invalid_citation_urls"],

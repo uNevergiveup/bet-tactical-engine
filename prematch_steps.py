@@ -2223,6 +2223,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Bankroll de referencia para calcular el monto exacto por apuesta (1000.0 por defecto)")
         batch.add_argument("--currency", default="EUR",
                            help="Moneda del bankroll para la boleta de ejecución (EUR por defecto)")
+        batch.add_argument("--no-sheets-sync", action="store_true",
+                           help="Desactivar la sincronización automática con Google Sheets en esta ejecución")
         if command == "hour-batch-refresh":
             batch.add_argument("--shortlist", required=True, type=Path, help="JSON de prefinalistas devuelto por Codex o Argon")
             batch.add_argument("--manual-lineups-json", type=Path,
@@ -2251,8 +2253,23 @@ def build_parser() -> argparse.ArgumentParser:
     batch_research.add_argument("--research-mode", choices=("focused", "deep", "update"), default="focused",
                                 help="focused: preguntas prioritarias; deep: investigación amplia; update: novedades")
     batch_research.add_argument("--fixture-id", type=int, action="append", default=[], help="Limitar a fixtures concretos; se puede repetir")
+    batch_research.add_argument("--no-sheets-sync", action="store_true",
+                                help="Desactivar la sincronización automática con Google Sheets en esta ejecución")
     batch_research.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
                                 confirm_external=False, refresh_todo=False)
+
+    batch_sheets = sub.add_parser("hour-batch-sync-sheets", help="Sincronizar prefinalistas (Python y/o LLM) del lote a Google Sheets")
+    batch_sheets.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    batch_sheets.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
+    batch_sheets.add_argument("--hour", required=True, type=df.parse_hour,
+                              help="Hora inicial del paquete en Europe/Madrid")
+    batch_sheets.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+    batch_sheets.add_argument("--packet-id", help="ID de paquete concreto (por defecto usa el más reciente de la hora)")
+    batch_sheets.add_argument("--shortlist", type=Path, help="Archivo JSON específico a sincronizar (prefinalistas.json o prefinalistas_quant_auto.json)")
+    batch_sheets.add_argument("--python-only", action="store_true", help="Sincronizar solo prefinalistas_quant_auto.json")
+    batch_sheets.add_argument("--llm-only", action="store_true", help="Sincronizar solo prefinalistas.json")
+    batch_sheets.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
+                              confirm_external=False, refresh_todo=False)
 
     p_sel = sub.add_parser("select-fixture", parents=[common], help="Seleccionar fixture y preparar recepción de informes")
     p_sel.add_argument("--fixture-id", type=int)
@@ -2265,6 +2282,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_update.add_argument("--apply", action="store_true", help="Aplicar cambios locales y regenerar ranking si corresponde")
     p_update.add_argument("--confirm-external", action="store_true", help="Autorizar Bwin y/o histórico API únicamente para este fixture")
     p_update.set_defaults(func=cmd_fixture_update)
+
+    p_curate = sub.add_parser(
+        "curate-review",
+        parents=[common],
+        help="Recorrer únicamente los fixtures en REVIEW (p. ej. TIER_UNKNOWN) ya curados en competition_registry.json",
+    )
+    p_curate.add_argument("--league-id", type=int, action="append", default=[], help="Limitar a uno o varios League IDs")
+    p_curate.add_argument("--apply", action="store_true", help="Aplicar cambios al filtro, Bwin/histórico y ranking")
+    p_curate.add_argument("--confirm-external", action="store_true", help="Autorizar Bwin y/o histórico API únicamente para los fixtures promovidos")
+    p_curate.set_defaults(func=cmd_curate_review)
 
     p_audit = sub.add_parser("audit-event", parents=[common], help="Inventario de archivos y procedencia por evento")
     p_audit.add_argument("--fixture-id", type=int)
@@ -2703,6 +2730,202 @@ def cmd_fixture_update(args):
     return 0
 
 
+def cmd_curate_review(args):
+    """Recorre únicamente los fixtures en REVIEW (p. ej. TIER_UNKNOWN) ya curados en competition_registry.json."""
+    from collections import defaultdict
+    from shutil import copytree
+
+    now = _now_utc(args.asof)
+    root, eval_dir, _, _ = _resolve_eval_dir(args, now)
+    discovery_path = _require_file(eval_dir / "fixtures.json", "discover")
+    discovery_bytes = discovery_path.read_bytes()
+    discovery = json.loads(discovery_bytes)
+    major_path, major = _load_major_doc(eval_dir)
+    policy = (major.get("policy") or {}).get("competition_tier", "TOP_TIER_AND_SENIOR_CUPS")
+    policy = policy.casefold().replace("_", "-")
+
+    league_filter = set(args.league_id or ())
+    review_rows = [
+        r for r in major.get("review", [])
+        if not league_filter or r.get("league_id") in league_filter
+    ]
+    if not review_rows:
+        print(f"[curate-review] RUN={eval_dir} | Sin fixtures en REVIEW para el criterio indicado.")
+        return 0
+
+    candidate_doc = fml.filter_document(discovery, discovery_bytes, policy)
+    candidate_by_id = {
+        r["fixture_id"]: r
+        for key in ("fixtures", "review", "excluded")
+        for r in candidate_doc.get(key, [])
+    }
+
+    promoted: list[dict[str, Any]] = []
+    excluded_now: list[dict[str, Any]] = []
+    unchanged: list[dict[str, Any]] = []
+    old_by_id: dict[int, dict[str, Any]] = {}
+    for old_row in review_rows:
+        fid = old_row["fixture_id"]
+        old_by_id[fid] = old_row
+        new_row = candidate_by_id.get(fid)
+        if not new_row or new_row.get("filter_status") == "REVIEW":
+            unchanged.append(old_row)
+            continue
+        if new_row.get("filter_status") == "ELIGIBLE":
+            promoted.append(new_row)
+        else:
+            excluded_now.append(new_row)
+
+    print(
+        f"[curate-review] RUN={eval_dir} | review_evaluados={len(review_rows)} | "
+        f"promovidos_ELIGIBLE={len(promoted)} | excluidos={len(excluded_now)} | sin_cambios={len(unchanged)}"
+    )
+    if not promoted and not excluded_now:
+        print("  No hay competiciones en REVIEW que hayan cambiado bajo config/competition_registry.json.")
+        return 0
+
+    grouped: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+    for row in promoted + excluded_now:
+        key = (row.get("league_id"), row.get("country"), row.get("season"), row.get("league"), row.get("filter_status"), row.get("filter_reason"))
+        grouped[key].append(row)
+    print("  Competiciones curadas detectadas:")
+    for (lid, country, season, league, new_st, new_rs), rows in sorted(grouped.items(), key=lambda item: (-len(item[1]), str(item[0][3]))):
+        print(f"    - [{new_st}/{new_rs}] league_id={lid} | {country} | season={season} | {league} ({len(rows)} fixtures)")
+
+    pre_path = eval_dir / "prospective_trial/enriched/preselection.json"
+    rank_path = eval_dir / "prospective_trial/tactical/tactical_signal_engine.json"
+    pre = _read_json(pre_path) if pre_path.is_file() else {}
+    rank = _read_json(rank_path) if rank_path.is_file() else {}
+    pre_by_id = {m["fixture_id"]: m for m in pre.get("matches", [])}
+    bwin_dir = eval_dir / "prospective_trial/bwin"
+    catalog = bwin_dir / "catalog_observed.json"
+    local_events = bd.load_local_catalog_snapshots([catalog]) if catalog.is_file() else []
+
+    reconciled_by_id: dict[int, dict[str, Any]] = {}
+    if promoted:
+        reconciled = _bwin_reconcile_records(eval_dir, {**major, "fixtures": promoted}, now, min_lead_minutes=0)["all"]
+        reconciled_by_id = {t["fixture_id"]: t for t in reconciled}
+        print("  Detalle de promovidos a ELIGIBLE:")
+        for row in promoted:
+            fid = row["fixture_id"]
+            old_row = old_by_id[fid]
+            target = reconciled_by_id[fid]
+            hist = pre_by_id.get(fid)
+            hist_ok = hist is not None and _same_fixture_history(hist, row)
+            print(
+                f"    - {fid} | {row.get('kickoff_madrid')} | {row.get('league')} | "
+                f"{row.get('home')} – {row.get('away')} | "
+                f"{old_row.get('filter_reason')} → {row.get('filter_status')}/{row.get('filter_reason')} | "
+                f"margen={target['lead_minutes']} min | Bwin={target['identity_state']} | "
+                f"histórico={'PRESENTE' if hist_ok else 'AUSENTE'}"
+            )
+
+    if not args.apply:
+        print("  Modo diagnóstico (sin escritura). Ejecuta con --apply (y --confirm-external si quieres escanear Bwin y bajar histórico).")
+        return 0
+
+    changed_fids = {r["fixture_id"] for r in promoted + excluded_now}
+    archive = eval_dir / "filter_archive" / f"fixtures_major_{_sha256_file(major_path)}.json"
+    archive.parent.mkdir(exist_ok=True)
+    if not archive.exists():
+        archive.write_bytes(major_path.read_bytes())
+    updated_major = fml.filter_document(
+        discovery,
+        discovery_bytes,
+        policy,
+        refresh_fixture_ids=changed_fids,
+        previous=major,
+    )
+    _save_filter_step(eval_dir, updated_major, now, policy)
+    print(f"  filtro actualizado selectivamente ({len(changed_fids)} fixtures): {major_path} | respaldo: {archive}")
+
+    if not promoted:
+        return 0
+
+    stage_args = ["--root", str(root), "--eval-dir", str(eval_dir)]
+    if args.asof:
+        stage_args.extend(("--asof", args.asof))
+    parser = build_parser()
+
+    def run_stage(name, *options, **overrides):
+        stage = parser.parse_args([name, *stage_args, *options])
+        vars(stage).update(overrides)
+        return stage.func(stage)
+
+    scan_ext_fids: list[int] = []
+    scan_local_fids: list[int] = []
+    for row in promoted:
+        fid = row["fixture_id"]
+        target = reconciled_by_id[fid]
+        if not target["temporal_eligible"] or target["identity_state"] in {"VERIFIED", "CONFLICT"}:
+            continue
+        actions = _temporal_actions(target, now)
+        if args.confirm_external and actions["bwin-scan"]:
+            scan_ext_fids.append(fid)
+        elif local_events:
+            match = bd.summarize(row, bd.match_catalog(row, local_events), None, 25000, inspect=False)
+            if match.get("bwin_event_id"):
+                scan_local_fids.append(fid)
+
+    if scan_ext_fids:
+        fid_opts = [opt for fid in scan_ext_fids for opt in ("--fixture-id", str(fid))]
+        run_stage("bwin-scan", *fid_opts, "--confirm-external")
+    elif scan_local_fids:
+        fid_opts = [opt for fid in scan_local_fids for opt in ("--fixture-id", str(fid))]
+        run_stage("bwin-scan", *fid_opts, "--catalog-snapshot", str(catalog))
+
+    _, updated_major = _load_major_doc(eval_dir)
+    reconciled_after = _bwin_reconcile_records(
+        eval_dir, {**updated_major, "fixtures": promoted}, _now_utc(args.asof), min_lead_minutes=0
+    )["all"]
+    reconciled_after_by_id = {t["fixture_id"]: t for t in reconciled_after}
+
+    pending_bwin: list[int] = []
+    fetch_ext_fids: list[int] = []
+    reuse_only_fids: list[int] = []
+    pending_hist_confirm: list[int] = []
+    for row in promoted:
+        fid = row["fixture_id"]
+        target = reconciled_after_by_id[fid]
+        if not target["temporal_eligible"]:
+            continue
+        if target["identity_state"] != "VERIFIED":
+            pending_bwin.append(fid)
+            continue
+        hist = pre_by_id.get(fid)
+        hist_ok = hist is not None and _same_fixture_history(hist, row)
+        if hist_ok:
+            reuse_only_fids.append(fid)
+        elif args.confirm_external and _temporal_actions(target, _now_utc(args.asof))["stats-fetch"]:
+            fetch_ext_fids.append(fid)
+        else:
+            pending_hist_confirm.append(fid)
+
+    if fetch_ext_fids:
+        fid_opts = [opt for fid in fetch_ext_fids for opt in ("--fixture-id", str(fid))]
+        run_stage("stats-fetch", *fid_opts, reuse_matching_history=True, local_reuse_only=False)
+    elif reuse_only_fids:
+        fid_opts = [opt for fid in reuse_only_fids for opt in ("--fixture-id", str(fid))]
+        run_stage("stats-fetch", *fid_opts, reuse_matching_history=True, local_reuse_only=True)
+
+    if pre_path.is_file():
+        rank = _read_json(rank_path) if rank_path.is_file() else {}
+        if not rank_path.is_file() or (rank.get("sources") or {}).get("preselection_sha256") != _sha256_file(pre_path):
+            if rank_path.is_file():
+                rank_archive = eval_dir / "ranking_archive" / _sha256_file(rank_path)
+                if not rank_archive.exists():
+                    copytree(rank_path.parent, rank_archive)
+                print(f"  ranking anterior archivado en: {rank_archive}")
+            run_stage("patterns")
+
+    if pending_bwin:
+        print(f"  pendientes de verificación manual Bwin ({len(pending_bwin)}): {', '.join(str(x) for x in pending_bwin)}")
+        print("  → ejecuta `bwin-list --eval-dir \"$RUN\"` o vincula con `bwin-bind` + `bwin-verify` y luego `stats-fetch` + `patterns`.")
+    if pending_hist_confirm:
+        print(f"  histórico pendiente de --confirm-external ({len(pending_hist_confirm)}): {', '.join(str(x) for x in pending_hist_confirm)}")
+    return 0
+
+
 def _batch_audit_files(eval_dir, fid, eid, kickoff):
     references, recorded = {}, {}
     for lot_path in sorted(eval_dir.glob("hour_batches/*/packets/*/lote.json")):
@@ -2726,8 +2949,9 @@ def _batch_audit_files(eval_dir, fid, eid, kickoff):
             paths.extend([close_path, event / "estado.json", event / "revision_final_codex_argon.md",
                           named if named.is_file() else event / "instruccion_agente_local.txt",
                           event / ("resultado_cierre_llm.md" if named.is_file() else "resultado_final.md")])
-            paths.extend(path for path in (event / "catalogo_cierre.json", event / "auditoria_informes.json",
-                                          event / "model" / f"model_report_{eid}.json") if path.is_file())
+            paths.extend(path for path in (event / "brief_cierre.json", event / "catalogo_cierre.json",
+                                          event / "auditoria_informes.json", event / "model" / f"model_report_{eid}.json")
+                         if path.is_file())
             shortlist = Path(close["shortlist_path"]) if close.get("shortlist_path") else packet / "prefinalistas.json"
             if shortlist.is_relative_to(eval_dir):
                 paths.append(shortlist)
@@ -3281,14 +3505,14 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
 
 
 def cmd_hour_batch(args):
-    from prematch_hour_batch import prepare, refresh, research
+    from prematch_hour_batch import prepare, refresh, research, sync_sheets
 
     if args.hour.minute:
         raise StepError("HOUR_BATCH_REQUIRES_HH_00")
     if getattr(args, "refresh_todo", False) and not args.confirm_external:
         raise StepError("HOUR_BATCH_REFRESH_TODO_REQUIRES_CONFIRM_EXTERNAL")
     action = {"hour-batch-prepare": prepare, "hour-batch-refresh": refresh,
-              "hour-batch-research": research}[args.command]
+              "hour-batch-research": research, "hour-batch-sync-sheets": sync_sheets}[args.command]
     return action(args, sys.modules[__name__])
 
 

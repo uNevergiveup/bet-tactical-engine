@@ -415,16 +415,20 @@ def gender_for(row:dict[str,Any]) -> str:
 
 
 def filter_document(data:dict[str,Any],source_bytes:bytes,policy:str='adult-open', *,
-                    refresh_fixture_id:int|None=None, previous:dict[str,Any]|None=None) -> dict[str,Any]:
+                    refresh_fixture_id:int|None=None, refresh_fixture_ids:set[int]|None=None,
+                    previous:dict[str,Any]|None=None) -> dict[str,Any]:
     if policy not in VALID_POLICIES:
         raise ValueError(f'Politica no admitida: {policy}')
     if data.get('schema_version')!='1.0-discovery' or not isinstance(data.get('fixtures'),list):
         raise ValueError('Entrada no es fixtures.json V1.0 valido')
     policy_tier={'adult-open':'ADULT_OPEN','domestic-top-tier':'DOMESTIC_TOP_TIER','top-tier-and-senior-cups':'TOP_TIER_AND_SENIOR_CUPS'}[policy]
     source_sha=hashlib.sha256(source_bytes).hexdigest()
+    target_refresh_ids:set[int]=set(refresh_fixture_ids or ())
+    if refresh_fixture_id is not None:
+        target_refresh_ids.add(refresh_fixture_id)
     prior_rows={}
     if previous is not None:
-        if (refresh_fixture_id is None or previous.get('source_sha256')!=source_sha
+        if (not target_refresh_ids or previous.get('source_sha256')!=source_sha
                 or (previous.get('policy') or {}).get('competition_tier')!=policy_tier):
             raise ValueError('SELECTIVE_FILTER_SOURCE_OR_POLICY_MISMATCH')
         prior_rows={row['fixture_id']:row for key in ('fixtures','review','excluded') for row in previous.get(key,[])}
@@ -436,7 +440,7 @@ def filter_document(data:dict[str,Any],source_bytes:bytes,policy:str='adult-open
         if not isinstance(fid,int) or isinstance(fid,bool) or fid <= 0 or fid in ids:
             raise ValueError('Fixture ID invalido/duplicado')
         ids.add(fid)
-        if fid != refresh_fixture_id and fid in prior_rows:
+        if fid not in target_refresh_ids and fid in prior_rows:
             prior=prior_rows[fid]
             {'ELIGIBLE':included,'REVIEW':review,'EXCLUDED':excluded}[prior['filter_status']].append(prior)
             continue

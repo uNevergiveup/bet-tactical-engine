@@ -272,6 +272,66 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
         self.assertEqual(by_id["pick_3"]["decision"], "NO_BET_CORRELACIONADO")
         self.assertEqual(by_id["pick_3"]["stake_amount"], 0.0)
 
+    def test_recent_window_slump_blocks_blind_prop_and_unverified_prop_caps_stake(self) -> None:
+        # Caso Rudoni: 5/9 en muestra larga, pero 0/3 en últimas 3 y u5 bajo equilibrio (1/2.90=0.3448)
+        rudoni_like = {
+            "player_id": 20372,
+            "side": "home",
+            "metric": "fouls_committed",
+            "threshold_at_least": 2,
+            "n_valid": 9,
+            "n_missing_metric_in_observed_appearances": 2,
+            "valid_minutes": 713,
+            "hits": 5,
+            "sample": [
+                {"kickoff_utc": "2026-11-28T15:00:00Z", "minutes": 63, "position": "M", "role": "STARTER", "value": 1},
+                {"kickoff_utc": "2026-11-21T15:00:00Z", "minutes": 90, "position": "M", "role": "STARTER", "value": 1},
+                {"kickoff_utc": "2026-11-06T20:00:00Z", "minutes": 86, "position": "M", "role": "STARTER", "value": 0},
+                {"kickoff_utc": "2026-10-31T15:00:00Z", "minutes": 90, "position": "M", "role": "STARTER", "value": 2},
+                {"kickoff_utc": "2026-10-24T14:00:00Z", "minutes": 90, "position": "M", "role": "STARTER", "value": 2},
+                {"kickoff_utc": "2026-10-19T19:00:00Z", "minutes": 87, "position": "M", "role": "STARTER", "value": 3},
+                {"kickoff_utc": "2026-09-13T13:00:00Z", "minutes": 73, "position": "F", "role": "STARTER", "value": 2},
+                {"kickoff_utc": "2026-09-05T14:00:00Z", "minutes": 63, "position": "F", "role": "STARTER", "value": 2},
+                {"kickoff_utc": "2026-08-29T14:00:00Z", "minutes": 71, "position": "M", "role": "STARTER", "value": 1},
+            ],
+        }
+        slump_res = evaluate_player_prop_quant(
+            rudoni_like,
+            odd=2.90,
+            market_family="PLAYER_FOULS_COMMITTED",
+            lineup_role="TITULAR",
+            lineup_confirmed=True,
+            settlement_verified=False,
+        )
+        self.assertFalse(slump_res["bet_authorized"])
+        self.assertIn("VENTANA_RECIENTE_BAJO_EQUILIBRIO", slump_res["status"])
+        self.assertEqual(slump_res["recent_windows"]["last_3"]["hits"], 0)
+        self.assertEqual(slump_res["evaluation_lane"], "TACTICAL_PROP_LLM_GATED")
+
+        # Prop consistente con liquidación no reconciliada: autorizado en Carril 2 con tope <= 0.75%
+        steady_prop = {
+            "player_id": 500,
+            "side": "home",
+            "metric": "total_shots",
+            "threshold_at_least": 2,
+            "n_valid": 8,
+            "valid_minutes": 700,
+            "hits": 7,
+            "sample": [{"minutes": 88, "position": "F", "role": "STARTER", "value": 3} for _ in range(8)],
+        }
+        steady_res = evaluate_player_prop_quant(
+            steady_prop,
+            odd=2.10,
+            market_family="PLAYER_SHOTS",
+            lineup_role="TITULAR",
+            lineup_confirmed=True,
+            settlement_verified=False,
+        )
+        self.assertTrue(steady_res["bet_authorized"])
+        self.assertEqual(steady_res["evaluation_lane"], "TACTICAL_PROP_LLM_GATED")
+        self.assertTrue(steady_res["llm_review_required"])
+        self.assertLessEqual(steady_res["raw_kelly_stake_pct"], 0.75)
+
 
 if __name__ == "__main__":
     unittest.main()

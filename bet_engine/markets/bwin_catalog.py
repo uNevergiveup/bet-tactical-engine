@@ -72,12 +72,76 @@ _COLLECTIVE_HEADERS = {
 
 ON_TARGET_SETTLEMENT_POLICY = {
     "policy_version": "bwin-opta-on-target-v1",
+    "applies_to_families": ["ON_TARGET_COLLECTIVE"],
     "settlement_provider": "OPTA_STATS_PERFORM",
     "settlement_basis": "USER_CONFIRMED_2026-11-22",
+    "temporal_scope_rule": "REGULATION_90_PLUS_INJURY_TIME_EXCLUDES_EXTRA_TIME_AND_PENALTIES",
     "inclusive_threshold_rule": "N_PLUS_EQUALS_OVER_N_MINUS_0_5",
     "historical_evidence_provider": "API_FOOTBALL",
     "provider_reconciliation_status": "DEFINITION_ALIGNED_EMPIRICAL_RECONCILIATION_PENDING",
     "post_event_correction_policy": "NOT_DOCUMENTED_LOCALLY_PREMATCH_SNAPSHOT_IMMUTABLE",
+}
+
+PLAYER_OPTA_PROPS_SETTLEMENT_POLICY = {
+    "policy_version": "bwin-opta-player-props-v1",
+    "applies_to_families": [
+        "PLAYER_SHOTS",
+        "PLAYER_ON_TARGET",
+        "PLAYER_FOULS_COMMITTED",
+        "PLAYER_ASSISTS",
+        "PLAYER_GOAL_OR_ASSIST",
+    ],
+    "settlement_provider": "OPTA_STATS_PERFORM",
+    "settlement_basis": "BWIN_ES_STANDARD_OPTA_PLAYER_STATS_RULES",
+    "temporal_scope_rule": "REGULATION_90_PLUS_INJURY_TIME_EXCLUDES_EXTRA_TIME_AND_PENALTY_SHOOTOUT",
+    "participation_void_rule": "VOID_ONLY_IF_PLAYER_DOES_NOT_ENTER_PITCH_ACTIVE_IF_STARTER_OR_USED_SUBSTITUTE",
+    "operational_guardrail": "SYSTEM_REQUIRES_CONFIRMED_STARTER_TO_AVOID_CAMEO_MINUTE_EXPOSURE",
+    "inclusive_threshold_rule": "N_PLUS_INCLUDES_EXACTLY_N",
+    "historical_evidence_provider": "API_FOOTBALL",
+    "provider_reconciliation_status": "COMMERCIAL_RULE_DOCUMENTED_API_OPTA_EMPIRICAL_RECONCILIATION_PENDING",
+    "post_event_correction_policy": "SETTLED_ON_OFFICIAL_OPTA_FEED_AT_MATCH_COMPLETION",
+}
+
+CARDS_COMMERCIAL_SETTLEMENT_POLICY = {
+    "policy_version": "bwin-cards-standard-v1",
+    "applies_to_families": [
+        "CARDS_TOTAL",
+        "CARDS_BOTH_TEAMS",
+        "CARDS_MOST",
+        "PLAYER_CARDS",
+        "RED_CARD_YES_NO",
+    ],
+    "settlement_provider": "OPTA_OR_OFFICIAL_COMPETITION_FEED",
+    "settlement_basis": "BWIN_ES_STANDARD_DISCIPLINARY_CARDS_RULES",
+    "temporal_scope_rule": "REGULATION_90_PLUS_INJURY_TIME_EXCLUDES_EXTRA_TIME_AND_POST_FINAL_WHISTLE",
+    "card_counting_rule": "YELLOW_EQUALS_1_DIRECT_RED_EQUALS_2_SECOND_YELLOW_PLUS_RED_MAX_3_CARDS_PER_PLAYER",
+    "eligible_recipients_rule": "ACTIVE_ON_PITCH_PLAYERS_ONLY_EXCLUDES_BENCH_COACHES_STAFF_AND_SUBSTITUTED_PLAYERS",
+    "most_cards_tie_rule": "THREE_WAY_1X2_MARKET_TIE_SETTLES_TO_X_BOTH_TEAM_SELECTIONS_LOSE",
+    "historical_evidence_provider": "API_FOOTBALL_YELLOW_AND_RED_SEPARATE",
+    "provider_reconciliation_status": "COMMERCIAL_RULE_DOCUMENTED_API_YELLOW_IS_PARTIAL_PROXY_NEEDS_RED_CARD_ADJUSTMENT",
+    "post_event_correction_policy": "RESCINDED_CARDS_POST_MATCH_DO_NOT_ALTER_SETTLEMENT",
+}
+
+COLLECTIVE_OPTA_COUNTS_SETTLEMENT_POLICY = {
+    "policy_version": "bwin-opta-collective-counts-v1",
+    "applies_to_families": ["SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "OFFSIDES_COLLECTIVE"],
+    "settlement_provider": "OPTA_STATS_PERFORM",
+    "settlement_basis": "BWIN_ES_STANDARD_OPTA_TEAM_STATS_RULES",
+    "temporal_scope_rule": "REGULATION_90_PLUS_INJURY_TIME_EXCLUDES_EXTRA_TIME",
+    "inclusive_threshold_rule": "N_PLUS_INCLUDES_EXACTLY_N",
+    "historical_evidence_provider": "API_FOOTBALL",
+    "provider_reconciliation_status": "COMMERCIAL_RULE_DOCUMENTED_API_OPTA_EMPIRICAL_RECONCILIATION_PENDING",
+    "post_event_correction_policy": "SETTLED_ON_OFFICIAL_OPTA_FEED_AT_MATCH_COMPLETION",
+}
+
+COMMERCIAL_SETTLEMENT_POLICIES = {
+    p["policy_version"]: p
+    for p in (
+        ON_TARGET_SETTLEMENT_POLICY,
+        PLAYER_OPTA_PROPS_SETTLEMENT_POLICY,
+        CARDS_COMMERCIAL_SETTLEMENT_POLICY,
+        COLLECTIVE_OPTA_COUNTS_SETTLEMENT_POLICY,
+    )
 }
 
 
@@ -185,8 +249,26 @@ def _count_contract_key(metric: str, direction: str, line: Decimal, side: str, p
     return f"{period_prefix}{side_prefix}{direction}_{line_slug}_{metric}"
 
 
+def _policy_for_family(family: str, status: str) -> dict[str, Any]:
+    if family == "ON_TARGET_COLLECTIVE" and status == "VERIFIED_STANDARD":
+        return ON_TARGET_SETTLEMENT_POLICY
+    if family in {
+        "PLAYER_SHOTS",
+        "PLAYER_ON_TARGET",
+        "PLAYER_FOULS_COMMITTED",
+        "PLAYER_ASSISTS",
+        "PLAYER_GOAL_OR_ASSIST",
+    }:
+        return PLAYER_OPTA_PROPS_SETTLEMENT_POLICY
+    if family.startswith("CARDS_") or family in {"PLAYER_CARDS", "RED_CARD_YES_NO"}:
+        return CARDS_COMMERCIAL_SETTLEMENT_POLICY
+    if family in {"SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "OFFSIDES_COLLECTIVE"}:
+        return COLLECTIVE_OPTA_COUNTS_SETTLEMENT_POLICY
+    return {}
+
+
 def _settlement_metadata(family: str, status: str) -> dict[str, str | None]:
-    policy = ON_TARGET_SETTLEMENT_POLICY if family == "ON_TARGET_COLLECTIVE" and status == "VERIFIED_STANDARD" else {}
+    policy = _policy_for_family(family, status)
     return {
         "settlement_provider": policy.get("settlement_provider"),
         "settlement_basis": policy.get("settlement_basis"),
@@ -499,7 +581,7 @@ def extract_bwin_catalog(
         "captured_at_utc": captured_at_utc,
         "source_txt_path": str(path),
         "source_txt_sha256": txt_sha256,
-        "settlement_policies": {ON_TARGET_SETTLEMENT_POLICY["policy_version"]: ON_TARGET_SETTLEMENT_POLICY},
+        "settlement_policies": dict(COMMERCIAL_SETTLEMENT_POLICIES),
         "total_selections": len(entries),
         "duplicate_selections_skipped": duplicate_count,
         "unexpanded_blocks": unexpanded_blocks,

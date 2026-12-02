@@ -219,6 +219,68 @@ def _extract_parallel_xi_table(
     return {}
 
 
+def _extract_inline_header_metadata(raw: str, *, max_chars: int = 2000) -> dict[str, Any]:
+    """Respaldo para informes pegados desde Google Docs / Gemini Deep Research
+    donde los IDs y marcas ISO aparecen en línea en el título o primer párrafo
+    (p. ej. '(Fixture 1557491)' o '(fixture_id: 1557491, evento Bwin 7916725, inicio 2026-12-01T21:00:00+01:00)').
+    """
+    head = re.sub(r"</?sup[^>]*>", "", str(raw or "")[:max_chars], flags=re.I)
+    fids: list[str] = []
+    eids: list[str] = []
+
+    fid_re = re.compile(
+        r"(?<![a-z0-9_])(?:fixture(?:[_\s-]+id)?(?:\s+api(?:[-\s]football)?)?|api[_\s-]+fixture[_\s-]+id|id[_\s-]+fixture(?:\s+api)?)"
+        r"\s*(?:[:=#]\s*|\s+)`?(\d{5,9})`?(?!\d)",
+        re.I,
+    )
+    eid_re = re.compile(
+        r"(?<![a-z0-9_])(?:event[_\s-]+id(?:\s+bwin)?|bwin[_\s-]+event[_\s-]+id|evento\s+bwin|id\s+evento\s+bwin|bwin)"
+        r"\s*(?:[:=#]\s*|\s+)`?(\d{5,10})`?(?!\d)",
+        re.I,
+    )
+    pkg_eid_re = re.compile(
+        r"\binsumos_(?:gemini|grok|perplexity)_(\d{5,10})_(?:deep|focused|update)\.json\b",
+        re.I,
+    )
+
+    for m in fid_re.finditer(head):
+        dig = m.group(1)
+        if dig not in fids:
+            fids.append(dig)
+    for m in eid_re.finditer(head):
+        dig = m.group(1)
+        if dig not in eids:
+            eids.append(dig)
+    if not eids:
+        for m in pkg_eid_re.finditer(re.sub(r"</?sup[^>]*>", "", str(raw or "")[:12000], flags=re.I)):
+            dig = m.group(1)
+            if dig not in eids:
+                eids.append(dig)
+
+    ko_m = re.search(
+        r"\b(?:inicio(?:\s+utc)?|kickoff(?:[_\s-]+(?:utc|madrid))?)\s*[:=]?\s*`?(" + _ISO_RE.pattern + r")`?",
+        head,
+        re.I,
+    )
+    cut_m = re.search(
+        r"\b(?:analysis_cutoff_utc|cutoff_utc|corte(?:\s+documental|\s+anal[ií]tico)?(?:\s+utc)?)\s*[:=]?\s*`?(" + _ISO_RE.pattern + r")`?",
+        head,
+        re.I,
+    )
+    gen_m = re.search(
+        r"\b(?:generated_at_utc|report_generated_utc|report_completed_utc)\s*[:=]?\s*`?(" + _ISO_RE.pattern + r")`?",
+        head,
+        re.I,
+    )
+    return {
+        "fixture_ids": fids,
+        "event_ids": eids,
+        "kickoff_iso": ko_m.group(1) if ko_m else None,
+        "cutoff_iso": cut_m.group(1) if cut_m else None,
+        "generated_iso": gen_m.group(1) if gen_m else None,
+    }
+
+
 def parse_research_identity_and_metadata(
     raw: str,
     *,
@@ -256,6 +318,20 @@ def parse_research_identity_and_metadata(
         if target and target not in fields:
             fields[target] = v
 
+    inline = _extract_inline_header_metadata(raw)
+    if not fixture_ids and inline["fixture_ids"]:
+        fixture_ids.extend(inline["fixture_ids"])
+        fields.setdefault("fixture_id", fixture_ids[0])
+    if not event_ids and inline["event_ids"]:
+        event_ids.extend(inline["event_ids"])
+        fields.setdefault("event_id_bwin", event_ids[0])
+    if "kickoff_utc" not in fields and "kickoff_madrid" not in fields and inline["kickoff_iso"]:
+        fields["kickoff_utc"] = inline["kickoff_iso"]
+    if "analysis_cutoff_utc" not in fields and inline["cutoff_iso"]:
+        fields["analysis_cutoff_utc"] = inline["cutoff_iso"]
+    if "report_generated_utc" not in fields and inline["generated_iso"]:
+        fields["report_generated_utc"] = inline["generated_iso"]
+
     # Autoría y hashes fuente preservados en el cuerpo
     sources_attributed = {
         "gemini": bool(re.search(r"\bgemini\b", raw, re.I)),
@@ -279,7 +355,7 @@ def parse_research_identity_and_metadata(
     cutoff_dt = _parse_iso_dt(fields.get("analysis_cutoff_utc"))
     generated_dt = _parse_iso_dt(fields.get("report_generated_utc"))
     citations = sorted(set(re.findall(
-        r"(?:\]\(\s*<?|(?m:^\[[^\]\n]+\]:\s*<?))(https?://[^\s)>]+)",
+        r"(?:\]\(\s*<?|(?m:^\[[^\]\n]+\]:\s*<?)|<)(https?://[^\s)>]+)",
         raw, re.I,
     )))
     placeholder_urls = []
@@ -314,7 +390,7 @@ def parse_research_identity_and_metadata(
         "invalid_citation_urls": placeholder_urls,
         "has_source_registry": bool(
             re.search(
-                r"registro de fuentes|registro documental de fuentes|fuentes y enlaces|fuentes consultadas|fuentes relevantes|referencias [úu]tiles y procedencia",
+                r"registro de fuentes|registro documental de fuentes|fuentes y enlaces|fuentes enlazadas|fuentes consultadas|fuentes relevantes|obras citadas|referencias [úu]tiles y procedencia",
                 raw,
                 re.I,
             )

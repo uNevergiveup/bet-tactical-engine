@@ -361,6 +361,47 @@ class TestEarlyTacticalScout(unittest.TestCase):
             self.assertIsNotNone(c["date_a"])
             self.assertIsNotNone(c["date_b"])
 
+    def test_14_inline_google_docs_deep_research_format_accepted_pre_kickoff(self):
+        import os
+        from bet_engine.analytics.early_tactical_scout import evaluate_external_reports
+
+        with tempfile.TemporaryDirectory() as td:
+            rep_path = Path(td) / "gemini_7916725_deep.md"
+            rep_path.write_text(
+                "# Auditoría prepartido: Coventry City vs Ipswich Town (Fixture 1557491)\n\n"
+                "El único candidato evaluado para el Coventry City vs Ipswich Town "
+                "(fixture_id: 1557491, evento Bwin 7916725, inicio 2026-12-01T21:00:00+01:00) "
+                "es Jack Rudoni (2+ faltas)<sup>1</sup>.\n\n"
+                "#### Obras citadas\n\n"
+                "1. insumos_gemini_7916725_deep.json\n"
+                "2. <https://www.eadt.co.uk/sport/coventry-v-ipswich/>\n",
+                encoding="utf-8",
+            )
+            pre_ko_ts = datetime(2026, 12, 1, 18, 30, tzinfo=timezone.utc).timestamp()
+            os.utime(rep_path, (pre_ko_ts, pre_ko_ts))
+            audit = evaluate_external_reports(
+                [{
+                    "source": "gemini",
+                    "path": str(rep_path),
+                    "discovered": True,
+                    "request_generated_at_utc": "2026-12-01T18:08:00Z",
+                }],
+                fixture_id=1557491,
+                event_id="7916725",
+                home="Coventry",
+                away="Ipswich",
+                kickoff_utc=datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc),
+                evidence_cutoff_utc=datetime(2026, 12, 1, 19, 32, tzinfo=timezone.utc),
+            )
+            self.assertEqual(len(audit["accepted"]), 1)
+            self.assertEqual(len(audit["rejected"]), 0)
+            acc = audit["accepted"][0]
+            self.assertEqual(acc["identity_binding"], "EXACT_ID")
+            self.assertEqual(acc["timestamp_provenance"], "REQUEST_HANDOFF_BOUND")
+            self.assertTrue(acc["has_source_registry"])
+            self.assertEqual(acc["citation_urls"], ["https://www.eadt.co.uk/sport/coventry-v-ipswich/"])
+            self.assertIn("MISSING_VERIFIABLE_TIMESTAMP", acc["warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

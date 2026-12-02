@@ -307,7 +307,13 @@ class HourBatchTests(TestCase):
         self.assertEqual(len(refreshed), 3)
         final_path = next(p for p in directory.glob(f"refresh/*/{self.fid}/revision_final_codex_argon.md")
                           if ready["model_json"] in p.read_text())
+        estado_doc = steps._read_json(final_path.with_name("estado.json"))
+        self.assertNotIn("execution_ticket", estado_doc)
+        self.assertNotIn("financial_decision", estado_doc)
+        self.assertTrue(all("quant_decision" not in c for c in estado_doc.get("comparisons") or []))
+        self.assertIn("execution_ticket", ready)
         final = final_path.read_text()
+        self.assertIn("dos carriles", final)
         for path in (directory / "lote.json", ready["catalog"], ready["snapshot"]["path"],
                      ready["lineup"]["artifact_path"]):
             self.assertIn(str(path), final)

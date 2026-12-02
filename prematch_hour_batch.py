@@ -598,7 +598,17 @@ def prepare(args, steps):
     path = output / "lote.json"
     steps._atomic_json(path, packet)
     auto_shortlist_path = output / "prefinalistas_quant_auto.json"
-    steps._atomic_json(auto_shortlist_path, _build_auto_quant_shortlist(packet))
+    auto_shortlist = _build_auto_quant_shortlist(packet)
+    steps._atomic_json(auto_shortlist_path, auto_shortlist)
+    from prematch_sheets_sync import sync_shortlist_to_sheets
+    sync_shortlist_to_sheets(
+        packet,
+        auto_shortlist.get("candidates") or [],
+        auto_shortlist_path,
+        origin="PYTHON",
+        root=root,
+        disabled=getattr(args, "no_sheets_sync", False),
+    )
     prompt = output / "encargo_analista_codex_argon.md"
     response = output / "prefinalistas.json"
     lines = [
@@ -677,10 +687,17 @@ def _read_shortlist(steps, run, slot, folder, path):
             min_odd_val is None
             or (isinstance(min_odd_val, (int, float)) and not isinstance(min_odd_val, bool) and float(min_odd_val) > 1.0)
         )
+        exploratory_reason_val = item.get("exploratory_reason")
+        valid_exploratory_reason = (
+            exploratory_reason_val is None
+            or (isinstance(exploratory_reason_val, str) and bool(exploratory_reason_val.strip()))
+        )
         if (not isinstance(item, dict) or not keys <= item.keys()
-                or item.keys() - keys - {"watch_players", "requires_confirmed_xi", "min_odd"}
+                or item.keys() - keys - {"watch_players", "requires_confirmed_xi", "min_odd", "exploratory", "exploratory_reason"}
                 or not valid_min_odd
+                or not valid_exploratory_reason
                 or type(item.get("requires_confirmed_xi", True)) is not bool
+                or type(item.get("exploratory", False)) is not bool
                 or type(item["fixture_id"]) is not int
                 or any(not isinstance(item[k], str) or not item[k].strip() for k in keys - {"fixture_id"})
                 or item["role"] not in {"prefinalist", "reserve"}
@@ -732,8 +749,10 @@ def _research_questions(row, candidates, mode):
 def _research_reports(packet_root, root, row):
     from bet_engine.analytics.early_tactical_scout import RESEARCH_PROVIDERS
 
+    fid = row["fixture_id"]
     eid = str(row["bwin_event_id"])
-    event_dir = packet_root / "events" / str(row["fixture_id"])
+    event_dir = packet_root / "events" / str(fid)
+    requests_dir = event_dir / "research" / "requests"
     responses = event_dir / "research" / "responses"
     reports = []
     for provider in RESEARCH_PROVIDERS:
@@ -742,7 +761,22 @@ def _research_reports(packet_root, root, row):
                  event_dir / name, root / "outputs/matches" / eid / "research" / name)
         for path in paths:
             if path.is_file():
-                reports.append({"source": provider, "path": str(path), "discovered": True})
+                req_ts = None
+                req_json = requests_dir / f"insumos_{path.stem}.json"
+                if req_json.is_file():
+                    try:
+                        req_doc = json.loads(req_json.read_text(encoding="utf-8"))
+                        req_fx = req_doc.get("fixture") or {}
+                        if str(req_fx.get("fixture_id")) == str(fid) and str(req_fx.get("bwin_event_id")) == eid:
+                            req_ts = req_doc.get("generated_at_utc")
+                    except (OSError, ValueError, TypeError):
+                        req_ts = None
+                reports.append({
+                    "source": provider,
+                    "path": str(path),
+                    "discovered": True,
+                    "request_generated_at_utc": req_ts,
+                })
     return reports
 
 
@@ -755,6 +789,14 @@ def research(args, steps):
     packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist)
     packet_root = folder / "packets" / packet_id
     packet = steps._read_json(packet_root / "lote.json")
+    from prematch_sheets_sync import sync_shortlist_to_sheets
+    sync_shortlist_to_sheets(
+        packet,
+        [item for item, _, _ in selections],
+        args.shortlist,
+        root=root,
+        disabled=getattr(args, "no_sheets_sync", False),
+    )
     rows = {row["fixture_id"]: row for row in packet["fixtures"]}
     grouped = defaultdict(list)
     for item, row, option in selections:
@@ -787,7 +829,28 @@ def research(args, steps):
             reports = [item for item in _research_reports(packet_root, root, row)
                        if not Path(item["path"]).name.endswith("_update.md")]
             prior = steps._evaluate_research_inbox(reports, row, now)["accepted"]
-            previous_report = max(prior, key=lambda item: item["generated_utc"], default=None)
+            previous_report = max(
+                prior,
+                key=lambda item: item.get("generated_utc") or item.get("cutoff_utc") or "",
+                default=None,
+            )
+        from bet_engine.context.closing_brief import audit_prefinalist_player_attributions
+
+        audited_candidates = []
+        for item, option in candidates:
+            target_pid = (option.get("player_evidence") or {}).get("player_id")
+            p_audit = audit_prefinalist_player_attributions(
+                item=item,
+                home_name=str(row.get("home") or ""),
+                away_name=str(row.get("away") or ""),
+                api_roster=None,
+                linked_options=row.get("priced_and_linked_options") or [],
+                target_player_id=target_pid,
+            )
+            for w_msg in p_audit.get("club_attribution_warnings") or []:
+                print(f"  [WARN] {fid}: {w_msg}")
+            audited_candidates.append({**item, "prefinalist_audit": p_audit, "market": option})
+
         payload = {
             "packet_id": packet_id,
             "generated_at_utc": now.isoformat(),
@@ -797,7 +860,7 @@ def research(args, steps):
                 "fixture_id", "bwin_event_id", "home", "away", "kickoff_madrid", "kickoff_utc",
                 "football_context", "contradictions", "catalog_by_family", "all_markets_view_status",
             )},
-            "candidates": [{**item, "market": option} for item, option in candidates],
+            "candidates": audited_candidates,
             "relevant_quotes": relevant_quotes,
             "settlement_policies": catalog.get("settlement_policies") or {},
         }
@@ -805,7 +868,16 @@ def research(args, steps):
         try:
             response.parent.mkdir(parents=True, exist_ok=True)
             with response.open("x", encoding="utf-8") as handle:
-                handle.write(RESEARCH_PLACEHOLDER + "\n")
+                handle.write(
+                    f"fixture_id: {fid}\n"
+                    f"event_id: {eid}\n"
+                    f"analysis_cutoff_utc: {now.isoformat()}\n"
+                    f"generated_at_utc: {now.isoformat()}\n"
+                    f"provider: {args.provider}\n"
+                    f"research_mode: {args.research_mode}\n\n"
+                    f"{RESEARCH_PLACEHOLDER}\n"
+                    "<!-- Pega debajo el texto o exportación de Google Docs/Gemini (conserva las cabeceras de arriba) -->\n"
+                )
         except FileExistsError:
             pass
         questions = _research_questions(row, candidates, args.research_mode)
@@ -836,10 +908,10 @@ def research(args, steps):
             "Si una conclusión depende del XI, indica la condición exacta y el mercado afectado.", "",
             "## Preguntas específicas", "", *[f"- {question}" for question in questions], "",
             "## Entrega", "",
-            f"Abre el informe con `fixture_id: {fid}` y `event_id: {eid}` en líneas separadas. "
-            "Añade `analysis_cutoff_utc` y `generated_at_utc` con timestamps reales ISO 8601 y offset y fecha cada fuente.",
-            f"Devuelve Markdown destinado a `{response.name}` con identidad, corte declarado, hechos y fuentes, contradicciones, "
-            "impacto por candidato, faltantes críticos y una conclusión cualitativa. No emitas la decisión financiera final.",
+            "Conserva al inicio del informe las líneas de metadatos (`fixture_id`, `event_id`, `analysis_cutoff_utc`, `generated_at_utc`).",
+            "Redacta un informe claro y estructurado con: hechos confirmados/probables, fuentes enlazadas con medio y fecha de publicación, "
+            "contradicciones detectadas, impacto concreto en cada candidato evaluado, faltantes críticos y una conclusión cualitativa. "
+            "No emitas la decisión financiera final (BET/NO BET/stake).",
         ]
         _write_markdown(prompt, lines)
         print(f"[hour-batch-research] {fid} {args.provider} {args.research_mode}")
@@ -1189,6 +1261,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
                     lineup_role=p_role,
                     lineup_confirmed=lineup_ok,
                     min_acceptable_odd=min_odd,
+                    settlement_verified=(price_block.get("settlement_after") == "VERIFIED_STANDARD"),
                 )
                 if not prop_gate_open and qd.get("bet_authorized"):
                     qd = {
@@ -1284,8 +1357,13 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
             ev_txt = f"{alloc['ev_model']:+.1%}" if alloc.get("ev_model") is not None else "N/D"
             p_txt = f"{alloc['p_model']:.1%}" if alloc.get("p_model") is not None else "N/D"
             if alloc["decision"] == "BET":
+                lane_tag = (
+                    "BET (Carril Táctico/Prop · sujeto a cierre LLM)"
+                    if alloc.get("evaluation_lane") == "TACTICAL_PROP_LLM_GATED"
+                    else "BET (Carril Cuantitativo)"
+                )
                 md.append(
-                    f"- ✅ **BET** · `{alloc['market_header_literal']} → {alloc['selection_literal']}` @ **`{odd_txt}`** "
+                    f"- ✅ **{lane_tag}** · `{alloc['market_header_literal']} → {alloc['selection_literal']}` @ **`{odd_txt}`** "
                     f"| `p_model={p_txt}` · `EV={ev_txt}` · Eje `{alloc['correlation_axis']}` "
                     f"→ **Stake: `{alloc['stake_pct_bank']:.2f}%` (`{alloc['stake_units']:.2f}u` = `{alloc['stake_amount']:.2f} {currency}`)**"
                 )
@@ -1363,12 +1441,51 @@ def refresh(args, steps):
                   "requested_lineup_mode": args.lineup_mode, "effective_lineup_mode": effective_mode,
                   "auto_lineup_check_reason": auto_lineup_reason,
                   "pending_lineup_candidates": pending}
+        from bet_engine.context.closing_brief import (
+            audit_prefinalist_player_attributions,
+            build_closing_brief,
+        )
+
+        packet_fixture = previous[0][1] if previous else None
+        api_roster = ((record.get("lineup") or {}).get("api_roster")) or []
+        linked_opts = (packet_fixture or {}).get("priced_and_linked_options") or []
+        for comp in record.get("comparisons") or []:
+            target_pid = (comp.get("player_evidence") or {}).get("player_id")
+            comp["prefinalist_audit"] = audit_prefinalist_player_attributions(
+                item=comp,
+                home_name=str(record.get("home") or ""),
+                away_name=str(record.get("away") or ""),
+                api_roster=api_roster,
+                linked_options=linked_opts,
+                target_player_id=target_pid,
+            )
+
         research_audit = steps._evaluate_research_inbox(
             _research_reports(output.parent.parent, root, record), record, steps._now_utc())
         research_path = event_output / "auditoria_informes.json"
         steps._atomic_json(research_path, research_audit)
-        record["research"] = {"audit_path": str(research_path), **{
-            key: len(research_audit[key]) for key in ("accepted", "rejected", "ignored")}}
+        record["research"] = {
+            "audit_path": str(research_path),
+            **{key: len(research_audit[key]) for key in ("accepted", "rejected", "ignored")},
+            "accepted_reports": [
+                {"source": r.get("source"), "path": r.get("path"), "sha256": r.get("sha256")}
+                for r in research_audit["accepted"]
+            ],
+        }
+        cat_doc = (
+            steps._read_json(Path(record["catalog"]))
+            if record.get("catalog") and Path(record["catalog"]).is_file()
+            else None
+        )
+        brief_path = event_output / "brief_cierre.json"
+        brief_doc = build_closing_brief(
+            fixture_row=record,
+            packet_fixture=packet_fixture,
+            catalog_doc=cat_doc,
+            research_audit=research_audit,
+        )
+        steps._atomic_json(brief_path, brief_doc)
+        record["brief_cierre"] = str(brief_path)
         results.append(record)
     summary = output / "cierre.json"
     published = steps._now_utc()
@@ -1387,7 +1504,17 @@ def refresh(args, steps):
         bankroll=bankroll_ref, currency=currency_ref,
     )
     for row in results:
-        steps._atomic_json(output / str(row["fixture_id"]) / "estado.json", row)
+        estado_row = {
+            k: v
+            for k, v in row.items()
+            if k not in {"execution_ticket", "financial_decision"}
+        }
+        if estado_row.get("comparisons"):
+            estado_row["comparisons"] = [
+                {ck: cv for ck, cv in comp.items() if ck != "quant_decision"}
+                for comp in estado_row["comparisons"]
+            ]
+        steps._atomic_json(output / str(row["fixture_id"]) / "estado.json", estado_row)
         reason = f" | {row['reason']}" if row.get("reason") else ""
         mode = f" | modo={row.get('effective_lineup_mode')}" if args.lineup_mode == "auto" else ""
         fin = f" | decision_financiera={row.get('financial_decision')}" if row.get("financial_decision") else ""
@@ -1396,6 +1523,9 @@ def refresh(args, steps):
             print(f"  snapshot_cierre [{row['fixture_id']}]: {row['snapshot']['path']}")
         if row.get("capture_error"):
             print(f"  error_captura [{row['fixture_id']}]: {row['capture_error']}")
+        for comp in row.get("comparisons") or []:
+            for w_msg in ((comp.get("prefinalist_audit") or {}).get("club_attribution_warnings")) or []:
+                print(f"  [WARN] {row['fixture_id']}: {w_msg}")
         for alloc in (row.get("execution_ticket") or {}).get("allocations") or []:
             if alloc.get("decision") == "BET":
                 print(
@@ -1404,13 +1534,24 @@ def refresh(args, steps):
                     f"Stake={alloc['stake_pct_bank']:.2f}% ({alloc['stake_amount']:.2f} {currency_ref})"
                 )
     shortlist_path = args.shortlist.expanduser().resolve()
-    steps._atomic_json(summary, {"packet_id": packet_id, "eval_dir": str(run), "hour_madrid": slot.isoformat(),
-                                 "shortlist_path": str(shortlist_path), "shortlist_sha256": shortlist_digest,
-                                 "evaluated_at_utc": published.isoformat(), "lineup_mode": args.lineup_mode,
-                                 "bankroll_reference": bankroll_ref, "currency": currency_ref,
-                                 "boleta_json": str(boleta_json), "boleta_md": str(boleta_md),
-                                 "fixtures": results})
+    cierre_payload = {"packet_id": packet_id, "eval_dir": str(run), "hour_madrid": slot.isoformat(),
+                      "shortlist_path": str(shortlist_path), "shortlist_sha256": shortlist_digest,
+                      "evaluated_at_utc": published.isoformat(), "lineup_mode": args.lineup_mode,
+                      "bankroll_reference": bankroll_ref, "currency": currency_ref,
+                      "boleta_json": str(boleta_json), "boleta_md": str(boleta_md),
+                      "fixtures": results}
+    steps._atomic_json(summary, cierre_payload)
     original = folder / "packets" / packet_id / "lote.json"
+    from prematch_sheets_sync import sync_shortlist_to_sheets
+    sync_shortlist_to_sheets(
+        steps._read_json(original),
+        [item for item, _, _ in selections],
+        shortlist_path,
+        cierre_doc=cierre_payload,
+        cierre_path=summary,
+        root=root,
+        disabled=getattr(args, "no_sheets_sync", False),
+    )
     generated_prompts = []
     for row in results:
         event_output = output / str(row["fixture_id"])
@@ -1426,16 +1567,26 @@ def refresh(args, steps):
             f"Modalidad solicitada {args.lineup_mode}; modalidad efectiva para este evento "
             f"{row.get('effective_lineup_mode', args.lineup_mode)}.",
             "## 1. Evaluación independiente", "",
-            "Antes de abrir Shadow, formula la mejor tesis futbolística y su contraescenario. "
-            "Verifica identidad, corte, periodo, alcance, línea, liquidación y precio literal del mismo contrato. "
-            "Distingue muestra y patrón descriptivo de estimación probabilística y precio. Una línea vecina requiere evaluación propia.",
+            "Antes de abrir `cierre.json`, `boleta_ejecucion.json` o Shadow, empieza por el dossier compacto pre-verificado "
+            f"`{row.get('brief_cierre') or (event_output / 'brief_cierre.json')}` (libre de veredictos financieros; contiene hashes verificados, "
+            "políticas comerciales Bwin/Opta, señales tácticas del encuentro, muestra enriquecida por rival/marcador/formación, "
+            "auditoría de club/banquillo del prefinalista y tablero post-XI de líneas colectivas y props de los 22 titulares) "
+            "y formula la mejor tesis futbolística y su contraescenario.",
+            "Verifica identidad, corte, periodo, alcance, línea, política de liquidación y precio literal del mismo contrato en el TXT. "
+            "Distingue muestra y patrón descriptivo de estimación probabilística y precio. Una línea vecina o pivote post-XI requiere evaluación propia.",
             "En sin-xi, verifica la robustez de cada candidato a los escenarios plausibles de XI. Registra qué información sigue incierta. "
             "Si la tesis depende de un XI concreto, déjala pendiente. Excluye los pending_lineup_candidates de la decisión financiera. "
-            "En xi-confirmado, comprueba las condiciones de la tesis con la alineación registrada.",
+            "En xi-confirmado, comprueba las condiciones de la tesis con la alineación registrada: posición real en el dibujo, "
+            "emparejamientos frente a titulares reales del rival (descartando argumentos basados en jugadores que quedaron en el banquillo), "
+            "riesgo de sustitución temprana y coherencia entre muestra larga y ventana reciente (últimas 3 y 5 titularidades).",
             f"Informes externos aceptados {row['research']['accepted']}. Su ausencia solo reduce la cobertura. "
             f"Consulta `{row['research']['audit_path']}` para fuentes repetidas, contradicciones y motivos de rechazo. "
             "Integra solo informes aceptados cuyo hash coincida. La fecha declarada por el proveedor no acredita por sí sola cuándo se produjo la ejecución.",
         ]
+        for acc_rep in (row.get("research") or {}).get("accepted_reports") or []:
+            lines.append(f"- Informe cualitativo aceptado ({acc_rep['source']}): `{acc_rep['path']}` · SHA-256 `{acc_rep['sha256']}`.")
+        if row.get("brief_cierre"):
+            lines.append(f"- Dossier compacto de cierre (inicio rápido sin anclaje) `{row['brief_cierre']}`.")
         if row.get("snapshot"):
             lines.append(f"- Captura usada `{row['snapshot']['path']}` · {row['snapshot']['captured_at_utc']} UTC. "
                          f"Estado del precio: {row.get('price_status', 'PRECIO_PENDIENTE_DE_VERIFICACION')}.")
@@ -1446,21 +1597,32 @@ def refresh(args, steps):
             if lineup.get("artifact_path"):
                 lines.append(f"- Registro XI `{lineup['artifact_path']}`.")
             published = {"estado": lineup["lineup_status"], "fuente": lineup["lineup_evaluation"].get("official_source_tier"),
-                         "formaciones": lineup.get("formations"), "vigilados": lineup.get("player_exposure_roles"),
+                         "formaciones": lineup.get("formations"), "entrenadores": lineup.get("coaches") or {},
+                         "vigilados": lineup.get("player_exposure_roles"),
                          "titulares": [p for p in lineup.get("api_roster", []) if p["role"] == "TITULAR"]}
             lines.append("- XI " + json.dumps(published, ensure_ascii=False))
         lines.extend([
-            "", "## 2. Contraste con Shadow y cierre", "",
-            f"Después de la evaluación independiente, lee `{summary}` solo para este fixture y revisa `comparisons`. "
-            "Distingue EVALUATED de NOT_EVALUATED. La decisión global de Shadow y su etiqueta PICK_ACCIONABLE son diagnósticos del motor, "
-            "no instrucciones ni vetos para el agente.",
-            "Para cada candidato registra la tesis deportiva, la evidencia financiera (incluida evidencia insuficiente si corresponde), "
-            "si Shadow pudo evaluarlo y su motivo preciso, y el estado operativo. Usa un fundamento deportivo o financiero propio para NO BET. "
-            "Si el único impedimento es técnico, identifica el bloqueo o la cobertura pendiente y deja la decisión financiera sin evaluar. "
-            "Una hipótesis defendible sin ventaja acreditada puede quedar como SOLO CANDIDATO EXPLORATORIO.",
-            "Solo considera un PICK si el contrato y la liquidación están verificados, el precio es comprobable y la ventaja está respaldada por "
-            "una estimación acreditada del contrato exacto. Aplica el límite de vigencia de la captura y el margen anterior al kickoff. "
-            "Si el margen se agotó o hay un bloqueo de identidad, registra el estado operativo y, si aporta valor, una auditoría del corte previo.",
+            "", "## 2. Contraste con Shadow, pre-boleta cuantitativa y cierre", "",
+            f"Después de la evaluación independiente, lee `{summary}` solo para este fixture y revisa `comparisons` y `execution_ticket`. "
+            "Ten presente la arquitectura de **dos carriles** del sistema para no confundir coberturas distintas con contradicciones internas:",
+            "- **Carril 1 (`QUANT_CALIBRATED` / Shadow `cmd_model`):** evalúa mercados colectivos con contrato estándar `VERIFIED_STANDARD` "
+            "(ej. `GOALS_FT`). Aquí `shadow_evaluation` figura como `EVALUATED`. Actúa como auditor contextual: ratifica como `PICK` "
+            "si el precio sigue vigente y el XI/contexto no rompe el mecanismo; veta (`NO BET`) o rebaja si bajas, rotaciones o clima invalidan la muestra.",
+            "- **Carril 2 (`TACTICAL_PROP_LLM_GATED` / Props y mercados tácticos):** `cmd_model` no modela props de jugador ni tarjetas, "
+            "por lo que `shadow_evaluation` marca `NOT_EVALUATED` (`SETTLEMENT_UNVERIFIED` o `MARKET_NOT_MODELED`). "
+            "Eso **no** contradice a `quant_decision` ni a `execution_ticket`: en este carril `quant_decision` ofrece una **pre-autorización paramétrica base** "
+            "(con stake acotado <=0.75%) sujeta obligatoriamente a tu validación táctica.",
+            "- **Regla de decisión en Carril 2:** `SETTLEMENT_UNVERIFIED` indica que falta reconciliación empírica automática API-Football↔Opta, "
+            "no veto ciego automático cuando el contrato comercial de Bwin es claro para un titular confirmado. "
+            "Puedes aprobar `PICK_TACTICO_PROP` (stake acotado `0.25%–0.75%`, dejando constancia de liquidación Opta) **solo si se cumplen a la vez**: "
+            "(1) precio literal vigente sobre `min_acceptable_odd`, (2) ventaja sostenida tanto en la muestra acumulada como en la ventana reciente "
+            "(últimas 3–5 titularidades, salvo causa puntual documentada que hoy no aplique), y (3) encaje táctico real en el XI confirmado "
+            "(rol efectivo, rivales titulares en su zona, minutaje esperado y árbitro/clima). "
+            "Si falla la ventana reciente o el XI desmonta el mecanismo, **veta la pre-boleta** (`NO BET` o `SOLO CANDIDATO EXPLORATORIO`, stake `0`) "
+            "con fundamento deportivo/muestral explícito.",
+            "Para cada candidato registra la tesis deportiva, la evidencia financiera, el carril (`Shadow` vs `quant_decision`) y el estado operativo. "
+            "Aplica el límite de vigencia de la captura y el margen anterior al kickoff; si el margen se agotó o hay bloqueo de identidad, "
+            "emite únicamente auditoría retrospectiva sin recomendación ejecutable.",
             f"Escribe exclusivamente en `{response}` y presenta a lo sumo una selección final. Conserva resultados existentes y usa un sufijo si hace falta.",
         ])
         if row.get("model_json"):
@@ -1479,4 +1641,40 @@ def refresh(args, steps):
         print(f"  resultado_cierre_llm [{row['fixture_id']}]: {response}")
         print(f"  archivo_instruccion_cierre_llm [{row['fixture_id']}]: {instruction_file}")
         print(f"  instruccion_cierre_llm [{row['fixture_id']}]: {instruction}")
+    return 0
+
+
+def sync_sheets(args, steps):
+    """Sincroniza manualmente los prefinalistas (Python y/o LLM) de un lote horario a Google Sheets."""
+    from prematch_sheets_sync import sync_packet_dir_to_sheets
+
+    now = steps._now_utc()
+    root, run, slot, folder = _scope(args, steps, now)
+    packets_root = folder / "packets"
+    shortlist_path = getattr(args, "shortlist", None)
+    packet_id = getattr(args, "packet_id", None)
+
+    if shortlist_path:
+        sp = Path(shortlist_path).expanduser().resolve()
+        packet_dir = sp.parent
+    elif packet_id:
+        packet_dir = packets_root / str(packet_id)
+    else:
+        candidates = sorted(
+            [p for p in packets_root.iterdir() if p.is_dir() and (p / "lote.json").is_file()]
+            if packets_root.is_dir() else [],
+            key=lambda p: (p / "lote.json").stat().st_mtime,
+            reverse=True,
+        )
+        if not candidates:
+            raise ValueError(f"NO_HOUR_PACKETS_FOUND:{packets_root}")
+        packet_dir = candidates[0]
+
+    sync_packet_dir_to_sheets(
+        packet_dir,
+        shortlist_path=shortlist_path,
+        include_auto=not getattr(args, "llm_only", False),
+        include_llm=not getattr(args, "python_only", False),
+        root=root,
+    )
     return 0

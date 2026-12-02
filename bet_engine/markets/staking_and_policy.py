@@ -200,6 +200,7 @@ def evaluate_player_prop_quant(
     lineup_role: str | None = None,
     lineup_confirmed: bool = False,
     min_acceptable_odd: float | None = None,
+    settlement_verified: bool = True,
 ) -> dict[str, Any]:
     """Modela tasa por 90' con regularización Empirical Bayes y distribución Binomial Negativa
     para props de jugador (Tiros, SOT, Faltas, G+A), exigiendo titularidad oficial al cierre.
@@ -283,8 +284,34 @@ def evaluate_player_prop_quant(
     ev_mod = round(p_mod * float(odd) - 1.0, 4)
     ev_lo = round(p_lo * float(odd) - 1.0, 4)
 
+    # Diagnóstico de estabilidad por ventana reciente (últimas 3 y 5 comparecencias útiles)
+    ordered_usable = (
+        sorted(usable, key=lambda g: str(g.get("kickoff_utc") or ""), reverse=True)
+        if any(g.get("kickoff_utc") for g in usable)
+        else list(usable)
+    )
+    recent_windows: dict[str, dict[str, Any]] = {}
+    for w_size in (3, 5):
+        if len(ordered_usable) >= w_size:
+            w_games = ordered_usable[:w_size]
+            w_mins = float(sum(float(g.get("minutes") or 0) for g in w_games))
+            w_ev = float(sum(float(g.get("value") or 0) for g in w_games))
+            w_hits = sum(1 for g in w_games if float(g.get("value") or 0) >= threshold)
+            w_per90 = (w_ev / w_mins) * 90.0 if w_mins > 0 else 0.0
+            w_exp = w_per90 * (expected_mins / 90.0)
+            recent_windows[f"last_{w_size}"] = {
+                "n": w_size,
+                "hits": w_hits,
+                "minutes": round(w_mins, 1),
+                "rate_per90": round(w_per90, 3),
+                "p_window": round(_nb_prob_at_least(w_exp, threshold), 4),
+            }
+
     # Reglas anti-fuga específicas por subtipo de prop y control de sesgo por datos ausentes
     blocks: list[str] = []
+    tactical_warnings: list[str] = []
+    if not settlement_verified:
+        tactical_warnings.append("LIQUIDACION_OPTA_PENDIENTE_RECONCILIACION_AUTOMATICA")
     total_appearances = n_valid + max(0, n_missing)
     missing_ratio = (n_missing / total_appearances) if total_appearances > 0 else 0.0
     has_zero_observed = any(float(g.get("value") or 0) == 0.0 for g in usable)
@@ -294,6 +321,17 @@ def evaluate_player_prop_quant(
         blocks.append(f"CUOTA_BAJO_PISO_DECLARADO({odd:.2f}<{min_acceptable_odd:.2f})")
     if n_valid < 6 or total_mins < 360.0:
         blocks.append(f"MUESTRA_CORTA_PROP(n={n_valid},min={int(total_mins)})")
+    if (
+        len(ordered_usable) >= 6
+        and "last_5" in recent_windows
+        and "last_3" in recent_windows
+        and recent_windows["last_5"]["p_window"] < be_prob
+        and recent_windows["last_3"]["hits"] == 0
+    ):
+        tactical_warnings.append("VENTANA_RECIENTE_CONTRARIA_BAJO_EQUILIBRIO")
+        blocks.append(
+            f"VENTANA_RECIENTE_BAJO_EQUILIBRIO(u5_p={recent_windows['last_5']['p_window']:.3f}<{be_prob:.3f},u3_hits=0/3)"
+        )
     if fam == "PLAYER_ON_TARGET":
         # En 1+ SOT evitar laterales/defensas de cuota alta y baja frecuencia (ej. Renan Lodi @2.40)
         if dom_pos == "D" and float(odd) > 2.05:
@@ -309,12 +347,14 @@ def evaluate_player_prop_quant(
             blocks.append(f"EV_PROP_INSUFICIENTE({ev_mod:+.3f}<+0.060)")
 
     eff_n = round(total_mins / 90.0, 2)
+    prop_max_stake = MAX_SINGLE_STAKE_PCT if settlement_verified else min(MAX_SINGLE_STAKE_PCT, 0.75)
     potential_stake = compute_kelly_stake_pct(
         ev_model=ev_mod,
         odd=float(odd),
         effective_n=eff_n,
         p_low=p_lo,
         p_high=p_hi,
+        max_single_pct=prop_max_stake,
     )
 
     if not lineup_confirmed:
@@ -322,6 +362,9 @@ def evaluate_player_prop_quant(
         return {
             "status": status,
             "bet_authorized": False,
+            "evaluation_lane": "TACTICAL_PROP_LLM_GATED",
+            "settlement_verified": bool(settlement_verified),
+            "llm_review_required": True,
             "requires_confirmed_starter": True,
             "correlation_axis": correlation_axis_for_family(fam),
             "position": dom_pos,
@@ -338,6 +381,8 @@ def evaluate_player_prop_quant(
             "fair_odd": fair_odd,
             "ev_model": ev_mod,
             "ev_conservative_low": ev_lo,
+            "recent_windows": recent_windows,
+            "tactical_warnings": tactical_warnings,
             "projected_stake_if_starter_pct": potential_stake if not blocks else 0.0,
             "blocking_reasons": blocks,
         }
@@ -353,6 +398,9 @@ def evaluate_player_prop_quant(
     return {
         "status": "BET_PROP_TITULAR_AUTORIZADO" if authorized else f"NO_BET_PROP:{blocks[0]}",
         "bet_authorized": authorized,
+        "evaluation_lane": "TACTICAL_PROP_LLM_GATED",
+        "settlement_verified": bool(settlement_verified),
+        "llm_review_required": True,
         "lineup_role_verified": role_norm or "DESCONOCIDO",
         "correlation_axis": correlation_axis_for_family(fam),
         "position": dom_pos,
@@ -369,6 +417,8 @@ def evaluate_player_prop_quant(
         "fair_odd": fair_odd,
         "ev_model": ev_mod,
         "ev_conservative_low": ev_lo,
+        "recent_windows": recent_windows,
+        "tactical_warnings": tactical_warnings,
         "raw_kelly_stake_pct": potential_stake if authorized else 0.0,
         "blocking_reasons": blocks,
     }
@@ -520,6 +570,9 @@ def evaluate_collective_quant_policy(
     return {
         "status": status,
         "bet_authorized": authorized,
+        "evaluation_lane": "QUANT_CALIBRATED",
+        "settlement_verified": bool(settlement_verified),
+        "llm_review_required": False,
         "leak_guard_blocked": leak_blocked,
         "correlation_axis": axis,
         "p_model_raw": round(p_model, 4),
@@ -599,6 +652,8 @@ def allocate_match_portfolio_stakes(
             "selection_literal": cand.get("selection_literal"),
             "odd": cand.get("odd"),
             "correlation_axis": q.get("correlation_axis"),
+            "evaluation_lane": q.get("evaluation_lane") or "QUANT_CALIBRATED",
+            "llm_review_required": bool(q.get("llm_review_required")),
             "decision": "NO_BET",
             "reason": q.get("status") or "NO_AUTORIZADO",
             "ev_model": q.get("ev_model"),

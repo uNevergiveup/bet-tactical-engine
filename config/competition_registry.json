@@ -634,6 +634,74 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": "User-confirmed senior club cup; frozen API fixture 1649972 in 2026-11-26 discovery"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 880,
+      "country": "World",
+      "names": [
+        "World Cup - Women - Qualification Europe"
+      ],
+      "gender": "F",
+      "season": 2027,
+      "type": "NATIONAL_OFFICIAL",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior national team official qualification; frozen API fixture 1638244"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 81,
+      "country": "Germany",
+      "names": [
+        "DFB Pokal"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "EXISTING_EXPLICIT_COMPETITION_CATEGORIES"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 90,
+      "country": "Netherlands",
+      "names": [
+        "KNVB Beker"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "EXISTING_EXPLICIT_COMPETITION_CATEGORIES"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 927,
+      "country": "World",
+      "names": [
+        "World Cup - Women - Qualification Concacaf"
+      ],
+      "gender": "F",
+      "season": 2026,
+      "type": "NATIONAL_OFFICIAL",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior national team official qualification; frozen API fixture 1653376"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 137,
+      "country": "Italy",
+      "names": ["Coppa Italia"],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": ""
     }
   ]
 }

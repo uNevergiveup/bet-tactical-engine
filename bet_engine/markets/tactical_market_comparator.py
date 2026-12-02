@@ -333,6 +333,7 @@ def refresh_expedient_with_lineups(
     # Extract verified starter/sub sets when API lineups are valid
     roster: list[dict[str, Any]] = []
     formations = {}
+    coaches = {}
     api_verified = lineup_eval.get("status") == "LINEUPS_API_CONFIRMED"
     roster_source = (api_lineups_response if api_verified else
                      (manual_lineup.get("api_like_payload") or {}).get("response") if manual_lineup else None)
@@ -343,6 +344,9 @@ def refresh_expedient_with_lineups(
                 continue
             side = "home" if tid == home_id else "away"
             formations[side] = blk.get("formation")
+            coach_blk = blk.get("coach")
+            if isinstance(coach_blk, dict) and coach_blk.get("name"):
+                coaches[side] = {"id": coach_blk.get("id"), "name": coach_blk["name"]}
             for key, role in (("startXI", "TITULAR"), ("substitutes", "SUPLENTE")):
                 for entry in blk.get(key) or []:
                     # Los XI externos validados admiten suplentes como nombres
@@ -354,8 +358,11 @@ def refresh_expedient_with_lineups(
                     else:
                         p = {}
                     if p.get("name"):
-                        roster.append({"role": role, "player_id": p.get("id"), "name": p["name"],
-                                       "side": side, "pos": p.get("pos"), "grid": p.get("grid")})
+                        p_row = {"role": role, "player_id": p.get("id"), "name": p["name"],
+                                 "side": side, "pos": p.get("pos"), "grid": p.get("grid")}
+                        if p.get("number") is not None:
+                            p_row["number"] = p["number"]
+                        roster.append(p_row)
 
     player_exposure_roles: list[dict[str, Any]] = []
     for wp in watch_players or []:
@@ -410,6 +417,7 @@ def refresh_expedient_with_lineups(
         "confirmed_complete_22": official_confirmed,
         "lineup_gate_passed": lineup_gate_passed,
         "formations": formations,
+        "coaches": coaches,
         "api_roster": roster,
         "lineup_evaluation": lineup_eval,
         "initial_hypotheses_count": len(initial_hyps),
