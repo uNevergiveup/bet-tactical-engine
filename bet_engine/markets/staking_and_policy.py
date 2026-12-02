@@ -23,6 +23,9 @@ DEFAULT_CURRENCY: str = "EUR"
 DEFAULT_KELLY_FRACTION: float = 0.15
 MIN_SINGLE_STAKE_PCT: float = 0.50
 MAX_SINGLE_STAKE_PCT: float = 2.00
+PROP_MAX_STAKE_PCT: float = 0.75
+# Política provisional: sin validación prospectiva, los props de jugador no se autorizan.
+PROPS_EXPLORATORY_ONLY: bool = True
 MAX_MATCH_EXPOSURE_PCT: float = 3.00
 MAX_PICKS_PER_MATCH: int = 2
 MAX_ACCEPTABLE_OVERROUND: float = 0.105
@@ -354,7 +357,7 @@ def evaluate_player_prop_quant(
             blocks.append(f"EV_PROP_INSUFICIENTE({ev_mod:+.3f}<+0.060)")
 
     eff_n = round(total_mins / 90.0, 2)
-    prop_max_stake = MAX_SINGLE_STAKE_PCT if settlement_verified else min(MAX_SINGLE_STAKE_PCT, 0.75)
+    prop_max_stake = PROP_MAX_STAKE_PCT
     potential_stake = compute_kelly_stake_pct(
         ev_model=ev_mod,
         odd=float(odd),
@@ -397,6 +400,9 @@ def evaluate_player_prop_quant(
     role_norm = str(lineup_role or "").strip().upper()
     if role_norm != "TITULAR":
         blocks.insert(0, f"VETO_JUGADOR_NO_TITULAR({role_norm or 'NO_CONVOCADO'})")
+
+    if PROPS_EXPLORATORY_ONLY:
+        blocks.append("PROPS_SOLO_EXPLORATORIO_SIN_VALIDACION_PROSPECTIVA")
 
     authorized = len(blocks) == 0 and potential_stake >= MIN_SINGLE_STAKE_PCT
     if not blocks and potential_stake < MIN_SINGLE_STAKE_PCT:

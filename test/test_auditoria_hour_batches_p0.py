@@ -16,6 +16,7 @@ from bet_engine.context import cierre_decision_schema as cds
 from bet_engine.context.closing_brief import _extract_unique_team_signals, build_closing_brief
 from bet_engine.markets import bias_monitor as bm
 from bet_engine.markets import calibration_accreditation as ca
+from bet_engine.markets import staking_and_policy as _sp
 from bet_engine.markets.staking_and_policy import (
     MAX_MODEL_MARKET_DIVERGENCE,
     evaluate_collective_quant_policy,
@@ -736,11 +737,13 @@ class TestFinancialGateRequiresVerifiedSchedule(unittest.TestCase):
                 steps, Path(tmp), _NOW, [row], {1: target}, by_fixture, _NOW, bankroll=1000.0, currency="EUR")
         return doc, comp["quant_decision"]
 
+    @patch.object(_sp, "PROPS_EXPLORATORY_ONLY", False)
     def test_verified_schedule_allows_starter_prop(self) -> None:
         doc, qd = self._boleta({"status": "VERIFIED", "reason": "KICKOFF_CONFIRMED"})
         self.assertTrue(qd["bet_authorized"])
         self.assertEqual(doc["total_authorized_bets"], 1)
 
+    @patch.object(_sp, "PROPS_EXPLORATORY_ONLY", False)
     def test_unverified_or_missing_schedule_closes_gate(self) -> None:
         for schedule in ({"status": "UNVERIFIED", "reason": "KICKOFF_DELAY_UNCORROBORATED"}, None):
             doc, qd = self._boleta(schedule)

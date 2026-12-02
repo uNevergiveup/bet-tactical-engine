@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from bet_engine.markets import staking_and_policy
 from bet_engine.markets.staking_and_policy import (
     allocate_match_portfolio_stakes,
     compute_market_devig_map,
@@ -137,6 +138,7 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
         self.assertFalse(goals_dropped["bet_authorized"])
         self.assertIn("CUOTA_BAJO_PISO_DECLARADO", goals_dropped["status"])
 
+    @patch.object(staking_and_policy, "PROPS_EXPLORATORY_ONLY", False)
     def test_player_props_require_confirmed_starter_and_block_bench_or_high_odd_defender_sot(self) -> None:
         forward_evidence = {
             "player_id": 77,
@@ -275,6 +277,7 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
         self.assertEqual(by_id["pick_3"]["decision"], "NO_BET_CORRELACIONADO")
         self.assertEqual(by_id["pick_3"]["stake_amount"], 0.0)
 
+    @patch.object(staking_and_policy, "PROPS_EXPLORATORY_ONLY", False)
     def test_recent_window_slump_blocks_blind_prop_and_unverified_prop_caps_stake(self) -> None:
         # Caso Rudoni: 5/9 en muestra larga, pero 0/3 en últimas 3 y u5 bajo equilibrio (1/2.90=0.3448)
         rudoni_like = {
