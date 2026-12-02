@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -21,6 +21,11 @@ CONFIRMED_XI_MIN_LEAD = 5
 LINEUP_CHECK_LEAD = 75
 SCREEN_PRICE_AGE = 180
 FINAL_PRICE_AGE = 20
+# PROVISIONAL (auditoría 2026-12-02, hallazgo 5): tolerancia para considerar iguales dos kickoffs
+# (API-Football vs foto de fixtures_major vs hora de Bwin) y antigüedad máxima de la observación
+# de Bwin usada para corroborar un retraso.
+KICKOFF_MATCH_TOLERANCE_MINUTES = 5
+BWIN_START_OBSERVATION_MAX_AGE_MINUTES = 180
 MAX_PREFINALISTS = 4
 
 
@@ -67,7 +72,8 @@ def _batch_end(run, steps, slot):
 
 
 def _kickoff(steps, target):
-    return steps._now_utc(target.get("kickoff_utc") or target["kickoff_madrid"])
+    # kickoff_effective_utc solo lo fija _verify_fixture_schedule: adelanto API o retraso corroborado por Bwin.
+    return steps._now_utc(target.get("kickoff_effective_utc") or target.get("kickoff_utc") or target["kickoff_madrid"])
 
 
 def _lead(steps, target, now):
@@ -986,6 +992,129 @@ def research(args, steps):
     return 0 if generated else 2
 
 
+def _fetch_fixture(fixture_id):
+    """Una sola llamada a API-Football fixtures?id= (estado y fecha actuales del partido)."""
+    from generate_context import API_KEY, APIFootballClient
+
+    client = APIFootballClient(API_KEY)
+    try:
+        payload = client.get("fixtures", {"id": fixture_id}, use_cache=False)
+    finally:
+        client.session.close()
+    return payload
+
+
+def _bwin_start_observation(run, target):
+    """Última hora de inicio observada en la ficha de Bwin del mismo evento (escaneos locales)."""
+    bwin_root = run / "prospective_trial/bwin"
+    if not bwin_root.is_dir():
+        return None
+    best = None
+    for path in bwin_root.rglob("bwin_discovery.json"):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for row in doc.get("matches") or []:
+            if row.get("fixture_id") != target["fixture_id"] or str(row.get("bwin_event_id")) != str(target["bwin_event_id"]):
+                continue
+            inspection = row.get("inspection") or {}
+            start, observed = inspection.get("event_start_machine_readable"), inspection.get("observed_at_utc")
+            if not start or not observed:
+                continue
+            try:
+                start_dt = datetime.fromisoformat(str(start).replace("Z", "+00:00"))
+                observed_dt = datetime.fromisoformat(str(observed).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if start_dt.tzinfo is None or observed_dt.tzinfo is None:
+                continue
+            if best is None or observed_dt > best["observed_at_utc"]:
+                best = {"start_utc": start_dt.astimezone(timezone.utc),
+                        "observed_at_utc": observed_dt.astimezone(timezone.utc), "source": str(path)}
+    return best
+
+
+_NON_PREMATCH_API_STATUSES = frozenset({"PST", "CANC", "ABD", "SUSP", "INT", "AWD", "WO"})
+
+
+def _verify_fixture_schedule(steps, args, run, output, target, now):
+    """Refresca estado y kickoff con una llamada a fixtures?id= y lo cruza con la hora de Bwin.
+
+    - Estado no prematch (PST, CANC, ABD, SUSP, en juego o terminado): cierre operativo.
+    - TBD, fallo de la API o sin --confirm-external: puerta financiera cerrada (UNVERIFIED).
+    - Adelanto: kickoff efectivo = el más temprano (nunca amplía márgenes).
+    - Retraso: solo si la hora de Bwin observada recientemente coincide con la API; si no,
+      se mantiene el kickoff antiguo y se cierra la puerta financiera.
+    Muta `target` (kickoff_effective_utc, fixture_schedule_check y, si procede, temporal_*).
+    """
+    original = steps._now_utc(target.get("kickoff_utc") or target["kickoff_madrid"])
+    check = {"status": "UNVERIFIED", "reason": None, "checked_at_utc": now.isoformat(),
+             "kickoff_original_utc": original.isoformat(), "kickoff_effective_utc": original.isoformat(),
+             "kickoff_source": "FIXTURES_MAJOR_SNAPSHOT", "api_status": None, "api_kickoff_utc": None,
+             "kickoff_delay_accepted": False}
+
+    def finish(**changes):
+        check.update(changes)
+        target["fixture_schedule_check"] = check
+        if check["kickoff_effective_utc"] != check["kickoff_original_utc"]:
+            target["kickoff_effective_utc"] = check["kickoff_effective_utc"]
+        if check["status"] == "BLOCKED":
+            target["temporal_eligible"] = False
+            target["temporal_reason"] = check["reason"]
+        return check
+
+    if not args.confirm_external:
+        return finish(reason="FIXTURE_STATUS_NOT_REFRESHED")
+    try:
+        raw = _fetch_fixture(target["fixture_id"])
+    except Exception as exc:  # red, cuota de API, JSON: todo falla cerrado
+        return finish(reason=f"FIXTURE_STATUS_API_FAILED:{type(exc).__name__}")
+    raw_path = output / "fixture_api.json"
+    steps._atomic_json(raw_path, raw)
+    check.update(raw_path=str(raw_path), raw_sha256=steps._sha256_file(raw_path))
+    response = raw.get("response") if isinstance(raw, dict) else None
+    if (not isinstance(raw, dict) or raw.get("get") != "fixtures" or raw.get("errors")
+            or str((raw.get("parameters") or {}).get("id")) != str(target["fixture_id"])
+            or not isinstance(response, list) or len(response) != 1):
+        return finish(reason="FIXTURE_STATUS_API_RESPONSE_INVALID")
+    fixture = response[0].get("fixture") or {}
+    api_status = str((fixture.get("status") or {}).get("short") or "").upper()
+    check["api_status"] = api_status or None
+    if fixture.get("id") != target["fixture_id"] or not api_status:
+        return finish(reason="FIXTURE_STATUS_API_RESPONSE_INVALID")
+    if api_status == "TBD":
+        return finish(reason="FIXTURE_KICKOFF_TBD")
+    if api_status != "NS":
+        return finish(status="BLOCKED", reason=f"FIXTURE_STATUS_{api_status}")
+    try:
+        api_kickoff = datetime.fromisoformat(str(fixture.get("date")).replace("Z", "+00:00"))
+    except ValueError:
+        api_kickoff = None
+    if api_kickoff is None or api_kickoff.tzinfo is None:
+        return finish(reason="FIXTURE_STATUS_API_DATE_INVALID")
+    api_kickoff = api_kickoff.astimezone(timezone.utc)
+    check["api_kickoff_utc"] = api_kickoff.isoformat()
+    tolerance = timedelta(minutes=KICKOFF_MATCH_TOLERANCE_MINUTES)
+    if abs(api_kickoff - original) <= tolerance:
+        effective = min(api_kickoff, original)
+        return finish(status="VERIFIED", reason="KICKOFF_CONFIRMED", kickoff_effective_utc=effective.isoformat(),
+                      kickoff_source="API_FOOTBALL_FIXTURE" if effective < original else check["kickoff_source"])
+    if api_kickoff < original:
+        return finish(status="VERIFIED", reason="KICKOFF_ADVANCED", kickoff_effective_utc=api_kickoff.isoformat(),
+                      kickoff_source="API_FOOTBALL_FIXTURE")
+    bwin = _bwin_start_observation(run, target)
+    if bwin:
+        check["bwin_start_observation"] = {"start_utc": bwin["start_utc"].isoformat(),
+                                           "observed_at_utc": bwin["observed_at_utc"].isoformat(), "source": bwin["source"]}
+    if (bwin and abs(bwin["start_utc"] - api_kickoff) <= tolerance
+            and timedelta(0) <= now - bwin["observed_at_utc"] <= timedelta(minutes=BWIN_START_OBSERVATION_MAX_AGE_MINUTES)):
+        return finish(status="VERIFIED", reason="KICKOFF_DELAY_CORROBORATED_BWIN",
+                      kickoff_effective_utc=api_kickoff.isoformat(), kickoff_source="API_FOOTBALL+BWIN",
+                      kickoff_delay_accepted=True)
+    return finish(reason="KICKOFF_DELAY_UNCORROBORATED")
+
+
 def _fetch_lineups(fixture_id):
     from generate_context import API_KEY, APIFootballClient
 
@@ -1114,6 +1243,10 @@ def _refresh_event(steps, args, root, run, output, target, previous):
     initial_latest = max(initial_times)
     earliest = (steps._now_utc(lineup["refreshed_at_utc"])
                 if early and lineup and lineup["confirmed_complete_22"] else initial_latest)
+    schedule = target.get("fixture_schedule_check") or {}
+    if schedule.get("kickoff_delay_accepted"):
+        # Tras un retraso corroborado, solo vale una captura posterior a la comprobación.
+        earliest = max(earliest, steps._now_utc(schedule["checked_at_utc"]))
 
     def valid_second_capture(ref, now):
         if not ref or not ref.get("captured_at_utc"):
@@ -1301,8 +1434,12 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
             steps.ANALYSIS_MIN_LEAD_MINUTES if row.get("effective_lineup_mode") == "sin-xi" else CONFIRMED_XI_MIN_LEAD
         )
         price_fresh = row.get("price_status") == "RECENT_PREMATCH_SNAPSHOT"
-        collective_gate_open = (row.get("status") == "LISTO_REVISION_FINAL") and lead_ok and price_fresh
-        prop_gate_open = (row.get("status") in {"LISTO_REVISION_FINAL", "LIQUIDACION_PENDIENTE"}) and lineup_ok and lead_ok and price_fresh
+        schedule = target.get("fixture_schedule_check") or {}
+        schedule_ok = schedule.get("status") == "VERIFIED"
+        gate_label = row.get("status") if schedule_ok else f"FIXTURE_SCHEDULE:{schedule.get('reason') or 'NOT_CHECKED'}"
+        collective_gate_open = (row.get("status") == "LISTO_REVISION_FINAL") and lead_ok and price_fresh and schedule_ok
+        prop_gate_open = ((row.get("status") in {"LISTO_REVISION_FINAL", "LIQUIDACION_PENDIENTE"})
+                          and lineup_ok and lead_ok and price_fresh and schedule_ok)
 
         cand_inputs = []
         for comp in row.get("comparisons") or []:
@@ -1330,7 +1467,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
                         **qd,
                         "bet_authorized": False,
                         "raw_kelly_stake_pct": 0.0,
-                        "status": f"BLOQUEO_OPERATIVO_CIERRE({row.get('status')})",
+                        "status": f"BLOQUEO_OPERATIVO_CIERRE({gate_label})",
                     }
             else:
                 sh_opt = comp.get("shadow_option") or {}
@@ -1356,7 +1493,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
                         **qd,
                         "bet_authorized": False,
                         "raw_kelly_stake_pct": 0.0,
-                        "status": f"BLOQUEO_OPERATIVO_CIERRE({row.get('status')})",
+                        "status": f"BLOQUEO_OPERATIVO_CIERRE({gate_label})",
                     }
             comp["min_acceptable_odd"] = min_odd
             comp["quant_decision"] = qd
@@ -1464,6 +1601,9 @@ def refresh(args, steps):
         effective_mode = args.lineup_mode
         auto_lineup = None
         auto_lineup_reason = None
+        if target is not None:
+            event_output.mkdir(parents=True, exist_ok=True)
+            _verify_fixture_schedule(steps, args, run, event_output, target, steps._now_utc())
         if args.lineup_mode == "auto" and target is not None:
             lineup_now = steps._now_utc()
             if target["temporal_eligible"] and _lead(steps, target, lineup_now) >= CONFIRMED_XI_MIN_LEAD:
@@ -1503,6 +1643,7 @@ def refresh(args, steps):
                   "financial_decision": None,
                   "requested_lineup_mode": args.lineup_mode, "effective_lineup_mode": effective_mode,
                   "auto_lineup_check_reason": auto_lineup_reason,
+                  "fixture_schedule_check": (target or {}).get("fixture_schedule_check"),
                   "pending_lineup_candidates": pending}
         from bet_engine.context.closing_brief import (
             audit_prefinalist_player_attributions,

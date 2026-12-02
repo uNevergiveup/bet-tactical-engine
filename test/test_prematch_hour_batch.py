@@ -1,6 +1,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 import argparse
+import json
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +26,11 @@ class HourBatchTests(TestCase):
         clock = patch.object(steps, "_now_utc", side_effect=lambda value=None: parse_time(value) if value else self.now)
         clock.start()
         self.addCleanup(clock.stop)
+        # Hallazgo 5: refresh() consulta fixtures?id=. En tests nunca hay red: la respuesta se
+        # construye desde fixtures_major.json (mismo estado y kickoff).
+        fetch_fixture = patch.object(batch, "_fetch_fixture", side_effect=self._fake_fixture_api)
+        fetch_fixture.start()
+        self.addCleanup(fetch_fixture.stop)
         self.fixtures = [
             self.fixture(self.fid, 14, 0, "Barcelona", "Villarreal", 529, 533),
             self.fixture(202, 14, 35, "Betis", "Getafe", 543, 546),
@@ -59,6 +65,13 @@ class HourBatchTests(TestCase):
                 "priority_score": 70, "own": {"mean": 2, "n": 6}, "opponent_conceded": {"mean": 1, "n": 6},
             }]}},
         })
+
+    def _fake_fixture_api(self, fixture_id):
+        major = json.loads((self.run / "fixtures_major.json").read_text(encoding="utf-8"))
+        row = next(f for f in major["fixtures"] if f["fixture_id"] == fixture_id)
+        return {"get": "fixtures", "parameters": {"id": str(fixture_id)}, "errors": [],
+                "response": [{"fixture": {"id": fixture_id, "date": row["kickoff_utc"],
+                                          "status": {"short": row.get("status") or "NS"}}}]}
 
     def fixture(self, fid, hour, minute, home, away, home_id, away_id):
         kickoff = self.now.replace(hour=hour, minute=minute)

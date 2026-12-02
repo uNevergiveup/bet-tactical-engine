@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import argparse
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -331,6 +333,129 @@ class TestCollectivePolicyCalibrationLevels(unittest.TestCase):
                   devig_info={"p_market_fair": 0.52, "overround": 0.04})
         self.assertNotEqual(_goals_ft(**kw)["status"], "REVISION_DIVERGENCIA_EXTREMA")
         self.assertEqual(_goals_ft(calibration=LIMITED, **kw)["status"], "REVISION_DIVERGENCIA_EXTREMA")
+
+
+class _ClockSteps(_Steps):
+    @staticmethod
+    def _now_utc(value=None):
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else _NOW
+
+    @staticmethod
+    def _atomic_json(path, doc):
+        Path(path).write_text(json.dumps(doc), encoding="utf-8")
+
+
+_KO = datetime(2026, 12, 1, 23, 30, tzinfo=timezone.utc)
+
+
+def _api(fid, date, status="NS"):
+    return {"get": "fixtures", "parameters": {"id": str(fid)}, "errors": [],
+            "response": [{"fixture": {"id": fid, "date": date, "status": {"short": status}}}]}
+
+
+class TestFixtureScheduleRefresh(unittest.TestCase):
+    def _run(self, payload=None, *, confirm=True, bwin=None, error=None, now=_KO - timedelta(minutes=14.5)):
+        with TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run"
+            if bwin:
+                bdir = run / "prospective_trial/bwin"
+                bdir.mkdir(parents=True)
+                (bdir / "bwin_discovery.json").write_text(json.dumps({"matches": [{
+                    "fixture_id": 1645560, "bwin_event_id": "7920377",
+                    "inspection": {"event_start_machine_readable": bwin[0], "observed_at_utc": bwin[1]}}]}))
+            target = {"fixture_id": 1645560, "bwin_event_id": "7920377", "kickoff_utc": _KO.isoformat(),
+                      "kickoff_madrid": "2026-12-02T00:30:00+01:00", "temporal_eligible": True}
+            args = argparse.Namespace(confirm_external=confirm)
+            kw = {"side_effect": error} if error else {"return_value": payload}
+            with patch.object(hb, "_fetch_fixture", **kw) as fetch:
+                check = hb._verify_fixture_schedule(_ClockSteps, args, run, Path(tmp), target, now)
+            calls = fetch.call_count
+        return check, target, calls
+
+    def test_one_call_and_confirmed_kickoff(self) -> None:
+        check, target, calls = self._run(_api(1645560, "2026-12-01T23:30:00+00:00"))
+        self.assertEqual(calls, 1)
+        self.assertEqual(check["status"], "VERIFIED")
+        self.assertNotIn("kickoff_effective_utc", target)
+        self.assertEqual(len(check["raw_sha256"]), 64)
+
+    def test_advanced_kickoff_only_shrinks_margin(self) -> None:
+        check, target, _ = self._run(_api(1645560, "2026-12-01T23:10:00+00:00"))
+        self.assertEqual(check["reason"], "KICKOFF_ADVANCED")
+        self.assertEqual(target["kickoff_effective_utc"], "2026-12-01T23:10:00+00:00")
+        self.assertLess(hb._lead(_ClockSteps, target, _NOW), (_KO - _NOW).total_seconds() / 60)
+
+    def test_delay_without_bwin_keeps_old_kickoff_and_closes_gate(self) -> None:
+        # Caso real 1645560: retraso de 1 h solo afirmado por Gemini.
+        check, target, _ = self._run(_api(1645560, "2026-12-02T00:30:00+00:00"))
+        self.assertEqual((check["status"], check["reason"]), ("UNVERIFIED", "KICKOFF_DELAY_UNCORROBORATED"))
+        self.assertNotIn("kickoff_effective_utc", target)
+
+    def test_delay_corroborated_by_recent_bwin_observation(self) -> None:
+        now = _KO - timedelta(minutes=14.5)
+        check, target, _ = self._run(_api(1645560, "2026-12-02T00:30:00+00:00"), now=now,
+                                     bwin=("2026-12-02T01:30:00+01:00", (now - timedelta(minutes=10)).isoformat()))
+        self.assertEqual(check["reason"], "KICKOFF_DELAY_CORROBORATED_BWIN")
+        self.assertTrue(check["kickoff_delay_accepted"])
+        self.assertEqual(target["kickoff_effective_utc"], "2026-12-02T00:30:00+00:00")
+
+    def test_delay_with_stale_or_disagreeing_bwin_fails_closed(self) -> None:
+        now = _KO - timedelta(minutes=14.5)
+        stale = (now - timedelta(minutes=hb.BWIN_START_OBSERVATION_MAX_AGE_MINUTES + 1)).isoformat()
+        for bwin in (("2026-12-02T01:30:00+01:00", stale), ("2026-12-02T00:30:00+01:00", now.isoformat())):
+            check, target, _ = self._run(_api(1645560, "2026-12-02T00:30:00+00:00"), now=now, bwin=bwin)
+            self.assertEqual(check["reason"], "KICKOFF_DELAY_UNCORROBORATED", bwin)
+            self.assertNotIn("kickoff_effective_utc", target)
+
+    def test_postponed_blocks_temporally(self) -> None:
+        check, target, _ = self._run(_api(1645560, "2026-12-08T23:30:00+00:00", status="PST"))
+        self.assertEqual(check["status"], "BLOCKED")
+        self.assertFalse(target["temporal_eligible"])
+        self.assertEqual(target["temporal_reason"], "FIXTURE_STATUS_PST")
+
+    def test_tbd_api_error_invalid_and_offline_fail_closed(self) -> None:
+        self.assertEqual(self._run(_api(1645560, "2026-12-01T23:30:00+00:00", status="TBD"))[0]["reason"],
+                         "FIXTURE_KICKOFF_TBD")
+        self.assertTrue(self._run(error=RuntimeError("timeout"))[0]["reason"].startswith("FIXTURE_STATUS_API_FAILED"))
+        self.assertEqual(self._run(_api(999, "2026-12-01T23:30:00+00:00"))[0]["reason"],
+                         "FIXTURE_STATUS_API_RESPONSE_INVALID")
+        check, _, calls = self._run(confirm=False)
+        self.assertEqual((check["status"], check["reason"], calls), ("UNVERIFIED", "FIXTURE_STATUS_NOT_REFRESHED", 0))
+
+
+class TestFinancialGateRequiresVerifiedSchedule(unittest.TestCase):
+    def _boleta(self, schedule):
+        import prematch_steps as steps
+
+        evidence = {"player_id": 77, "side": "home", "metric": "total_shots", "threshold_at_least": 3,
+                    "n_valid": 8, "valid_minutes": 680, "hits": 7,
+                    "sample": [{"minutes": 85, "position": "F", "role": "STARTER", "value": 4} for _ in range(8)]}
+        comp = {"selection_id": "p1", "market_header_literal": "Tiros", "selection_literal": "3+",
+                "player_evidence": evidence, "player_lineup_context": {"role": "TITULAR"},
+                "price": {"status": "COMPARABLE", "odd_after": "1.70", "settlement_after": "VERIFIED_STANDARD"}}
+        row = {"fixture_id": 1, "home": "A", "away": "B", "status": "LISTO_REVISION_FINAL",
+               "effective_lineup_mode": "xi-confirmado", "price_status": "RECENT_PREMATCH_SNAPSHOT",
+               "lineup": {"confirmed_complete_22": True}, "comparisons": [comp]}
+        target = {"fixture_id": 1, "kickoff_utc": "2026-12-02T01:00:00+00:00", "league": "Liga", "country": "X"}
+        if schedule:
+            target["fixture_schedule_check"] = schedule
+        by_fixture = {1: [(comp, {}, {"selection_id": "p1", "market_family": "PLAYER_SHOTS"})]}
+        with TemporaryDirectory() as tmp, patch.object(steps, "_now_utc", side_effect=_ClockSteps._now_utc):
+            _, _, doc = hb._finalize_quant_tickets_and_boleta(
+                steps, Path(tmp), _NOW, [row], {1: target}, by_fixture, _NOW, bankroll=1000.0, currency="EUR")
+        return doc, comp["quant_decision"]
+
+    def test_verified_schedule_allows_starter_prop(self) -> None:
+        doc, qd = self._boleta({"status": "VERIFIED", "reason": "KICKOFF_CONFIRMED"})
+        self.assertTrue(qd["bet_authorized"])
+        self.assertEqual(doc["total_authorized_bets"], 1)
+
+    def test_unverified_or_missing_schedule_closes_gate(self) -> None:
+        for schedule in ({"status": "UNVERIFIED", "reason": "KICKOFF_DELAY_UNCORROBORATED"}, None):
+            doc, qd = self._boleta(schedule)
+            self.assertFalse(qd["bet_authorized"], schedule)
+            self.assertIn("BLOQUEO_OPERATIVO_CIERRE(FIXTURE_SCHEDULE:", qd["status"])
+            self.assertEqual(doc["total_authorized_bets"], 0)
 
 
 _REAL_PACKET = Path(
