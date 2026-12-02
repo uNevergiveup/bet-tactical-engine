@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import prematch_hour_batch as hb
+from bet_engine.context.closing_brief import _extract_unique_team_signals, build_closing_brief
 from bet_engine.markets.staking_and_policy import (
     MAX_MODEL_MARKET_DIVERGENCE,
     evaluate_collective_quant_policy,
@@ -82,6 +89,145 @@ class TestSampleGateUsesEffectiveN(unittest.TestCase):
         res = _goals_ft(effective_sample_n=None)
         self.assertFalse(res["bet_authorized"])
         self.assertIn("MUESTRA_EFECTIVA_NO_DISPONIBLE", res["blocking_reasons"])
+
+
+class _Steps:
+    @staticmethod
+    def _sha256_file(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    @staticmethod
+    def _read_json(path):
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _packet(tmp, *, catalog_sha=None, tamper=False):
+    txt = Path(tmp) / "cuotas.txt"
+    txt.write_text("Total de goles\nMenos de 4,5 2.15\n", encoding="utf-8")
+    sha = hashlib.sha256(txt.read_bytes()).hexdigest()
+    cat = Path(tmp) / "catalogo.json"
+    cat.write_text(json.dumps({
+        "fixture_id": 1, "event_id": "77", "source_txt_sha256": catalog_sha or sha,
+        "total_selections": 2, "counts_by_commercial_coverage": {"OFFERED_AND_MODELED": 2},
+        "counts_by_family": {"GOALS_FT": 2}, "entries": [],
+    }), encoding="utf-8")
+    if tamper:
+        txt.write_text("alterado", encoding="utf-8")
+    option = {"selection_id": "s1", "market_header_literal": "Total de goles", "selection_literal": "Menos de 4,5",
+              "settlement_status": "VERIFIED_STANDARD", "odd": "2.15", "canonical_key": "under_4_5_goals",
+              "quant_policy": {"status": "BET_COLECTIVO_AUTORIZADO"}, "accredited_p_model": 0.71,
+              "signals": [{"metric": "goals", "side": "home", "relation": "INDIRECT_TEAM_TO_MATCH_TOTAL",
+                           "production": {"mean": 1.375, "n": 8}, "concession": {"mean": 1.5, "n": 12}}]}
+    fixture = {"fixture_id": 1, "bwin_event_id": "77", "home": "A", "away": "B", "catalog": str(cat),
+               "snapshot": {"path": str(txt), "sha256": sha, "manifest_hash_verified": True,
+                            "captured_at_utc": "2026-12-01T21:18:02+00:00"},
+               "priced_and_linked_options": [option]}
+    item = {"fixture_id": 1, "selection_id": "s1", "role": "prefinalist", "case_for": "x",
+            "lineup_condition": "y", "requires_confirmed_xi": True}
+    return fixture, [(item, fixture, option)]
+
+
+class TestClosingBriefInitialPacketFallback(unittest.TestCase):
+    def _brief(self, fixture, previous, target=None):
+        row = {"fixture_id": 1, "bwin_event_id": "77", "home": "A", "away": "B",
+               "status": "CIERRE_OPERATIVO", "reason": "MODEL_LEAD_BELOW_30", **hb._target_context(target)}
+        return build_closing_brief(fixture_row=row, packet_fixture=fixture, catalog_doc=None, research_audit=None,
+                                   **hb._initial_packet_brief_inputs(_Steps, previous))
+
+    def test_early_return_brief_uses_initial_snapshot_catalog_and_ids(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fixture, previous = _packet(tmp)
+            brief = self._brief(fixture, previous, {"home_id": 10, "away_id": 20, "country": "Bolivia",
+                                                     "league": "Primera División", "league_id": 344})
+        snap = brief["integrity"]["snapshot_verified"]
+        self.assertEqual(snap["source"], "INITIAL_PACKET_FALLBACK")
+        self.assertEqual(snap["sha256"], fixture["snapshot"]["sha256"])
+        self.assertTrue(snap["file_hash_verified_at_refresh"])
+        self.assertEqual(brief["catalog_inventory"]["source"], "INITIAL_PACKET_FALLBACK")
+        self.assertEqual(brief["catalog_inventory"]["total_selections"], 2)
+        self.assertEqual((brief["integrity"]["home_id"], brief["integrity"]["away_id"]), (10, 20))
+        self.assertEqual(brief["integrity"]["country"], "Bolivia")
+        self.assertEqual(brief["prefinalist_dossier_source"], "INITIAL_PACKET_FALLBACK")
+        dossier = json.dumps(brief["prefinalist_independent_dossier"])
+        self.assertIn("NOT_REFRESHED_INITIAL_PACKET", dossier)
+        self.assertNotIn("BET_COLECTIVO_AUTORIZADO", dossier)
+        self.assertNotIn("accredited_p_model", dossier)
+
+    def test_tampered_snapshot_fails_closed_for_catalog(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fixture, previous = _packet(tmp, tamper=True)
+            brief = self._brief(fixture, previous)
+        self.assertFalse(brief["integrity"]["snapshot_verified"]["file_hash_verified_at_refresh"])
+        self.assertIsNone(brief["catalog_inventory"]["source"])
+        self.assertIsNone(brief["catalog_inventory"]["total_selections"])
+
+    def test_catalog_from_other_snapshot_is_rejected(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fixture, previous = _packet(tmp, catalog_sha="0" * 64)
+            brief = self._brief(fixture, previous)
+        self.assertIsNone(brief["catalog_inventory"]["source"])
+
+    def test_refresh_snapshot_takes_precedence(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fixture, previous = _packet(tmp)
+            row = {"fixture_id": 1, "snapshot": {"path": "/x/final.txt", "sha256": "f" * 64}}
+            brief = build_closing_brief(fixture_row=row, packet_fixture=fixture, catalog_doc={"total_selections": 9},
+                                        research_audit=None, **hb._initial_packet_brief_inputs(_Steps, previous))
+        self.assertEqual(brief["integrity"]["snapshot_verified"]["source"], "REFRESH")
+        self.assertEqual(brief["catalog_inventory"]["total_selections"], 9)
+
+    def test_missing_target_keeps_ids_none(self) -> None:
+        self.assertEqual(hb._target_context(None),
+                         {"home_id": None, "away_id": None, "country": None, "league": None, "league_id": None})
+
+    def test_team_signals_read_packet_schema_without_placeholders(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fixture, _ = _packet(tmp)
+        fixture["priced_and_linked_options"].append({"signals": [{"metric": "goals"}]})
+        signals = _extract_unique_team_signals(fixture)
+        self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0]["team_side"], "home")
+        self.assertEqual(signals[0]["own"]["n"], 8)
+        self.assertEqual(signals[0]["opponent_conceded"]["mean"], 1.5)
+
+
+_REAL_PACKET = Path(
+    "outputs/discovery/2026-12-01_1400_0300_fase1_20261130T233042623989Z/hour_batches/2026-12-01_2300/"
+    "packets/85bfa45fb2a448968e251564c184192f"
+)
+
+
+@unittest.skipUnless(_REAL_PACKET.is_dir(), "paquete real 1645560 no disponible (outputs/ no versionado)")
+class TestRealCase1645560BriefAcceptance(unittest.TestCase):
+    def test_regenerated_brief_has_snapshot_inventory_and_ids(self) -> None:
+        import prematch_steps as steps
+
+        refresh_dir = _REAL_PACKET / "refresh/2026-12-02_00-15-30_auto/1645560"
+        lote = json.loads((_REAL_PACKET / "lote.json").read_text(encoding="utf-8"))
+        run = Path(lote["eval_dir"])
+        _, major = steps._load_major_doc(run)
+        rows = steps._bwin_reconcile_records(
+            run, major, datetime(2026, 12, 2, 0, 15, tzinfo=timezone.utc), min_lead_minutes=0)["all"]
+        target = next(r for r in rows if r["fixture_id"] == 1645560)
+        fixture = next(f for f in lote["fixtures"] if f["fixture_id"] == 1645560)
+        options = {o["selection_id"]: o for o in fixture["priced_and_linked_options"]}
+        candidates = json.loads((_REAL_PACKET / "prefinalistas.json").read_text(encoding="utf-8"))["candidates"]
+        previous = [(c, fixture, options[c["selection_id"]]) for c in candidates if c["fixture_id"] == 1645560]
+        record = {**json.loads((refresh_dir / "estado.json").read_text(encoding="utf-8")), **hb._target_context(target)}
+        brief = build_closing_brief(fixture_row=record, packet_fixture=fixture, catalog_doc=None, research_audit=None,
+                                    **hb._initial_packet_brief_inputs(steps, previous))
+        integ = brief["integrity"]
+        self.assertEqual(integ["snapshot_verified"]["sha256"],
+                         "c741e7cb07dff557dba89a00af2115a716b4fe03f878abea094d4c0585433b97")
+        self.assertTrue(integ["snapshot_verified"]["path"].endswith("cuotas_bwin_7920377_20261201T211745076554Z_f1724229.txt"))
+        self.assertTrue(integ["snapshot_verified"]["file_hash_verified_at_refresh"])
+        self.assertEqual(brief["catalog_inventory"]["total_selections"], 266)
+        self.assertEqual(brief["catalog_inventory"]["counts_by_commercial_coverage"],
+                         {"OFFERED_AND_MODELED": 110, "OFFERED_NOT_MODELED": 124, "MAPPING_UNRESOLVED": 32})
+        self.assertEqual((integ["home_id"], integ["away_id"], integ["country"]), (3708, 17762, "Bolivia"))
+        self.assertEqual(len(brief["prefinalist_independent_dossier"]), 1)
+        self.assertTrue(all(s["team_side"] in {"home", "away"}
+                            for s in brief["tactical_context"]["team_signals_descriptive"]))
 
 
 if __name__ == "__main__":

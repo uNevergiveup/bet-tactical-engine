@@ -357,16 +357,22 @@ def _extract_unique_team_signals(packet_fixture: dict[str, Any] | None) -> list[
     signals: list[dict[str, Any]] = []
     for opt in (packet_fixture or {}).get("priced_and_linked_options") or []:
         for sig in opt.get("signals") or []:
-            key = (sig.get("team_side"), sig.get("metric"))
-            if key in seen or not sig.get("metric"):
+            # El paquete hour_batches enlaza señales con {side, production, concession, relation};
+            # el motor táctico usa {team_side, own, opponent_conceded, status}. Se aceptan ambas.
+            side = sig.get("team_side") or sig.get("side")
+            own = sig.get("own") or sig.get("production") or {}
+            con = sig.get("opponent_conceded") or sig.get("concession") or {}
+            key = (side, sig.get("metric"))
+            if key in seen or not sig.get("metric") or side not in {"home", "away"}:
+                continue
+            if own.get("n") is None and con.get("n") is None:
                 continue
             seen.add(key)
-            own = sig.get("own") or {}
-            con = sig.get("opponent_conceded") or {}
             signals.append({
-                "team_side": sig.get("team_side"),
+                "team_side": side,
                 "metric": sig.get("metric"),
                 "status": sig.get("status"),
+                "relation": sig.get("relation"),
                 "own": {
                     "n": own.get("n"),
                     "mean": own.get("mean"),
@@ -483,8 +489,17 @@ def build_closing_brief(
     packet_fixture: dict[str, Any] | None,
     catalog_doc: dict[str, Any] | None,
     research_audit: dict[str, Any] | None,
+    fallback_snapshot: dict[str, Any] | None = None,
+    fallback_catalog_doc: dict[str, Any] | None = None,
+    initial_candidates: list[dict[str, Any]] | None = None,
+    fallback_catalog_path: str | None = None,
 ) -> dict[str, Any]:
-    """Construye `brief_cierre.json` compacto y sin sesgo de anclaje financiero."""
+    """Construye `brief_cierre.json` compacto y sin sesgo de anclaje financiero.
+
+    Si el refresco terminó antes de capturar precio (p. ej. MODEL_LEAD_BELOW_*), el brief
+    se rellena con el snapshot/catálogo del paquete inicial y los prefinalistas de la
+    shortlist, siempre marcados como `INITIAL_PACKET_FALLBACK` (no son precio de cierre).
+    """
     home_name = str(fixture_row.get("home") or (packet_fixture or {}).get("home") or "Home")
     away_name = str(fixture_row.get("away") or (packet_fixture or {}).get("away") or "Away")
     lineup = fixture_row.get("lineup") or {}
@@ -501,7 +516,12 @@ def build_closing_brief(
             coaches[side] = {"name": pev["recent_coach_in_sample"], "source": "HISTORICAL_SAMPLE"}
 
     prefinalists = []
-    for comp in fixture_row.get("comparisons") or []:
+    comparisons = fixture_row.get("comparisons") or []
+    prefinalist_source = "REFRESH_COMPARISONS" if comparisons else None
+    if not comparisons and initial_candidates:
+        comparisons = initial_candidates
+        prefinalist_source = "INITIAL_PACKET_FALLBACK"
+    for comp in comparisons:
         pev = comp.get("player_evidence")
         target_pid = pev.get("player_id") if isinstance(pev, dict) else None
         p_audit = comp.get("prefinalist_audit") or audit_prefinalist_player_attributions(
@@ -530,6 +550,15 @@ def build_closing_brief(
         })
 
     snap = fixture_row.get("snapshot") or {}
+    snapshot_source = "REFRESH" if snap.get("path") else None
+    if not snap.get("path") and fallback_snapshot and fallback_snapshot.get("path"):
+        snap = fallback_snapshot
+        snapshot_source = "INITIAL_PACKET_FALLBACK"
+    catalog_source = "REFRESH" if catalog_doc else None
+    if not catalog_doc and fallback_catalog_doc:
+        catalog_doc = fallback_catalog_doc
+        catalog_source = "INITIAL_PACKET_FALLBACK"
+        cat_entries = (catalog_doc or {}).get("entries") or []
     res_aud = research_audit or {}
     return {
         "schema_version": "1.0-closing-brief",
@@ -548,9 +577,11 @@ def build_closing_brief(
             "operational_status": fixture_row.get("status"),
             "effective_lineup_mode": fixture_row.get("effective_lineup_mode"),
             "snapshot_verified": {
+                "source": snapshot_source,
                 "path": snap.get("path"),
                 "sha256": snap.get("sha256"),
                 "manifest_hash_verified": snap.get("manifest_hash_verified"),
+                "file_hash_verified_at_refresh": snap.get("file_hash_verified_at_refresh"),
                 "captured_at_utc": snap.get("captured_at_utc"),
                 "price_status": fixture_row.get("price_status"),
                 "price_age_minutes_at_review": fixture_row.get("price_age_minutes_at_review"),
@@ -566,6 +597,8 @@ def build_closing_brief(
         },
         "settlement_policies": (catalog_doc or {}).get("settlement_policies") or {},
         "catalog_inventory": {
+            "source": catalog_source,
+            "path": fixture_row.get("catalog") if catalog_source == "REFRESH" else fallback_catalog_path,
             "total_selections": (catalog_doc or {}).get("total_selections"),
             "counts_by_commercial_coverage": (catalog_doc or {}).get("counts_by_commercial_coverage") or {},
             "counts_by_family": (catalog_doc or {}).get("counts_by_family") or {},
@@ -596,8 +629,10 @@ def build_closing_brief(
                 for r in (res_aud.get("accepted") or [])
             ],
         },
+        "prefinalist_dossier_source": prefinalist_source,
         "prefinalist_independent_dossier": prefinalists,
         "post_xi_pivot_board": {
+            "catalog_source": catalog_source,
             "collective_key_lines": _build_collective_key_lines(cat_entries),
             "confirmed_starters_prop_board": _build_confirmed_starters_prop_board(
                 api_roster=api_roster,

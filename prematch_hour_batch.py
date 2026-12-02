@@ -313,6 +313,50 @@ def _target_row(target):
     return {key: target[key] for key in ("fixture_id", "bwin_event_id", "home", "away", "kickoff_madrid", "kickoff_utc")}
 
 
+def _target_context(target):
+    # Fuera de _target_row: esa clave se compara con el paquete inicial, que no trae estos campos.
+    return {key: (target or {}).get(key) for key in ("home_id", "away_id", "country", "league", "league_id")}
+
+
+def _initial_packet_brief_inputs(steps, previous):
+    """Respaldo del brief cuando el refresco no llegó a capturar: snapshot y catálogo del paquete
+    inicial (marcados como INITIAL_PACKET_FALLBACK) y prefinalistas sin veredictos financieros.
+    Falla cerrado: el catálogo solo se usa si el TXT conserva su hash y el catálogo apunta a él."""
+    if not previous:
+        return {}
+    packet_fixture = previous[0][1]
+    snapshot = dict(packet_fixture.get("snapshot") or {})
+    hash_ok = False
+    if snapshot.get("path") and snapshot.get("sha256"):
+        try:
+            hash_ok = steps._sha256_file(Path(snapshot["path"])) == snapshot["sha256"]
+        except OSError:
+            hash_ok = False
+    snapshot["file_hash_verified_at_refresh"] = hash_ok
+    catalog_doc, catalog_path = None, packet_fixture.get("catalog")
+    if hash_ok and catalog_path and Path(catalog_path).is_file():
+        try:
+            doc = steps._read_json(Path(catalog_path))
+        except (OSError, ValueError):
+            doc = None
+        if (doc and doc.get("source_txt_sha256") == snapshot["sha256"]
+                and doc.get("fixture_id") == packet_fixture.get("fixture_id")
+                and str(doc.get("event_id")) == str(packet_fixture.get("bwin_event_id"))):
+            catalog_doc = doc
+    candidates = [
+        {**item, "market_header_literal": option.get("market_header_literal"),
+         "selection_literal": option.get("selection_literal"), "settlement_status": option.get("settlement_status"),
+         "canonical_key": option.get("canonical_key"), "player_evidence": option.get("player_evidence"),
+         "price": {"status": "NOT_REFRESHED_INITIAL_PACKET", "odd_initial": option.get("odd"),
+                   "captured_at_utc": option.get("captured_at_utc")}}
+        for item, _, option in previous
+    ]
+    return {"fallback_snapshot": snapshot if snapshot.get("path") else None,
+            "fallback_catalog_doc": catalog_doc,
+            "fallback_catalog_path": catalog_path if catalog_doc else None,
+            "initial_candidates": candidates}
+
+
 def _write_markdown(path, lines):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -1436,7 +1480,7 @@ def refresh(args, steps):
             result = _refresh_event(steps, event_args, root, run, event_output, target, eligible)
         except (steps.StepError, OSError, ValueError, RuntimeError) as exc:
             result = {"status": "ERROR_REINTENTABLE", "reason": str(exc)}
-        record = {**_target_row(target or previous[0][1]), **result,
+        record = {**_target_row(target or previous[0][1]), **_target_context(target), **result,
                   "financial_decision": None,
                   "requested_lineup_mode": args.lineup_mode, "effective_lineup_mode": effective_mode,
                   "auto_lineup_check_reason": auto_lineup_reason,
@@ -1483,6 +1527,7 @@ def refresh(args, steps):
             packet_fixture=packet_fixture,
             catalog_doc=cat_doc,
             research_audit=research_audit,
+            **_initial_packet_brief_inputs(steps, previous),
         )
         steps._atomic_json(brief_path, brief_doc)
         record["brief_cierre"] = str(brief_path)
