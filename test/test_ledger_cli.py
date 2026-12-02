@@ -63,5 +63,44 @@ class IngestCierreTests(unittest.TestCase):
         self.assertEqual(rows["C"]["p_model_raw"], 0.5)  # cae a p_model si no hay p_model_raw
 
 
+class IngestSettlementTests(unittest.TestCase):
+    def test_mapeo_y_llm_en_fila_correcta(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            db = tmp / "l.sqlite"
+            cierre = tmp / "c.json"
+            doc = _cierre()
+            doc["fixtures"][0]["comparisons"] = [_cmp(s) for s in ("A", "B", "C", "D")]
+            cierre.write_text(json.dumps(doc), encoding="utf-8")
+            ledger_cli.ingest_cierre(cierre, db)
+            liq = {
+                "schema_version": "1.1-hour-batch-settlement", "fixture_id": 1,
+                "settled_at_utc": "2026-12-02T23:00:00+00:00",
+                "llm_decision": {"status": "OK", "reason": None, "decision_block": {
+                    "decision": "PICK", "selection_id": "A", "stake_pct": 0.5,
+                    "veto_reasons": [], "ratifies_quant_decision": False}},
+                "selections": [
+                    {"selection_id": "A", "status": "SETTLED", "outcome": True},
+                    {"selection_id": "B", "status": "SETTLED", "outcome": False},
+                    {"selection_id": "C", "status": "SETTLED", "outcome": "PUSH"},
+                    {"selection_id": "D", "status": "NOT_SUPPORTED", "outcome": "NOT_SUPPORTED"},
+                    {"selection_id": "Z", "status": "SETTLED", "outcome": True},
+                    {"status": "SETTLED", "outcome": True},
+                ],
+            }
+            lp = tmp / "liquidacion.json"
+            lp.write_text(json.dumps(liq), encoding="utf-8")
+            counters = ledger_cli.ingest_settlement(lp, db)
+            self.assertEqual(counters, {"settled": 4, "missing_in_ledger": 1, "skipped_no_selection_id": 1})
+            rows = {r["selection_id"]: r for r in store.fetch_rows(db)}
+            self.assertEqual((rows["A"]["result"], rows["A"]["settlement_status"]), (1, "SETTLED"))
+            self.assertEqual((rows["B"]["result"], rows["B"]["settlement_status"]), (0, "SETTLED"))
+            self.assertEqual((rows["C"]["result"], rows["C"]["settlement_status"]), (None, "VOID"))
+            self.assertEqual((rows["D"]["result"], rows["D"]["settlement_status"]), (None, "NOT_SUPPORTED"))
+            self.assertEqual((rows["A"]["llm_decision"], rows["A"]["llm_stake_pct"], rows["A"]["llm_ratifies"]),
+                             ("PICK", 0.5, 0))
+            self.assertIsNone(rows["B"]["llm_decision"])
+
+
 if __name__ == "__main__":
     unittest.main()

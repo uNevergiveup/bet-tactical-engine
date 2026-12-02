@@ -1,6 +1,6 @@
 """CLI del ledger: ingesta de cierre.json (y, más adelante, liquidaciones e informes).
 
-Uso: .venv/bin/python tools/ledger_cli.py ingest-cierre --cierre-json RUTA [--db RUTA]
+Uso: .venv/bin/python tools/ledger_cli.py {ingest-cierre|ingest-settlement} ... [--db RUTA]
 """
 
 from __future__ import annotations
@@ -73,12 +73,56 @@ def ingest_cierre(cierre_path: Path | str, db_path: Path | str) -> dict[str, int
     return counters
 
 
+def _map_outcome(sel: dict[str, Any]) -> tuple[int | None, str]:
+    """Mapea un registro de `settle_selection_record` (claves `status` y `outcome`) a
+    (result, settlement_status): ganada=1, perdida=0, PUSH=None/VOID, NOT_SUPPORTED=None."""
+    if sel.get("status") != "SETTLED":
+        return None, "NOT_SUPPORTED"
+    outcome = sel.get("outcome")
+    if outcome is True:
+        return 1, "SETTLED"
+    if outcome is False:
+        return 0, "SETTLED"
+    return None, "VOID"
+
+
+def ingest_settlement(liquidacion_path: Path | str, db_path: Path | str) -> dict[str, int]:
+    """Ingiere un liquidacion.json (esquema 1.1-hour-batch-settlement) en el ledger."""
+    doc = json.loads(Path(liquidacion_path).read_text(encoding="utf-8"))
+    fixture_id = doc.get("fixture_id")
+    settled_utc = doc.get("settled_at_utc")
+    llm = doc.get("llm_decision") or {}
+    block = llm.get("decision_block") if llm.get("status") == "OK" else None
+    block = block or {}
+    counters = {"settled": 0, "missing_in_ledger": 0, "skipped_no_selection_id": 0}
+    for sel in doc.get("selections") or []:
+        sid = sel.get("selection_id")
+        if not sid:
+            counters["skipped_no_selection_id"] += 1
+            continue
+        result, status = _map_outcome(sel)
+        kwargs: dict[str, Any] = {}
+        if block and block.get("selection_id") == sid:
+            kwargs = {
+                "llm_decision": block.get("decision"),
+                "llm_stake_pct": block.get("stake_pct"),
+                "llm_ratifies": block.get("ratifies_quant_decision"),
+            }
+        ok = store.set_result(db_path, fixture_id, sid, result=result, settlement_status=status,
+                              settled_utc=settled_utc, **kwargs)
+        counters["settled" if ok else "missing_in_ledger"] += 1
+    return counters
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ledger de selecciones (modelo vs mercado)")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("ingest-cierre", help="Ingiere un cierre.json")
     p.add_argument("--cierre-json", type=Path, required=True)
     p.add_argument("--db", type=Path, default=None)
+    q = sub.add_parser("ingest-settlement", help="Ingiere un liquidacion.json")
+    q.add_argument("--liquidacion-json", type=Path, required=True)
+    q.add_argument("--db", type=Path, default=None)
     return parser
 
 
@@ -87,6 +131,9 @@ def main(argv: list[str] | None = None) -> int:
     db = args.db if args.db is not None else store.default_db_path()
     if args.command == "ingest-cierre":
         print(json.dumps(ingest_cierre(args.cierre_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "ingest-settlement":
+        print(json.dumps(ingest_settlement(args.liquidacion_json, db), ensure_ascii=False))
         return 0
     return 2
 
