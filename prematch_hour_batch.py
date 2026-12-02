@@ -1347,7 +1347,8 @@ def _refresh_event(steps, args, root, run, output, target, previous):
     comparisons = [
         {**item, "initial_snapshot": row["snapshot"], "market_header_literal": option["market_header_literal"],
          "selection_literal": option["selection_literal"], "settlement_status": option["settlement_status"],
-         "canonical_key": option["canonical_key"], "settlement_provenance": option.get("settlement_provenance"),
+         "canonical_key": option["canonical_key"], "market_family": option["market_family"],
+         "odd": option["odd"], "settlement_provenance": option.get("settlement_provenance"),
          "price": _compare_price(option, catalog)}
         for item, row, option in previous
     ]
@@ -1917,6 +1918,79 @@ def refresh(args, steps):
         print(f"  resultado_cierre_llm [{row['fixture_id']}]: {response}")
         print(f"  archivo_instruccion_cierre_llm [{row['fixture_id']}]: {instruction_file}")
         print(f"  instruccion_cierre_llm [{row['fixture_id']}]: {instruction}")
+    return 0
+
+
+def settle(args, steps):
+    """Liquida contra el marcador final real cada selección evaluada (BET o NO_BET) de un
+    fixture del lote (hallazgo 5, auditoría hour_batches 2026-12-02).
+
+    Usa el último `cierre.json` de refresh para ese fixture y una sola llamada a
+    `fixtures?id=` (--confirm-external), igual que el refresco de kickoff del hallazgo 7.
+    Escribe `liquidacion.json` de forma append-only (falla si ya existe) junto al cierre
+    liquidado, con su sha256 para trazabilidad. Solo cubre las familias derivadas de la
+    grilla de goles (GOALS_FT/GOALS_TEAM, MATCH_RESULT_1X2, DOUBLE_CHANCE, BTTS, DNB,
+    MULTIGOAL_TEAM, RESULT_AND_GOALS); el resto queda NOT_SUPPORTED explícito, nunca
+    liquidado a ciegas.
+    """
+    from bet_engine.markets.goal_grid_settlement import settle_selection_record
+
+    now = steps._now_utc()
+    root, run, slot, folder = _scope(args, steps, now)
+    candidates = [
+        (path, row)
+        for path in sorted(folder.glob("packets/*/refresh/*/cierre.json"))
+        for row in steps._read_json(path).get("fixtures") or []
+        if row.get("fixture_id") == args.fixture_id
+    ]
+    if not candidates:
+        raise ValueError(f"NO_CIERRE_JSON_FOR_FIXTURE:{args.fixture_id}")
+    cierre_path, fixture_row = max(candidates, key=lambda c: c[0].parent.name)
+    event_output = cierre_path.parent / str(args.fixture_id)
+    settlement_path = event_output / "liquidacion.json"
+    if settlement_path.is_file():
+        print(f"[hour-batch-settle] {args.fixture_id} ya liquidado: {settlement_path}")
+        return 0
+    if not args.confirm_external:
+        raise ValueError("SETTLE_REQUIRES_CONFIRM_EXTERNAL: usa --confirm-external para consultar fixtures?id=")
+
+    payload = _fetch_fixture(args.fixture_id)
+    resp = (payload or {}).get("response") or []
+    if not resp:
+        raise ValueError(f"FIXTURE_API_EMPTY_RESPONSE:{args.fixture_id}")
+    fx = resp[0]
+    status = ((fx.get("fixture") or {}).get("status") or {}).get("short")
+    if status not in ("FT", "AET", "PEN"):
+        raise ValueError(f"FIXTURE_NOT_FINISHED:{status}")
+    goals = fx.get("goals") or {}
+    hg, ag = goals.get("home"), goals.get("away")
+    if not isinstance(hg, int) or not isinstance(ag, int):
+        raise ValueError("FIXTURE_API_MISSING_FINAL_SCORE")
+
+    comparisons = fixture_row.get("comparisons") or []
+    settled = [settle_selection_record(c, hg=hg, ag=ag) for c in comparisons]
+    doc = {
+        "schema_version": "1.0-hour-batch-settlement",
+        "fixture_id": args.fixture_id,
+        "cierre_json_path": str(cierre_path),
+        "cierre_json_sha256": steps._sha256_file(cierre_path),
+        "final_score": {"hg": hg, "ag": ag, "status": status},
+        "api_response_sha256": hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
+        "settled_at_utc": steps._now_utc().isoformat(),
+        "selections": settled,
+    }
+    event_output.mkdir(parents=True, exist_ok=True)
+    try:
+        with settlement_path.open("xb") as fh:
+            fh.write(json.dumps(doc, indent=2, ensure_ascii=False).encode("utf-8"))
+    except FileExistsError:
+        print(f"[hour-batch-settle] {args.fixture_id} ya liquidado: {settlement_path}")
+        return 0
+
+    n_settled = sum(1 for s in settled if s["status"] == "SETTLED")
+    n_unsupported = len(settled) - n_settled
+    print(f"[hour-batch-settle] {args.fixture_id} marcador={hg}-{ag} liquidadas={n_settled} no_soportadas={n_unsupported}")
+    print(f"  liquidacion_json: {settlement_path}")
     return 0
 
 

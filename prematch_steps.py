@@ -2309,6 +2309,21 @@ def build_parser() -> argparse.ArgumentParser:
     batch_sheets.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
                               confirm_external=False, refresh_todo=False)
 
+    batch_settle = sub.add_parser(
+        "hour-batch-settle",
+        help="Liquidar contra el marcador final real las selecciones evaluadas de un fixture (hallazgo 5)",
+    )
+    batch_settle.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    batch_settle.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
+    batch_settle.add_argument("--hour", required=True, type=df.parse_hour,
+                              help="Hora inicial del paquete en Europe/Madrid")
+    batch_settle.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+    batch_settle.add_argument("--fixture-id", required=True, type=int)
+    batch_settle.add_argument("--confirm-external", action="store_true",
+                              help="Autorizar la consulta a fixtures?id= para obtener el marcador final")
+    batch_settle.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
+                              refresh_todo=False)
+
     p_sel = sub.add_parser("select-fixture", parents=[common], help="Seleccionar fixture y preparar recepción de informes")
     p_sel.add_argument("--fixture-id", type=int)
     p_sel.add_argument("--event-id")
@@ -3553,14 +3568,15 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
 
 
 def cmd_hour_batch(args):
-    from prematch_hour_batch import prepare, refresh, research, sync_sheets
+    from prematch_hour_batch import prepare, refresh, research, settle, sync_sheets
 
     if args.hour.minute:
         raise StepError("HOUR_BATCH_REQUIRES_HH_00")
     if getattr(args, "refresh_todo", False) and not args.confirm_external:
         raise StepError("HOUR_BATCH_REFRESH_TODO_REQUIRES_CONFIRM_EXTERNAL")
     action = {"hour-batch-prepare": prepare, "hour-batch-refresh": refresh,
-              "hour-batch-research": research, "hour-batch-sync-sheets": sync_sheets}[args.command]
+              "hour-batch-research": research, "hour-batch-sync-sheets": sync_sheets,
+              "hour-batch-settle": settle}[args.command]
     return action(args, sys.modules[__name__])
 
 

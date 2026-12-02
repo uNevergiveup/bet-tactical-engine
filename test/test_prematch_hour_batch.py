@@ -396,6 +396,87 @@ class HourBatchTests(TestCase):
         self.assertEqual(code, 1)
         self.assertIn("DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET", out.getvalue())
 
+    def test_settle_liquidates_final_score_and_is_append_only(self):
+        """Hallazgo 5: liquida contra el marcador final real las selecciones del último
+        cierre.json de un fixture, una sola llamada a fixtures?id=, append-only."""
+        directory, shortlist = self.initial_shortlist()
+        self.now = self.now.replace(hour=12, minute=55)
+        raw = {"response": [
+            {"team": {"id": team}, "formation": "4-3-3", "startXI": [
+                {"player": {"id": offset + i, "name": f"Jugador {offset + i}"}} for i in range(1, 12)
+            ]}
+            for team, offset in ((529, 100), (533, 200))
+        ], "_acquired_at_utc": self.now.isoformat()}
+
+        def refresh_capture(_, root, run, target):
+            return self.local_capture(target, price="1.95")
+
+        with patch.object(batch, "_fetch_lineups", return_value=raw), \
+                patch.object(batch, "_capture", side_effect=lambda *a, **kw: refresh_capture(*a)):
+            self.cli("hour-batch-refresh", "--shortlist", str(shortlist), "--confirm-external")
+        refreshed = [steps._read_json(p)["fixtures"][0] for p in directory.glob("refresh/*/cierre.json")]
+        ready = next(r for r in refreshed if r["status"] == "LISTO_REVISION_FINAL")
+        self.assertEqual(ready["comparisons"][0]["market_family"], "GOALS_FT")
+        self.assertEqual(ready["comparisons"][0]["canonical_key"], "over_2_5_goals")
+
+        def fixture_result(fixture_id):
+            return {"get": "fixtures", "parameters": {"id": str(fixture_id)}, "errors": [], "response": [
+                {"fixture": {"id": fixture_id, "status": {"short": "FT"}}, "goals": {"home": 2, "away": 1}}
+            ]}
+
+        with patch.object(batch, "_fetch_fixture", side_effect=fixture_result):
+            out = StringIO()
+            with redirect_stdout(out):
+                code = steps.main(["hour-batch-settle", "--root", str(self.root), "--eval-dir", str(self.run),
+                                   "--hour", "14:00", "--fixture-id", str(self.fid), "--confirm-external"])
+            self.assertEqual(code, 0)
+            self.assertIn("liquidadas=1", out.getvalue())
+        cierre_json = next(directory.glob("refresh/*/cierre.json"))
+        settlement_path = cierre_json.with_name(str(self.fid)) / "liquidacion.json"
+        doc = steps._read_json(settlement_path)
+        self.assertEqual(doc["final_score"], {"hg": 2, "ag": 1, "status": "FT"})
+        self.assertEqual(doc["selections"][0]["outcome"], True)
+        self.assertEqual(doc["selections"][0]["status"], "SETTLED")
+        self.assertEqual(doc["cierre_json_sha256"], steps._sha256_file(cierre_json))
+
+        # Append-only: una segunda liquidación no sobrescribe ni vuelve a llamar a la API.
+        before = settlement_path.read_bytes()
+        with patch.object(batch, "_fetch_fixture") as fetch_again:
+            out2 = StringIO()
+            with redirect_stdout(out2):
+                code2 = steps.main(["hour-batch-settle", "--root", str(self.root), "--eval-dir", str(self.run),
+                                    "--hour", "14:00", "--fixture-id", str(self.fid), "--confirm-external"])
+            self.assertEqual(code2, 0)
+            fetch_again.assert_not_called()
+        self.assertEqual(settlement_path.read_bytes(), before)
+
+    def test_settle_requires_confirm_external_and_finished_match(self):
+        directory, shortlist = self.initial_shortlist()
+        self.now = self.now.replace(hour=12, minute=55)
+        raw = {"response": [
+            {"team": {"id": team}, "formation": "4-3-3", "startXI": [
+                {"player": {"id": offset + i, "name": f"Jugador {offset + i}"}} for i in range(1, 12)
+            ]}
+            for team, offset in ((529, 100), (533, 200))
+        ], "_acquired_at_utc": self.now.isoformat()}
+
+        def refresh_capture(_, root, run, target):
+            return self.local_capture(target, price="1.95")
+
+        with patch.object(batch, "_fetch_lineups", return_value=raw), \
+                patch.object(batch, "_capture", side_effect=lambda *a, **kw: refresh_capture(*a)):
+            self.cli("hour-batch-refresh", "--shortlist", str(shortlist), "--confirm-external")
+
+        self.assertIn("SETTLE_REQUIRES_CONFIRM_EXTERNAL",
+                      self.cli("hour-batch-settle", "--fixture-id", str(self.fid), expected=2))
+
+        def not_finished(fixture_id):
+            return {"response": [{"fixture": {"id": fixture_id, "status": {"short": "NS"}}, "goals": {}}]}
+
+        with patch.object(batch, "_fetch_fixture", side_effect=not_finished):
+            self.assertIn("FIXTURE_NOT_FINISHED",
+                          self.cli("hour-batch-settle", "--fixture-id", str(self.fid), "--confirm-external", expected=2))
+
     def test_early_refresh_reuses_packet_and_limits_shadow_to_independent_selection(self):
         extra = "\nMERCADO: Total de goles | Tiempo reglamentario\nMenos de 2,5 : 1.75\n"
         with patch.object(batch, "_capture", side_effect=lambda _, root, run, target: self.local_capture(target, extra=extra)):

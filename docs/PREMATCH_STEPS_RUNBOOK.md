@@ -338,6 +338,25 @@ cualitativo termina después de generar el refresco, repite el mismo comando
 `hour-batch-refresh` para crear un encargo nuevo que lo detecte automáticamente;
 no edites a mano el prompt anterior.
 
+### Liquidación contra el marcador final (hallazgo 5, auditoría 2026-12-02)
+
+Después del pitido final, liquida cada selección evaluada del fixture (BET o NO_BET)
+contra el marcador real:
+
+```bash
+"$PY" prematch_steps.py hour-batch-settle --eval-dir "$RUN" --hour 14:00 \
+  --fixture-id "$FID" --confirm-external
+```
+
+Hace una sola llamada a `fixtures?id=` (misma puerta `--confirm-external` que el
+refresco de kickoff), toma el último `cierre.json` de refresh para ese fixture y
+escribe `liquidacion.json` de forma append-only (una segunda llamada no reescribe
+nada ni repite la consulta). Solo liquida familias derivadas de la grilla de goles
+(GOALS_FT/GOALS_TEAM, MATCH_RESULT_1X2, DOUBLE_CHANCE, BTTS, DNB, MULTIGOAL_TEAM,
+RESULT_AND_GOALS); el resto queda `NOT_SUPPORTED` explícito — necesitan estadísticas
+completas del partido, no solo el marcador, y liquidarlas sin esa base sería
+inventar el resultado.
+
 ## 5. Márgenes efectivos, cierre y auditoría
 
 Los márgenes son inclusivos en los límites positivos y el kickoff cierra todas las acciones operativas. `audit-event` sigue disponible. Los mínimos del listado son independientes de los de adquisición o modelado.
