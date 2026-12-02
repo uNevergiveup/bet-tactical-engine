@@ -490,6 +490,9 @@ def evaluate_collective_quant_policy(
     ev_lo = round(p_low * odd_f - 1.0, 4) if p_low is not None else None
     n_raw = int(raw_sample_n or 0)
     n_eff = float(effective_sample_n if effective_sample_n is not None else n_raw)
+    # Puerta de muestra con el más estricto entre n bruto y n efectivo (hallazgo 3, auditoría
+    # hour_batches 2026-12-02): n_raw por sí solo pasaba casos como n_raw=14/n_eff=7.25.
+    n_gate = min(float(n_raw), n_eff)
 
     p_mkt_fair = (devig_info or {}).get("p_market_fair")
     overround = (devig_info or {}).get("overround")
@@ -528,20 +531,26 @@ def evaluate_collective_quant_policy(
         blocks.append(f"CUOTA_BAJO_PISO_DECLARADO({odd_f:.2f}<{min_acceptable_odd:.2f})")
 
     # 1. Frenos de las 3 fugas estructurales demostradas en las 60 muestras
+    # Todas las puertas de muestra usan n_gate=min(n_raw, n_eff): usar solo n_raw dejaba pasar
+    # casos con muestra efectiva muy por debajo de la bruta (hallazgo 3, auditoría 2026-12-02).
     if scope_t != "FT" or "H1" in fam or "H2" in fam:
-        if n_raw < 14 or (ev_lo is None or ev_lo < 0.03):
+        if n_gate < 14 or (ev_lo is None or ev_lo < 0.03):
             leak_blocked = True
-            blocks.append(f"FUGA_PERIODO_PARCIAL_ALTA_VARIANZA(n={n_raw})")
+            blocks.append(f"FUGA_PERIODO_PARCIAL_ALTA_VARIANZA(n_gate={n_gate:.2f};n_raw={n_raw},n_eff={n_eff:.2f})")
 
     if "CORNER" in fam:
         if dir_up == "UNDER":
-            if n_raw < 14 or (ev_lo is None or ev_lo < 0.03):
+            if n_gate < 14 or (ev_lo is None or ev_lo < 0.03):
                 leak_blocked = True
-                blocks.append(f"FUGA_CORNERS_UNDER_COLA_DERECHA(n={n_raw}<14)")
+                blocks.append(
+                    f"FUGA_CORNERS_UNDER_COLA_DERECHA(n_gate={n_gate:.2f}<14;n_raw={n_raw},n_eff={n_eff:.2f})"
+                )
         else:
-            if n_raw < 10:
+            if n_gate < 10:
                 leak_blocked = True
-                blocks.append(f"MUESTRA_DETALLADA_CORTA_CORNERS(n={n_raw}<10)")
+                blocks.append(
+                    f"MUESTRA_DETALLADA_CORTA_CORNERS(n_gate={n_gate:.2f}<10;n_raw={n_raw},n_eff={n_eff:.2f})"
+                )
             elif ev_mod < 0.06:
                 blocks.append(f"EV_CORNERS_INSUFICIENTE({ev_mod:+.3f}<+0.060)")
 
@@ -549,13 +558,17 @@ def evaluate_collective_quant_policy(
         if is_cross_league:
             leak_blocked = True
             blocks.append("FUGA_1X2_INTERLIGA_SIN_AJUSTE_ELO")
-        elif n_raw < 14 or (ev_lo is None or ev_lo < 0.02):
+        elif n_gate < 14 or (ev_lo is None or ev_lo < 0.02):
             leak_blocked = True
-            blocks.append(f"FUGA_1X2_MERCADO_EFICIENTE_SIN_MARGEN_CONSERVADOR(n={n_raw})")
+            blocks.append(
+                f"FUGA_1X2_MERCADO_EFICIENTE_SIN_MARGEN_CONSERVADOR(n_gate={n_gate:.2f};n_raw={n_raw},n_eff={n_eff:.2f})"
+            )
 
-    if any(tok in fam for tok in ("CARD", "YELLOW", "SHOT", "ON_TARGET", "FOUL")) and n_raw < 12:
+    if any(tok in fam for tok in ("CARD", "YELLOW", "SHOT", "ON_TARGET", "FOUL")) and n_gate < 12:
         leak_blocked = True
-        blocks.append(f"MUESTRA_DETALLADA_INSUFICIENTE_FAMILIA_SECUNDARIA(n={n_raw}<12)")
+        blocks.append(
+            f"MUESTRA_DETALLADA_INSUFICIENTE_FAMILIA_SECUNDARIA(n_gate={n_gate:.2f}<12;n_raw={n_raw},n_eff={n_eff:.2f})"
+        )
 
     # 2. Control de margen de casa (Devigging) y freno anti-cola extrema
     if overround is not None and overround > MAX_ACCEPTABLE_OVERROUND:
@@ -586,12 +599,10 @@ def evaluate_collective_quant_policy(
         # La puerta usa la muestra más pequeña entre n bruto y n efectivo; sin n efectivo falla cerrado.
         if effective_sample_n is None:
             blocks.append("MUESTRA_EFECTIVA_NO_DISPONIBLE")
-        else:
-            n_gate = min(float(n_raw), n_eff)
-            if n_gate < min_n_goals:
-                blocks.append(
-                    f"MUESTRA_GOLES_INSUFICIENTE(n_gate={n_gate:.2f}<{min_n_goals};n_raw={n_raw},n_eff={n_eff:.2f})"
-                )
+        elif n_gate < min_n_goals:
+            blocks.append(
+                f"MUESTRA_GOLES_INSUFICIENTE(n_gate={n_gate:.2f}<{min_n_goals};n_raw={n_raw},n_eff={n_eff:.2f})"
+            )
         if ev_mod < 0.05:
             blocks.append(f"EV_CENTRAL_INSUFICIENTE({ev_mod:+.3f}<+0.050)")
         if ev_lo is not None and ev_lo < -0.15:

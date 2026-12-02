@@ -100,6 +100,92 @@ class TestSampleGateUsesEffectiveN(unittest.TestCase):
         self.assertIn("MUESTRA_EFECTIVA_NO_DISPONIBLE", res["blocking_reasons"])
 
 
+class TestOtherLeakGuardsUseEffectiveN(unittest.TestCase):
+    """Hallazgo 3 (ampliación): las puertas de CORNER, 1X2/DC/DNB/HANDICAP, CARD/YELLOW/SHOT/FOUL
+    y periodo parcial (H1/H2) también deben usar min(n_raw, n_eff), igual que GOALS_FT."""
+
+    def test_corner_under_blocks_on_low_effective_n(self) -> None:
+        blocked = evaluate_collective_quant_policy(
+            market_family="CORNERS", direction="UNDER", temporal_scope="FT",
+            odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+            raw_sample_n=14, effective_sample_n=7.0,
+        )
+        self.assertTrue(any(b.startswith("FUGA_CORNERS_UNDER_COLA_DERECHA(n_gate=7.00<14")
+                             for b in blocked["blocking_reasons"]), blocked["blocking_reasons"])
+        passing = evaluate_collective_quant_policy(
+            market_family="CORNERS", direction="UNDER", temporal_scope="FT",
+            odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+            raw_sample_n=14, effective_sample_n=14.0,
+        )
+        self.assertFalse(any(b.startswith("FUGA_CORNERS_UNDER_COLA_DERECHA")
+                              for b in passing["blocking_reasons"]), passing["blocking_reasons"])
+
+    def test_corner_over_blocks_on_low_effective_n(self) -> None:
+        blocked = evaluate_collective_quant_policy(
+            market_family="CORNERS", direction="OVER", temporal_scope="FT",
+            odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+            raw_sample_n=10, effective_sample_n=5.0,
+        )
+        self.assertTrue(any(b.startswith("MUESTRA_DETALLADA_CORTA_CORNERS(n_gate=5.00<10")
+                             for b in blocked["blocking_reasons"]), blocked["blocking_reasons"])
+        passing = evaluate_collective_quant_policy(
+            market_family="CORNERS", direction="OVER", temporal_scope="FT",
+            odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+            raw_sample_n=10, effective_sample_n=10.0,
+        )
+        self.assertFalse(any(b.startswith("MUESTRA_DETALLADA_CORTA_CORNERS")
+                              for b in passing["blocking_reasons"]), passing["blocking_reasons"])
+
+    def test_1x2_blocks_on_low_effective_n(self) -> None:
+        blocked = evaluate_collective_quant_policy(
+            market_family="MATCH_RESULT_1X2", direction=None, temporal_scope="FT",
+            odd=1.90, p_model=0.60, p_low=0.56, p_high=0.66,
+            raw_sample_n=14, effective_sample_n=7.0,
+        )
+        self.assertTrue(any(b.startswith("FUGA_1X2_MERCADO_EFICIENTE_SIN_MARGEN_CONSERVADOR(n_gate=7.00")
+                             for b in blocked["blocking_reasons"]), blocked["blocking_reasons"])
+        passing = evaluate_collective_quant_policy(
+            market_family="MATCH_RESULT_1X2", direction=None, temporal_scope="FT",
+            odd=1.90, p_model=0.60, p_low=0.56, p_high=0.66,
+            raw_sample_n=14, effective_sample_n=14.0,
+        )
+        self.assertFalse(any(b.startswith("FUGA_1X2_MERCADO_EFICIENTE_SIN_MARGEN_CONSERVADOR")
+                              for b in passing["blocking_reasons"]), passing["blocking_reasons"])
+
+    def test_secondary_family_card_shot_foul_blocks_on_low_effective_n(self) -> None:
+        for fam in ("YELLOW_CARDS", "SHOTS", "ON_TARGET", "FOULS"):
+            blocked = evaluate_collective_quant_policy(
+                market_family=fam, direction="OVER", temporal_scope="FT",
+                odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+                raw_sample_n=14, effective_sample_n=6.0,
+            )
+            self.assertTrue(any(b.startswith("MUESTRA_DETALLADA_INSUFICIENTE_FAMILIA_SECUNDARIA(n_gate=6.00<12")
+                                 for b in blocked["blocking_reasons"]), (fam, blocked["blocking_reasons"]))
+            passing = evaluate_collective_quant_policy(
+                market_family=fam, direction="OVER", temporal_scope="FT",
+                odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+                raw_sample_n=14, effective_sample_n=14.0,
+            )
+            self.assertFalse(any(b.startswith("MUESTRA_DETALLADA_INSUFICIENTE_FAMILIA_SECUNDARIA")
+                                  for b in passing["blocking_reasons"]), (fam, passing["blocking_reasons"]))
+
+    def test_partial_period_blocks_on_low_effective_n(self) -> None:
+        blocked = evaluate_collective_quant_policy(
+            market_family="GOALS_H1", direction="OVER", temporal_scope="H1",
+            odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+            raw_sample_n=14, effective_sample_n=7.0,
+        )
+        self.assertTrue(any(b.startswith("FUGA_PERIODO_PARCIAL_ALTA_VARIANZA(n_gate=7.00")
+                             for b in blocked["blocking_reasons"]), blocked["blocking_reasons"])
+        passing = evaluate_collective_quant_policy(
+            market_family="GOALS_H1", direction="OVER", temporal_scope="H1",
+            odd=1.80, p_model=0.65, p_low=0.60, p_high=0.72,
+            raw_sample_n=14, effective_sample_n=14.0,
+        )
+        self.assertFalse(any(b.startswith("FUGA_PERIODO_PARCIAL_ALTA_VARIANZA")
+                              for b in passing["blocking_reasons"]), passing["blocking_reasons"])
+
+
 class _Steps:
     @staticmethod
     def _sha256_file(path):
