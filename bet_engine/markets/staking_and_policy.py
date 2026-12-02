@@ -556,8 +556,15 @@ def evaluate_collective_quant_policy(
     is_goals_ft = fam in {"GOALS_FT", "GOALS_TOTAL", "GOALS_TEAM"} and scope_t == "FT"
     if is_goals_ft:
         min_n_goals = 10 if not is_cross_league else 12
-        if n_raw < min_n_goals:
-            blocks.append(f"MUESTRA_GOLES_INSUFICIENTE(n={n_raw}<{min_n_goals})")
+        # La puerta usa la muestra más pequeña entre n bruto y n efectivo; sin n efectivo falla cerrado.
+        if effective_sample_n is None:
+            blocks.append("MUESTRA_EFECTIVA_NO_DISPONIBLE")
+        else:
+            n_gate = min(float(n_raw), n_eff)
+            if n_gate < min_n_goals:
+                blocks.append(
+                    f"MUESTRA_GOLES_INSUFICIENTE(n_gate={n_gate:.2f}<{min_n_goals};n_raw={n_raw},n_eff={n_eff:.2f})"
+                )
         if ev_mod < 0.05:
             blocks.append(f"EV_CENTRAL_INSUFICIENTE({ev_mod:+.3f}<+0.050)")
         if ev_lo is not None and ev_lo < -0.15:
