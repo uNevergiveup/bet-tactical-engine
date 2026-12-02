@@ -60,7 +60,20 @@ class IngestCierreTests(unittest.TestCase):
         self.assertEqual(rows["A"]["stake_pct"], 1.0)
         self.assertEqual(rows["A"]["bet_authorized"], 1)
         self.assertEqual(rows["C"]["stake_pct"], 0.0)
-        self.assertEqual(rows["C"]["p_model_raw"], 0.5)  # cae a p_model si no hay p_model_raw
+        self.assertEqual(rows["C"]["p_model_raw"], 0.5)
+        self.assertIsNone(rows["A"]["p_shadow_local_bias"])  # cae a p_model si no hay p_model_raw
+
+
+class IngestShadowTests(unittest.TestCase):
+    def test_guarda_prob_sombra(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            doc = _cierre()
+            doc["fixtures"][0]["comparisons"][0]["p_shadow_local_bias"] = 0.61
+            (tmp / "c.json").write_text(json.dumps(doc), encoding="utf-8")
+            ledger_cli.ingest_cierre(tmp / "c.json", tmp / "l.sqlite")
+            rows = {r["selection_id"]: r for r in store.fetch_rows(tmp / "l.sqlite", "fixture_id = ?", (1,))}
+            self.assertEqual(rows["A"]["p_shadow_local_bias"], 0.61)
 
 
 class IngestSettlementTests(unittest.TestCase):

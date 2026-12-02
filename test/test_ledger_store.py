@@ -52,6 +52,20 @@ class LedgerStoreTests(unittest.TestCase):
         self.assertEqual(r["p_market_fair_last"], 0.52)
         self.assertEqual(r["source_cierre_sha256"], "b")
 
+    def test_migracion_desde_esquema_1_0(self) -> None:
+        self.db.parent.mkdir(parents=True)
+        with sqlite3.connect(self.db) as c:
+            c.executescript("CREATE TABLE observations (id INTEGER PRIMARY KEY AUTOINCREMENT, fixture_id INTEGER NOT NULL,"
+                            " selection_id TEXT NOT NULL, UNIQUE(fixture_id, selection_id));"
+                            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);"
+                            "INSERT INTO meta VALUES ('schema_version', '1.0-ledger');")
+        store.init_db(self.db)
+        with sqlite3.connect(self.db) as c:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(observations)")}
+            v = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
+        self.assertIn("p_shadow_local_bias", cols)
+        self.assertEqual(v, store.SCHEMA_VERSION)
+
     def test_set_result(self) -> None:
         store.upsert_observation(self.db, _row())
         ok = store.set_result(self.db, 1, "S1", result=1, settlement_status="SETTLED",

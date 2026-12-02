@@ -12,13 +12,13 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1.0-ledger"
+SCHEMA_VERSION = "1.1-ledger"
 
 _COLUMNS = (
     "fixture_id", "selection_id", "bwin_event_id", "league_id", "kickoff_utc", "market_family",
     "canonical_key", "market_header_literal", "selection_literal", "odd_open", "odd_open_utc",
     "odd_last", "odd_last_utc", "p_model_raw", "p_model_eff", "p_market_fair_open",
-    "p_market_fair_last", "ev_model", "evaluation_lane", "bet_authorized", "stake_pct",
+    "p_market_fair_last", "p_shadow_local_bias", "ev_model", "evaluation_lane", "bet_authorized", "stake_pct",
     "llm_decision", "llm_stake_pct", "llm_ratifies", "source_cierre_sha256", "result",
     "settlement_status", "settled_utc",
 )
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS observations (
     p_model_eff REAL,
     p_market_fair_open REAL,
     p_market_fair_last REAL,
+    p_shadow_local_bias REAL,
     ev_model REAL,
     evaluation_lane TEXT,
     bet_authorized INTEGER,
@@ -61,7 +62,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 # Columnas que una actualización sí puede tocar (nunca odd_open*, p_market_fair_open).
 _UPDATE_COLUMNS = (
-    "odd_last", "odd_last_utc", "p_market_fair_last", "p_model_raw", "p_model_eff", "ev_model",
+    "odd_last", "odd_last_utc", "p_market_fair_last", "p_shadow_local_bias", "p_model_raw", "p_model_eff", "ev_model",
     "evaluation_lane", "bet_authorized", "stake_pct", "source_cierre_sha256",
 )
 
@@ -83,7 +84,11 @@ def init_db(db_path: Path | str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(_connect(path)) as conn:
         conn.executescript(_SCHEMA)
-        conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+        # Migración 1.0 -> 1.1: columna de probabilidad en sombra (corrección de sesgo local).
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(observations)")}
+        if "p_shadow_local_bias" not in cols:
+            conn.execute("ALTER TABLE observations ADD COLUMN p_shadow_local_bias REAL")
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
         conn.commit()
 
 

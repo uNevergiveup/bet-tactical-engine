@@ -34,3 +34,18 @@ def shadow_goal_probs(lambda_home: float, lambda_away: float) -> dict[str, float
             if i + j >= 3:
                 over += p
     return {"p_home": home, "p_draw": draw, "p_away": away, "p_over_2_5": over}
+
+
+def shadow_prob_for_key(lambda_home: float | None, lambda_away: float | None, canonical_key: str | None) -> float | None:
+    """Probabilidad en sombra de una selección por su `canonical_key`. Solo cubre las claves
+    del diagnóstico (over/under 2.5 y 1X2); cualquier otra devuelve None."""
+    if lambda_home is None or lambda_away is None:
+        return None
+    probs = shadow_goal_probs(float(lambda_home), float(lambda_away))
+    return {
+        "over_2_5_goals": probs["p_over_2_5"],
+        "under_2_5_goals": 1.0 - probs["p_over_2_5"],
+        "home_win": probs["p_home"],
+        "draw": probs["p_draw"],
+        "away_win": probs["p_away"],
+    }.get(str(canonical_key or ""))

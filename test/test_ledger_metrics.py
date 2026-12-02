@@ -51,6 +51,14 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(roi["n"], 2)
         self.assertAlmostEqual(roi["roi"], 0.0)
 
+    def test_sombra_vs_modelo(self) -> None:
+        rows = [{"p_model_raw": 0.4, "p_shadow_local_bias": 0.6, "result": 1} for _ in range(40)]
+        d = metrics.paired_brier_diff_shadow(rows)
+        self.assertTrue(all(x > 0 for x in d))  # la sombra acierta más
+        s = metrics.summarize(rows, min_n=30)
+        self.assertEqual(s["n_shadow"], 40)
+        self.assertGreater(s["ic_shadow_vs_model"][0], 0)
+
     def test_report_db_vacia(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             rep = ledger_cli.build_report(Path(td) / "l.sqlite")

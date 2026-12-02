@@ -63,6 +63,7 @@ def ingest_cierre(cierre_path: Path | str, db_path: Path | str) -> dict[str, int
                 "p_model_eff": qd.get("p_model"),
                 "p_market_fair_open": p_fair,
                 "p_market_fair_last": p_fair,
+                "p_shadow_local_bias": c.get("p_shadow_local_bias"),
                 "ev_model": qd.get("ev_model"),
                 "evaluation_lane": qd.get("evaluation_lane"),
                 "bet_authorized": 1 if qd.get("bet_authorized") else 0,

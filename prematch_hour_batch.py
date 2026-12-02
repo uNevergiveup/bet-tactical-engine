@@ -326,6 +326,17 @@ def _target_context(target):
     return {key: (target or {}).get(key) for key in ("home_id", "away_id", "country", "league", "league_id")}
 
 
+def _shadow_local_bias_prob(report: dict, canonical_key: str | None) -> float | None:
+    """Probabilidad en sombra de la selección según lambdas L20 del reporte del modelo."""
+    from bet_engine.modeling.local_bias_shadow import shadow_prob_for_key
+
+    try:
+        l20 = report["historical_depth_comparison"]["window_comparison_l6_l10_l20"]["L20"]
+        return shadow_prob_for_key(l20.get("lambda_home"), l20.get("lambda_away"), canonical_key)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _calibration_assessments(target, now, *, league=None):
     """Acreditación por artefacto (config/calibration/) para el ámbito del partido.
     Sustituye la constante {"GOALS_FT"}: sin artefacto válido la familia es NO_ACREDITADA."""
@@ -1430,6 +1441,9 @@ def _refresh_event(steps, args, root, run, output, target, previous):
             row["shadow_evaluation"]["reason"] = "SHADOW_TECHNICAL_BLOCK"
         else:
             row["shadow_evaluation"] = {"status": "EVALUATED", "reason": None}
+            # Corrección de sesgo local en SOMBRA: solo informativa (ledger), nunca entra a p_model
+            # ni a la decisión. Falla cerrado a None si no hay lambdas o la clave no está cubierta.
+            row["p_shadow_local_bias"] = _shadow_local_bias_prob(report, row.get("canonical_key"))
             row["shadow_option"] = {k: option.get(k) for k in (
                 "calibration_status", "decision_category", "raw_sample_n", "effective_sample_n", "pending_conditions",
                 "p_model", "p_low", "p_high", "ev_model", "ev_conservative_low", "fair_odd", "tactical_warnings",

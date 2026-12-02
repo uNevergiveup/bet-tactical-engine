@@ -33,3 +33,10 @@ Una fila por `(fixture_id, selection_id)` con cuota y probabilidad justa de aper
   ni segundo origen de cuotas); el CLV es por tanto una aproximación.
 - Tamaño de muestra orientativo: ≈80 selecciones para que el CLV diga algo; ≈1600 para el ROI.
   Son estimaciones, no umbrales formales.
+
+## Corrección de sesgo local en sombra
+
+`p_shadow_local_bias` guarda la probabilidad con la corrección de `bet_engine/modeling/local_bias_shadow.py`
+(solo over/under 2.5 y 1X2). **No entra en `p_model` ni en ninguna decisión.** El `report` añade
+`shadow_vs_model_brier_diff_mean` e `ic_shadow_vs_model` (positivo = la sombra supera al modelo oficial).
+Criterio de promoción: ≈300 selecciones liquidadas y el IC 95 % por encima de 0.

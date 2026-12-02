@@ -29,6 +29,18 @@ def paired_brier_diff(rows: Iterable[dict[str, Any]]) -> list[float]:
     return out
 
 
+def paired_brier_diff_shadow(rows: Iterable[dict[str, Any]]) -> list[float]:
+    """(p_modelo - y)^2 - (p_sombra - y)^2 por fila; positivo = la corrección de sesgo local
+    en sombra supera al modelo oficial."""
+    out: list[float] = []
+    for r in rows:
+        pm, ps, y = r.get("p_model_raw"), r.get("p_shadow_local_bias"), r.get("result")
+        if pm is None or ps is None or y is None:
+            continue
+        out.append((pm - y) ** 2 - (ps - y) ** 2)
+    return out
+
+
 def clv_fair(rows: Iterable[dict[str, Any]]) -> list[float]:
     """p_justa_última / p_justa_apertura - 1; positivo = el mercado se movió a favor."""
     out: list[float] = []
@@ -74,6 +86,10 @@ def summarize(rows: list[dict[str, Any]], *, min_n: int = 30) -> dict[str, Any]:
         "clv_mean": _mean(clvs),
         "roi_flat": roi_flat(rows),
     }
+    shadow = paired_brier_diff_shadow(rows)
+    out["n_shadow"] = len(shadow)
+    out["shadow_vs_model_brier_diff_mean"] = _mean(shadow)
+    out["ic_shadow_vs_model"] = list(bootstrap_ci(shadow)) if len(shadow) >= min_n else "n_insuficiente"
     out["ic_paired_brier_diff"] = (
         list(bootstrap_ci(diffs)) if len(diffs) >= min_n else "n_insuficiente"
     )
