@@ -312,3 +312,62 @@ Suite equivalente: 1345/22 fail/57 err (línea base 1317/22/57): sin regresiones
 nuevos OK.
 
 Commit: `6c7324ca` (`test(hour-batch): cobertura de _build_exploratory_tier (Paso 4)`).
+
+## PASO 5 — El motor como selector por defecto; el LLM de Fase 1 solo filtra — ESTADO: COMPLETO
+## (subpunto 3, reducir el encargo, OMITIDO — ver más abajo)
+
+Archivo editado in-place (ya sucio, **NO comiteado**, regla 10): `prematch_hour_batch.py`,
+función `_read_shortlist`.
+
+1. **(a) Shortlist vacío o ausente → usa el del motor.** Antes de validar nada, se deriva
+   `auto_path = resolved.parent / "prefinalistas_quant_auto.json"` (viable porque
+   `packet_id` es literalmente el nombre de esa carpeta — verificado en el Paso 0.d — así que
+   no hace falta leer `prefinalistas.json` para saber dónde está el auto-shortlist). Si
+   `prefinalistas.json` no existe, o existe pero su `candidates` está vacío, y el auto-shortlist
+   tiene candidatos, se sustituye `resolved`/`raw` por los del auto-shortlist y se imprime un
+   aviso. El resto de la función (validación de esquema, de `packet_id`, de cada candidato, de
+   pertenencia al lote) corre exactamente igual sobre el contenido sustituido.
+2. **(b) Shortlist con candidatos → el LLM solo filtra.** Tras extraer `candidates` del
+   documento (y solo si `auto_keys` no está vacío y no se usó ya el propio auto-shortlist), se
+   recorre la lista y se descarta (con aviso explícito) cualquier candidato **bien formado**
+   cuyo `(fixture_id, selection_id)` no esté en el conjunto de claves del auto-shortlist. Un
+   candidato **mal formado** (p.ej. `fixture_id` no es `int`) nunca se filtra en silencio: pasa
+   intacto al bucle de validación de siempre, que sigue lanzando `INVALID_HOUR_CANDIDATE` —
+   verificado explícitamente con un test dedicado, para que este paso nunca debilite la
+   validación existente.
+3. **Decisión de diseño no prevista en el enunciado, pero correcta y verificada**: cuando el
+   auto-shortlist del motor tiene **0 candidatos** (el caso típico: en ambos lotes reales del
+   3-dic, con 0 `bet_authorized`, `_build_auto_quant_shortlist` también da 0), `auto_keys` es un
+   `set()` vacío, que es *falsy* en Python — así que la condición `if auto_keys and ...` no
+   filtra nada y se preserva el criterio íntegro del LLM de Fase 1. Alternativa descartada:
+   aplicar la regla al pie de la letra habría significado que, cada vez que el motor no
+   autoriza nada (que es la situación más común hoy), se rechazarían TODOS los candidatos del
+   LLM — vaciando `hour-batch-research`/`hour-batch-refresh` de contenido útil justo cuando más
+   se necesita el filtro cualitativo. Mantener el criterio del LLM cuando el motor no ofrece
+   nada es consistente con el espíritu del Carril 2 (props/mercados tácticos que el motor no
+   modela) y no contradice "el motor es el selector por defecto": seguirá habiendo cero
+   `prefinalistas_quant_auto.json` que completar, así que no hay nada que el motor "seleccionó"
+   que el LLM esté pisando.
+4. **Subpunto 3 (reducir `encargo_analista_codex_argon.md`) — OMITIDO explícitamente** (regla
+   13 del plan lo permite: "si esto complica el formato que esperan los tests, omite este
+   subpunto y anótalo"). Varios tests de `test_prematch_hour_batch.py` verifican literales
+   exactos de ese encargo (líneas, rutas, texto de las reglas de revisión de mercado);
+   reescribirlo para resumir en vez de volcar todas las opciones es un cambio de alcance propio
+   (tocaría `_market_review_rules`, el bucle de `lines.extend` por fixture y probablemente
+   `_evidence_only_packet`) y de riesgo desproporcionado para un subpunto que el propio paso
+   marca como opcional ("cuando sea simple"). Pregunta pendiente para el usuario, no aplicada.
+
+Test nuevo y limpio (comiteado): `test/test_hour_batch_shortlist_selector.py` (6 tests): usa
+auto-shortlist si `prefinalistas.json` no existe; usa auto-shortlist si está vacío; el LLM
+filtra pero no añade frente al motor; un candidato malformado sigue fallando aunque haya
+auto-shortlist; sin auto-shortlist en el paquete el comportamiento es idéntico al de antes;
+sin auto-shortlist y sin `prefinalistas.json` sigue fallando con el mismo error de siempre.
+
+Suite equivalente: 1351/22 fail/57 err (línea base 1317/22/57): **sin regresiones** — en
+particular, los flujos reales de `hour-batch-research`/`hour-batch-refresh` ya existentes en
+`test_prematch_hour_batch.py` (que sí generan `prefinalistas_quant_auto.json` real vía
+`prepare()`) siguen pasando sin tocarlos, confirmando en la práctica el punto 3 de arriba: sus
+paquetes sintéticos tampoco autorizan nada, así que el auto-shortlist les sale vacío y el
+filtro no actúa.
+
+Commit: `06d7694a` (`test(hour-batch): el motor como selector por defecto del shortlist (Paso 5)`).
