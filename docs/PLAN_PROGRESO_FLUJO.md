@@ -458,3 +458,41 @@ Archivos: `bet_engine/ledger/metrics.py` (limpio antes de esta sesión → edita
 Commit: `5056686a` (`feat(ledger): progreso de acreditación y aporte del LLM en el informe
 (Paso 7)`). Cambios no comiteados en `tools/ledger_cli.py` documentados en el punto 2 de arriba
 (el usuario los revisará junto con el resto del archivo cuando decida commitearlo).
+
+## PASO 8 — Ventana de `p_model_raw` autorizable por cuota (umbrales, solo lectura) — ESTADO: COMPLETO
+
+Archivos: `tools/limitada_window.py` (nuevo), `test/test_limitada_window.py` (nuevo),
+`docs/REVISION_UMBRALES.md` (nuevo). **Ningún umbral de `staking_and_policy.py` ni de
+`calibration_accreditation.py` fue modificado** (regla 7); el script solo los importa.
+
+1. `tools/limitada_window.py::authorized_window(odd, *, calibration_level, min_ev)` reproduce en
+   forma cerrada las dos puertas de `evaluate_collective_quant_policy` que determinan si una
+   `p_model_raw` autoriza la apuesta a una cuota dada: divergencia modelo-mercado (
+   `MAX_MODEL_MARKET_DIVERGENCE`=0.20 o `LIMITED_MAX_MODEL_MARKET_DIVERGENCE`=0.12) y EV mínimo
+   sobre `p_eff` (encogido con `LIMITED_MARKET_SHRINK_MODEL_WEIGHT`=0.50 si la calibración es
+   `LIMITADA`). `min_ev` = 0.05 para `GOALS_FT` (y familias de la misma grilla) o 0.06 para el
+   resto, igual que en el motor. `p_market_fair` se aproxima como `1/odd` (caso de margen cero);
+   documentado como limitación 1.
+2. `build_table(odds)` cubre las 4 combinaciones (`ACREDITADA`/`LIMITADA` × `GOALS_FT`/`OTRAS`)
+   por cada cuota. CLI con `--step` y `--format table|json`.
+3. **No modela** el piso de stake por Kelly (`MIN_SINGLE_STAKE_PCT`/`compute_kelly_stake_pct`):
+   documentado como limitación 2 en `docs/REVISION_UMBRALES.md` — puede angostar aún más la
+   ventana real.
+4. Tests nuevos y limpios (comiteados): `test/test_limitada_window.py` (8 tests): `ACREDITADA`
+   usa la divergencia amplia real; `LIMITADA` usa la angosta real; `LIMITADA` siempre ≤
+   `ACREDITADA` en ancho; subir `min_ev` angosta la ventana; el ancho nunca es negativo; cuota
+   ≤1.0 rechazada; `build_table` cubre las 4 combinaciones; el límite por EV con `w=1.0`
+   coincide con `(1+min_ev)/odd`.
+5. Verificación real: tabla completa 1.50-4.20 (paso 0.25) generada y revisada
+   (`GOALS_FT`/`ACREDITADA` va de 16.67 a 18.81 pp de ancho; `GOALS_FT`/`LIMITADA` va de 5.34 a
+   9.62 pp). Ninguna cuota del rango produce ventana vacía. Tabla completa y lectura en
+   `docs/REVISION_UMBRALES.md`.
+6. Suite equivalente: **1379/22 fail/57 err/86 skipped** (línea base 1317/22/57/86; Paso 7 tenía
+   1371): +8 tests nuevos, mismos 22 fallos y 57 errores preexistentes. Sin regresiones.
+7. `docs/REVISION_UMBRALES.md` cierra con una propuesta de regla de decisión (no aplicada: no se
+   encontró evidencia de bloqueo sistemático en el rango tabulado) y **3 preguntas pendientes**
+   para el usuario (usar `p_market_fair` real de un catálogo; modelar el piso de Kelly; extender
+   a familias con frenos anti-fuga propios).
+
+Commit: `69d8527d` (`docs(umbrales): tabula la ventana de p_model_raw autorizable por cuota
+(Paso 8)`).
