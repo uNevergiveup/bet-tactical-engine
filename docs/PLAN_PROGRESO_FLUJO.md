@@ -415,3 +415,46 @@ Suite equivalente: 1363/22 fail/57 err (línea base 1317/22/57): sin regresiones
 nuevos OK.
 
 Commit: `1a60dd0f` (`feat(markets): chequeo de plausibilidad contra la tabla (Paso 6)`).
+
+## PASO 7 — Informe del ledger: ¿el modelo bate al mercado? ¿el LLM aporta? — ESTADO: COMPLETO
+
+Archivos: `bet_engine/ledger/metrics.py` (limpio antes de esta sesión → editado y comiteado),
+`tools/ledger_cli.py` (ya sucio desde antes → editado in-place, NO comiteado), test nuevo.
+
+1. **`bet_engine/ledger/metrics.py`** (comiteado): dos funciones puras nuevas, sin tocar las
+   existentes (`summarize`/`roi_flat`/`bootstrap_ci`/etc. intactas):
+   - `accreditation_progress(rows)`: cuenta filas liquidadas (`result` no nulo) por
+     `market_family` y por `league_id`, e importa (nunca copia) `LIMITED_MIN_AGGREGATE_OOS_N`
+     (500) y `ACCREDITED_MIN_LEAGUE_OOS_N` (200) desde `bet_engine.markets.calibration_accreditation`
+     para marcar `acreditable`/`faltan` por grupo. `league_id` nulo cuenta como `"DESCONOCIDA"`.
+   - `llm_value_added(rows, *, min_n=30)`: de las filas con `llm_decision` no nulo, separa
+     `llm_ratifies==1` (ratificadas) de `llm_ratifies==0` (vetadas) y calcula `roi_flat` de cada
+     grupo; además compara ROI de "solo motor" (`bet_authorized==1` y liquidada) frente a
+     "motor + veto LLM" (las mismas, excluyendo las que el LLM vetó). Si un grupo tiene
+     `n < min_n`, reporta el string `"INSUFICIENTE"` en lugar de cifras (tal cual pide el punto 4
+     del paso).
+2. **`tools/ledger_cli.py`** (editado in-place, no comiteado — ya estaba `M` desde antes de esta
+   sesión):
+   - `build_report(db_path, *, min_n=30, tier=None, since=None, only_settled=False)`: construye
+     `where_sql`/`params` con `store.fetch_rows` (nunca texto externo) para `tier = ?`,
+     `kickoff_utc >= ?` y `result IS NOT NULL`; añade al diccionario de salida
+     `"progreso_acreditacion": metrics.accreditation_progress(rows)` y
+     `"llm": metrics.llm_value_added(rows, min_n=min_n)`.
+   - Subcomando `report`: tres flags nuevos `--tier {A,B,C}`, `--since YYYY-MM-DD`,
+     `--only-settled`, pasados a `build_report`. Docstring del módulo actualizado con el uso.
+3. Tests nuevos y limpios (comiteados): `test/test_ledger_metrics_accreditation.py` (8 tests):
+   los umbrales se leen del módulo de acreditación (no se copian); cuenta solo liquidadas por
+   familia/liga; `acreditable=True` al alcanzar el umbral; `league_id` nulo → `"DESCONOCIDA"`;
+   sin decisiones LLM reporta 0; `n` bajo `min_n` → `"INSUFICIENTE"`; `n` suficiente → ROI
+   numérico (dict); el veto LLM excluye correctamente esas filas de "motor + veto LLM".
+4. Verificación real (`/tmp/ledger_prueba.sqlite`, copia ya existente de pasos previos):
+   `report` corre sin error con y sin los tres filtros combinados (`--tier C --only-settled
+   --since 2026-01-01`). Como ninguna de las 1448 observaciones de los dos lotes del 3-dic está
+   liquidada (no hay marcador final: hallazgo ya documentado en Pasos 0/3), `progreso_acreditacion`
+   y `llm` devuelven estructuras vacías/`"INSUFICIENTE"` — comportamiento esperado, no un fallo.
+5. Suite equivalente: **1371/22 fail/57 err/86 skipped** (línea base 1317/22/57/86; Paso 6 tenía
+   1363): +8 tests nuevos, mismos 22 fallos y 57 errores preexistentes. Sin regresiones.
+
+Commit: `5056686a` (`feat(ledger): progreso de acreditación y aporte del LLM en el informe
+(Paso 7)`). Cambios no comiteados en `tools/ledger_cli.py` documentados en el punto 2 de arriba
+(el usuario los revisará junto con el resto del archivo cuando decida commitearlo).
