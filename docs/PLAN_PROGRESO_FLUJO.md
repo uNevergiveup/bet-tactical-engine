@@ -525,3 +525,44 @@ editados in-place, **ninguno comiteado** en este paso, por la regla 10.
 
 Sin commit (los 4 archivos ya estaban sucios; el usuario revisará y commiteará estos párrafos
 junto con el resto de sus cambios pendientes en esos archivos cuando decida).
+
+## PASO 10 — Verificación final — ESTADO: COMPLETO
+
+1. **Suite equivalente vs. línea base**: línea base real (Paso 0) 1317/22/57/86. Medición final
+   de esta sesión: **1379 tests / 22 failures / 57 errors / 86 skipped** (+62 tests nuevos de
+   los Pasos 1-8, mismos 22/57/86 preexistentes en todo el recorrido). **Ningún paso aumentó
+   fallos ni errores respecto a la línea base.**
+2. **Ciclo real completo sobre copia fresca** (`cp outputs/ledger/ledger.sqlite
+   /tmp/ledger_prueba.sqlite`, 139 MB):
+   - `ingest-lote-observations` con el lote 17:00 (`.../2026-12-03_1700/packets/
+     db4afcf6ac0241bcbb70ad98531eb37c/lote.json`): `{"inserted": 650, "updated": 0,
+     "skipped_cierre_protected": 0}`.
+   - Con el lote 19:00 (`.../2026-12-03_1900/packets/81eb0528fd9f4c62b73fbb0138fe3838/
+     lote.json`): `{"inserted": 788, "updated": 0, "skipped_cierre_protected": 0}`. Total
+     **1438** filas nuevas (650+788), igual a la cifra esperada documentada en el Paso 2.
+   - **Idempotencia confirmada**: reingestar el lote 17:00 una segunda vez da `{"inserted": 0,
+     "updated": 650, ...}` — no duplica filas.
+   - `settle-paper --now-utc 2026-12-05T00:00:00Z`: `{"settled": 0, "void": 0,
+     "not_supported": 0, "sin_marcador": 1448, "too_early": 0}` — confirma otra vez que
+     **ninguno de los dos lotes del 3-dic tiene marcador final disponible todavía** (hallazgo ya
+     documentado en Pasos 0/3; sin `--now-utc` futuro, la mayoría sale `too_early` porque el
+     kickoff+3h real aún no pasó al momento de esta verificación).
+   - Inventario final de las 1438 filas nuevas: `tier` = `C` en las 1438 (ninguna `A`/`B`,
+     coherente con el hallazgo de 0 autorizadas y 0 exploratorias de los Pasos 1/4);
+     `plausibility_flag = CONTRADICE_TABLA` en exactamente **3** (igual que el Paso 6);
+     `source_stage = "prepare"` en las 1438 (las 10 filas restantes del ledger real, con
+     `tier`/`source_stage` `NULL`, son filas de cierre anteriores a la columna `source_stage`).
+   - `report --db /tmp/ledger_prueba.sqlite` corre sin error sobre las 1448 filas totales;
+     `total.n` (liquidadas) = 0, `progreso_acreditacion` y `llm` vacíos/`"INSUFICIENTE"` —
+     comportamiento esperado, no un fallo, dado que no hay marcador.
+3. **`git status --short` final**: sin archivos nuevos sin explicar. La lista de `M`/`??`
+   coincide exactamente con la `PREEXISTENTE_SUCIO` documentada al inicio **más** los archivos
+   nuevos y limpios creados y comiteados por esta sesión (que ya no aparecen porque están
+   comiteados): `bet_engine/markets/staking_and_policy.py` (Paso 1, ya no sucio porque esta
+   sesión lo comiteó), `bet_engine/ledger/metrics.py` (Paso 7, idem),
+   `bet_engine/ledger/paper_settlement.py`, `bet_engine/markets/plausibility.py`,
+   `tools/limitada_window.py` y sus tests, todos comiteados y por tanto ausentes del
+   `git status` de archivos pendientes. Ningún archivo quedó tocado y sin documentar.
+
+Sin commit propio de código (verificación de solo lectura); el avance de este paso se registra
+en este mismo documento.
