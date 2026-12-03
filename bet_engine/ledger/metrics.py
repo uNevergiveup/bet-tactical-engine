@@ -70,6 +70,65 @@ def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
+def accreditation_progress(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Progreso hacia acreditación: n liquidadas por `market_family` frente a
+    `LIMITED_MIN_AGGREGATE_OOS_N` y por `league_id` frente a `ACCREDITED_MIN_LEAGUE_OOS_N`.
+    Los umbrales se leen de `calibration_accreditation`, nunca se copian aquí."""
+    from bet_engine.markets.calibration_accreditation import (
+        ACCREDITED_MIN_LEAGUE_OOS_N,
+        LIMITED_MIN_AGGREGATE_OOS_N,
+    )
+
+    settled = [r for r in rows if r.get("result") is not None]
+    by_family: dict[str, int] = {}
+    by_league: dict[str, int] = {}
+    for r in settled:
+        fam = r.get("market_family") or "DESCONOCIDA"
+        by_family[fam] = by_family.get(fam, 0) + 1
+        league = str(r["league_id"]) if r.get("league_id") is not None else "DESCONOCIDA"
+        by_league[league] = by_league.get(league, 0) + 1
+    return {
+        "family_threshold": LIMITED_MIN_AGGREGATE_OOS_N,
+        "league_threshold": ACCREDITED_MIN_LEAGUE_OOS_N,
+        "by_market_family": {
+            fam: {"n": n, "faltan": max(0, LIMITED_MIN_AGGREGATE_OOS_N - n),
+                  "acreditable": n >= LIMITED_MIN_AGGREGATE_OOS_N}
+            for fam, n in sorted(by_family.items())
+        },
+        "by_league": {
+            league: {"n": n, "faltan": max(0, ACCREDITED_MIN_LEAGUE_OOS_N - n),
+                     "acreditable": n >= ACCREDITED_MIN_LEAGUE_OOS_N}
+            for league, n in sorted(by_league.items())
+        },
+    }
+
+
+def llm_value_added(rows: Iterable[dict[str, Any]], *, min_n: int = 30) -> dict[str, Any]:
+    """Compara, para observaciones con `llm_decision`, el resultado cuando el LLM ratifica
+    (`llm_ratifies=1`) frente a cuando veta (`0`), y el ROI hipotético de "solo motor" frente
+    a "motor + veto LLM". Si un grupo tiene n < `min_n`, reporta "INSUFICIENTE" en vez de cifras."""
+    rows = list(rows)
+    with_llm = [r for r in rows if r.get("llm_decision") is not None]
+    ratified = [r for r in with_llm if r.get("llm_ratifies") == 1]
+    vetoed = [r for r in with_llm if r.get("llm_ratifies") == 0]
+    engine_only = [r for r in rows if r.get("bet_authorized") == 1 and r.get("result") is not None]
+    engine_plus_veto = [
+        r for r in engine_only
+        if not (r.get("llm_decision") is not None and r.get("llm_ratifies") == 0)
+    ]
+
+    def _roi_or_insuficiente(group: list[dict[str, Any]]) -> Any:
+        return roi_flat(group) if len(group) >= min_n else "INSUFICIENTE"
+
+    return {
+        "n_con_decision_llm": len(with_llm),
+        "ratificadas": {"n": len(ratified), "roi": _roi_or_insuficiente(ratified)},
+        "vetadas": {"n": len(vetoed), "roi": _roi_or_insuficiente(vetoed)},
+        "roi_solo_motor": _roi_or_insuficiente(engine_only),
+        "roi_motor_mas_veto_llm": _roi_or_insuficiente(engine_plus_veto),
+    }
+
+
 def summarize(rows: list[dict[str, Any]], *, min_n: int = 30) -> dict[str, Any]:
     """Resumen de un grupo de filas. Sin IC si n < min_n."""
     settled = [r for r in rows if r.get("result") is not None]
