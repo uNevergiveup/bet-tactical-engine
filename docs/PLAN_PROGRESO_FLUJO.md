@@ -496,3 +496,32 @@ Archivos: `tools/limitada_window.py` (nuevo), `test/test_limitada_window.py` (nu
 
 Commit: `69d8527d` (`docs(umbrales): tabula la ventana de p_model_raw autorizable por cuota
 (Paso 8)`).
+
+## PASO 9 — Documentación del flujo — ESTADO: COMPLETO
+
+Archivos: `docs/PREMATCH_STEPS_RUNBOOK.md`, `docs/LEDGER_Y_CLV.md`, `CLAUDE.md`, `AGENTS.md`.
+**Los 4 ya estaban `M` (sucios) desde antes de esta sesión** (ver PREEXISTENTE_SUCIO arriba):
+editados in-place, **ninguno comiteado** en este paso, por la regla 10.
+
+1. `docs/PREMATCH_STEPS_RUNBOOK.md`: nueva subsección "Registro ampliado del ledger, Nivel B
+   exploratorio y selector por defecto del motor (Pasos 2-7 de PLAN_CORRECCION_FLUJO.md)" al
+   final de la sección 4 (antes de "Márgenes efectivos"), explicando: registro "paper" de
+   TODAS las opciones del lote (`tier`, `plausibility_flag`, protección de filas ya liquidadas
+   por el cierre), Nivel B exploratorio como solo-registro, el motor como selector por defecto
+   de shortlist con el *fallback* a comportamiento legado si su propio auto-shortlist también
+   sale vacío, y los nuevos filtros/secciones de `ledger_cli.py report`.
+2. `docs/LEDGER_Y_CLV.md`: añadidos los comandos `ingest-lote-observations` y `settle-paper` a
+   la lista de uso; descripción de ambos; `report` documentado con `--tier`/`--since`/
+   `--only-settled` y las secciones `progreso_acreditacion`/`llm`; nota en "Limitaciones" de
+   que el Nivel B y `plausibility_flag` son solo-registro; corregida la versión de esquema
+   citada en la cabecera (`1.4-ledger` → `1.6-ledger`, ya desactualizada antes de esta sesión).
+3. `CLAUDE.md`: nueva sección 5 (apéndice, tras el bloque de decisión) resumiendo en 1 párrafo
+   que el registro ampliado y el Nivel B nunca autorizan nada por sí mismos, y la regla del
+   selector por defecto con su excepción documentada.
+4. `AGENTS.md`: nueva sección 7 con el mismo resumen, en el estilo de ese archivo.
+5. Verificación: cambios puramente documentales; no se tocó código. Suite equivalente re-corrida
+   de todas formas por disciplina: **1379/22 fail/57 err/86 skipped** (idéntica al Paso 8, como
+   se esperaba). Sin regresiones.
+
+Sin commit (los 4 archivos ya estaban sucios; el usuario revisará y commiteará estos párrafos
+junto con el resto de sus cambios pendientes en esos archivos cuando decida).
