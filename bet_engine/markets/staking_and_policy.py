@@ -41,6 +41,8 @@ _OU_PAIR_RE = re.compile(
     r"^((?:h1_)?(?:(?:home|away)_)?)(over|under)_(\d+_\d+_(?:goals|corners|cards|shots|on_target|fouls))$"
 )
 _AH_PAIR_RE = re.compile(r"^ah_(home|away)_(m|p)(\d+_5)$")
+_RAG_RE = re.compile(r"^result_and_goals_(home_win|draw|away_win)_(over|under)_(\d+_\d+)$")
+_DOUBLE_CHANCE_KEYS: tuple[str, ...] = ("double_chance_1x", "double_chance_12", "double_chance_x2")
 _MIN_ODD_TEXT_RE = re.compile(
     r"(?:debajo\s+de|inferior\s+a|menor\s+a|bajo\s+el\s+piso(?:\s+de)?|piso\s+de|ca[ií]da[^.;]{0,35}?(?:a|bajo)\s+)\s*(\d+(?:[.,]\d+)?)",
     re.IGNORECASE,
@@ -114,19 +116,20 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     }
     out: dict[str, dict[str, Any]] = {}
 
-    def _register_group(keys: tuple[str, ...]) -> None:
+    def _register_group(keys: tuple[str, ...], probability_mass: float = 1.0) -> None:
         if not all(k in clean for k in keys):
             return
         inv = [1.0 / clean[k] for k in keys]
         total_inv = sum(inv)
-        if total_inv <= 0.98:
+        if total_inv <= 0.98 * probability_mass:
             return
-        overround = round(total_inv - 1.0, 4)
+        effective_total = total_inv / probability_mass
+        overround = round(effective_total - 1.0, 4)
         n_way = len(keys)
         for idx, k in enumerate(keys):
             opp = clean[keys[1 - idx]] if n_way == 2 else None
             out[k] = {
-                "p_market_fair": round(inv[idx] / total_inv, 4),
+                "p_market_fair": round(inv[idx] / effective_total, 4),
                 "overround": overround,
                 "opposite_odd": round(opp, 3) if opp is not None else None,
                 "market_way": n_way,
@@ -139,6 +142,25 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     _register_group(("h1_btts_yes", "h1_btts_no"))
     _register_group(("dnb_home", "dnb_away"))
     _register_group(("h1_dnb_home", "h1_dnb_away"))
+    # Doble oportunidad: las 3 selecciones son una cobertura redundante (suma de
+    # probabilidades reales ~= 2, no una partición que sume 1), así que el devig divide
+    # por la masa de probabilidad del grupo en lugar de asumir Σ(1/odd) ~= 1.
+    _register_group(_DOUBLE_CHANCE_KEYS, probability_mass=2.0)
+
+    # Resultado y goles (RESULT_AND_GOALS): partición de 6 vías (3 resultados x over/under)
+    # por cada línea de goles E.D presente. Solo se registra si están las 6 claves completas
+    # para esa línea (nunca devig parcial).
+    rag_lines: set[str] = set()
+    for key in clean:
+        m_rag = _RAG_RE.match(key)
+        if m_rag:
+            rag_lines.add(m_rag.group(3))
+    for line in sorted(rag_lines):
+        _register_group(tuple(
+            f"result_and_goals_{result}_{side}_{line}"
+            for result in ("home_win", "draw", "away_win")
+            for side in ("over", "under")
+        ))
 
     # Pares dinámicos Over/Under (.5) y Hándicap 1-2 (.5)
     visited: set[str] = set(out.keys())
