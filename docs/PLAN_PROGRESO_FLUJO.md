@@ -274,3 +274,41 @@ Suite equivalente: 1333/22 fail/57 err (línea base 1317/22/57): sin regresiones
 nuevos OK.
 
 Commit: `ec4cfa78` (`feat(ledger): liquidación paper de observaciones sin red (Paso 3)`).
+
+## PASO 4 — Nivel B exploratorio (stake 0, solo registro) — ESTADO: COMPLETO
+
+Archivo editado in-place (ya sucio, **NO comiteado**, regla 10): `prematch_hour_batch.py`.
+- Constantes nuevas: `EXPLORATORY_SOFT_BLOCKS = {"CALIBRACION_NO_ACREDITADA",
+  "EV_CENTRAL_INSUFICIENTE"}` (exactamente el inventario del Paso 0.e cruzado con
+  `staking_and_policy.py`), `EXPLORATORY_MAX_ODD=4.20`, `EXPLORATORY_MIN_EV=0.05`,
+  `EXPLORATORY_MIN_SAMPLE_N=8`, `MAX_EXPLORATORY_CANDIDATES=3`.
+- Función nueva `_build_exploratory_tier(packet)`: filtra opciones NO autorizadas, sin
+  `leak_guard_blocked`, cuyo conjunto de prefijos de `blocking_reasons` sea subconjunto de
+  `EXPLORATORY_SOFT_BLOCKS` (nunca vacío: una opción sin ningún `blocking_reason` no entra,
+  caso defensivo que no debería darse en la práctica) y con `ev_model >= 0.05`,
+  `ev_conservative_low > 0`, cuota `<= 4.20`, `min(raw_sample_n, effective_sample_n) >= 8`.
+  Ordena por EV descendente (empates por `fixture_id`/`selection_id` para determinismo),
+  dedupe por `(fixture_id, correlation_axis)` y corta en 3. `stake_pct` del documento de
+  salida siempre `0.0`.
+- Wiring en `prepare()`: escribe `exploratorios_paper.json` (mismo patrón que
+  `prefinalistas_quant_auto.json`) justo después de este último, y pasa sus candidatos a
+  `_ledger_sync_prepare(..., exploratory_candidates=...)`, que a su vez construye
+  `tier_by_key` y lo reenvía a `ingest_lote_observations` (Paso 2) para marcar esas filas
+  `tier='B'` en `observations`.
+
+Test nuevo y limpio (comiteado): `test/test_hour_batch_exploratory_tier.py` (12 tests):
+candidato blando elegible entra; un bloqueo duro junto a uno blando excluye (nunca basta con
+que *alguno* sea blando); `leak_guard_blocked` excluye; `bet_authorized` excluye; EV central,
+EV conservador, muestra y cuota insuficientes excluyen cada uno por separado; tope de 3 y 1 por
+eje/partido (se queda con el mejor EV del eje repetido); determinismo (mismo input dos veces →
+mismo output); sin ningún `blocking_reason` no entra.
+
+Verificación real: los dos lotes del 3-dic dan **0 candidatos Nivel B en ambos** — coincide con
+lo que anticipaba el plan ("esperable: 0–4 y probablemente vacío por bloqueos duros; está
+bien"): en este lote los bloqueos duros (fugas, muestra insuficiente, cola extrema, divergencia)
+dominan sobre los 1438 no autorizados, así que casi ninguno tiene *únicamente* un bloqueo blando.
+
+Suite equivalente: 1345/22 fail/57 err (línea base 1317/22/57): sin regresiones, 12 tests
+nuevos OK.
+
+Commit: `6c7324ca` (`test(hour-batch): cobertura de _build_exploratory_tier (Paso 4)`).
