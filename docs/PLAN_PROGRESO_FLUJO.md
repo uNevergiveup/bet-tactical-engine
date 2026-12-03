@@ -566,3 +566,99 @@ junto con el resto de sus cambios pendientes en esos archivos cuando decida).
 
 Sin commit propio de código (verificación de solo lectura); el avance de este paso se registra
 en este mismo documento.
+
+---
+
+# E. Reporte final
+
+## E.1 — Tabla de pasos
+
+| Paso | Estado | Commit(s) principal(es) | Nota |
+|---|---|---|---|
+| 0 — Línea base y verificaciones | COMPLETO | `934384fe` | Línea base real medida: 1317/22/57/86 (difiere de la declarada 1284/23/55/82; adoptada por regla 13). |
+| 1 — Devig multivía (RAG/DC) | COMPLETO | `ab72b1a6` | `EUROPEAN_HANDICAP_1X2` NO implementado: el empate no tiene `canonical_key` verificable en catálogos reales. |
+| 2 — Registro "paper" de todas las opciones | COMPLETO | `51bb64e9` (test; `store.py`/`sync.py`/`ledger_cli.py`/`prematch_hour_batch.py` editados in-place, no comiteados) | 1438 filas nuevas verificadas en los dos lotes reales. |
+| 3 — Liquidación paper sin red | COMPLETO | `ec4cfa78` | `sin_marcador=1448`: ningún fixture de los dos lotes tiene marcador final todavía. |
+| 4 — Nivel B exploratorio (solo registro) | COMPLETO | `6c7324ca` (`prematch_hour_batch.py` editado in-place) | 0 candidatos en ambos lotes reales (ninguna opción con bloqueo blando cumple cuota/EV/muestra). |
+| 5 — Motor como selector por defecto | COMPLETO | `06d7694a` (`prematch_hour_batch.py` editado in-place) | Subpunto 3 del paso (reducir el encargo) **OMITIDO** deliberadamente: fuera de alcance mínimo viable. `auto_keys` vacío conserva el comportamiento legado dirigido por el LLM. |
+| 6 — Chequeo de plausibilidad vs. tabla | COMPLETO | `1a60dd0f` (`sync.py` editado in-place) | 3/1448 filas marcadas `CONTRADICE_TABLA`; nunca bloquea, solo anota. |
+| 7 — Informe ledger: modelo vs. mercado, acreditación, LLM | COMPLETO | `5056686a` (`tools/ledger_cli.py` editado in-place) | Sin filas liquidadas reales aún: `progreso_acreditacion`/`llm` corren pero salen vacíos/`INSUFICIENTE`. |
+| 8 — Ventana de `p_model_raw` por cuota (umbrales) | COMPLETO | `69d8527d` | Ningún umbral modificado; sin evidencia de bloqueo sistemático 1.50-4.20. |
+| 9 — Documentación del flujo | COMPLETO | sin commit (4 archivos ya sucios, editados in-place) | `PREMATCH_STEPS_RUNBOOK.md`, `LEDGER_Y_CLV.md`, `CLAUDE.md`, `AGENTS.md`. |
+| 10 — Verificación final | COMPLETO | sin commit (verificación de solo lectura) | Ciclo real completo sobre copia fresca de `ledger.sqlite`; `git status` final limpio de sorpresas. |
+
+Commits de progreso (`docs/PLAN_PROGRESO_FLUJO.md`): `934384fe`, `2ad9802d`, `13748fcc`,
+`fc6f3cdb`, `716cd7b6`, `00acb077`, `584f54f5`, `2c77a89d`, `1d7385f1`, `be8d459c`.
+
+## E.2 — Tests antes/después
+
+**Antes** (línea base real medida en Paso 0, mismo runner equivalente, mismo guard de
+`outputs/`): **1317 tests / 22 failures / 57 errors / 86 skipped.**
+**Después** (tras los Pasos 1-8, que son los únicos que añaden tests): **1379 tests / 22
+failures / 57 errors / 86 skipped.** +62 tests nuevos (6+6+5+12+6+11+8+8), **mismos 22 fallos y
+57 errores preexistentes en todo el recorrido — ningún paso aumentó fallos ni errores.**
+
+## E.3 — Cifras reales de verificación
+
+- Devig (Paso 1): grupos `RESULT_AND_GOALS` y `DOUBLE_CHANCE` verificados contra catálogos
+  reales (336 RAG / 42 DC con `p_market_fair` nuevo).
+- Ledger "paper" (Paso 2/10): **1438** filas nuevas insertadas de los dos lotes reales del
+  3-dic (650 del lote 17:00 + 788 del lote 19:00); reingesta idéntica → `inserted=0`.
+- Liquidación paper (Paso 3/10): **1448/1448** observaciones sin marcador disponible
+  (`sin_marcador`); 0 liquidadas.
+- Nivel B exploratorio (Paso 4): **0** candidatos en ambos lotes reales.
+- Plausibilidad (Paso 6/10): **3/1448** filas `CONTRADICE_TABLA`.
+- Ventana de umbrales (Paso 8): ancho `GOALS_FT`/`ACREDITADA` 16.67→18.81 pp; `GOALS_FT`/
+  `LIMITADA` 5.34→9.62 pp, cuotas 1.50→4.20; ninguna ventana vacía en ese rango.
+
+## E.4 — Preguntas pendientes para el usuario
+
+1. **Paso 1**: `EUROPEAN_HANDICAP_1X2` no tiene devig de 3 vías porque la selección de empate
+   carece de `canonical_key` verificable en los catálogos reales inspeccionados. ¿Se quiere
+   investigar si existe otro campo para identificarla, o se acepta que este grupo quede sin
+   `p_market_fair` hasta entonces?
+2. **Paso 5**: se omitió el subpunto 3 (reducir el encargo cualitativo cuando el motor ya
+   autoriza candidatos) para mantener el cambio mínimo y no alterar el contrato del encargo
+   Markdown que ya leen los agentes externos. ¿Se quiere abordar esa reducción como un paso
+   aparte, con su propio encargo de verificación?
+3. **Paso 8**: la tabulación de la ventana de `p_model_raw` usa `p_market_fair ≈ 1/odd` (margen
+   cero) y no modela el piso de stake por Kelly. ¿Interesa una versión con el `p_market_fair`
+   real de un catálogo concreto, o con el piso de Kelly incorporado, antes de decidir si algún
+   umbral merece revisión?
+4. **Paso 9**: los 4 archivos de documentación tocados (`PREMATCH_STEPS_RUNBOOK.md`,
+   `LEDGER_Y_CLV.md`, `CLAUDE.md`, `AGENTS.md`) ya estaban sucios antes de esta sesión y los
+   párrafos nuevos quedaron sin commitear junto al resto de cambios previos de esos archivos.
+   ¿Se revisan y commitean junto con el resto del trabajo pendiente en ellos, o se prefiere que
+   una próxima sesión los separe primero?
+
+## E.5 — Archivos con cambios sin commitear y por qué
+
+Exactamente los que ya estaban `PREEXISTENTE_SUCIO` al empezar esta sesión (ver sección al
+inicio de este documento), algunos de ellos además editados in-place por los pasos de este plan
+(regla 10: nunca se incluyen en un commit de esta sesión, se documenta qué cambió en cada paso):
+
+- **Editados in-place por este plan, sin commitear**: `bet_engine/ledger/store.py` (Pasos 2/6),
+  `bet_engine/ledger/sync.py` (Pasos 2/3/6), `tools/ledger_cli.py` (Pasos 2/3/7),
+  `prematch_hour_batch.py` (Pasos 2/3/4/5), `test/test_ledger_cli.py` (Paso 2, 1 aserción
+  corregida), `test/test_prematch_hour_batch.py` (Paso 2, 1 aserción corregida), `CLAUDE.md`
+  (Paso 9), `AGENTS.md` (Paso 9), `docs/PREMATCH_STEPS_RUNBOOK.md` (Paso 9),
+  `docs/LEDGER_Y_CLV.md` (Paso 9).
+- **Sucios desde antes, no tocados por este plan**: el resto de la lista de `git status` inicial
+  (`AGENTS.md`* ya contado arriba, `bet_engine/acquisition/api_client.py`,
+  `bet_engine/analytics/early_tactical_scout.py`, `bet_engine/context/research_parser.py`,
+  `bet_engine/orchestration/multi_orchestrator.py`, `config/competition_registry.json`, varios
+  `docs/*.md` y `docs/verification_manual_execution*.json`,
+  `instructions/analysis_instructions.txt`, `motor_probabilistico.py`,
+  `prematch_ai_packager.py`, `prematch_multi.py`, `prematch_opportunity_scanner.py`,
+  `prematch_phase1.py`, `prematch_prospective_trial.py`, `prematch_release.py`,
+  `prematch_runtime.py`, `prematch_steps.py`, `prematch_tactical_intelligence_v1050.py`, varios
+  `test/test_*.py` adicionales, `validate_prematch.py`, las eliminaciones
+  `docs/google_apps_script_sheets_sync.gs`/`prematch_sheets_sync.py`/
+  `test/test_prematch_sheets_sync.py`) y los archivos nuevos sin commitear de sesiones previas
+  (`.repomixignore`, `bet_engine/ledger/cache_sync.py`, `docs/BASE_DE_DATOS_SQLITE.md`,
+  `docs/PLAN_CORRECCION_FLUJO.md`, `docs/PLAN_IMPLEMENTACION_PASO_A_PASO.md`,
+  `docs/PLAN_PROGRESO.md`, `repomix-output.xml`, `repomix.config.json`,
+  `test/test_ledger_cache.py`).
+
+El usuario decide cuándo commitear cada grupo; esta sesión nunca usó `git add -A`/`git add .`,
+solo rutas explícitas de archivos nuevos o ya limpios.
