@@ -563,7 +563,7 @@ def write_handoff(root, run_dir, ready, failures, scanner=None, min_lead=45, max
             f"- Filas investigables: `{preflight.parent / 'market_research_shortlist.csv'}`.",
             f"- Scanner: `{scanner}`.", '',
             'El contexto contiene históricos agregados de preselección. No equivale al contexto completo de generate_context.py.',
-            'Continuar manualmente con Grok/Gemini para verificar identidad, XI, entrenadores, bajas, sanciones, árbitro y mecanismos tácticos.',
+            'Continuar manualmente con Gemini Deep Research (focused) para verificar identidad, XI, entrenadores, bajas, sanciones, árbitro y mecanismos tácticos.',
             'Separar hechos confirmados, publicados, probables e inferidos; fechar fuentes y respetar el corte PREMATCH.',
             'No atribuir probabilidades calibradas, EV, ganador comparativo ni apuestas a estos resultados.',
             'Revalidar el handoff con el comando indicado antes de continuar. Los precios son snapshots.',
@@ -668,7 +668,7 @@ def write_comparison_audit(root, base, run_dir, tactical, comparison_ready, doc,
     lines=['# Resumen de ejecución PREMATCH Comparison V2','',
            f'- Run: `{run_dir.name}`.',f'- Estado comparativo: `{status}`.',
            f'- Capturas verificadas distintas: {len(comparison_ready)} de objetivo 3.',
-           '- No se ejecutaron Grok, Gemini ni análisis final. Las cuotas siguen sujetas a la revisión final de 60/15 minutos.','',
+           '- No se ejecutaron Gemini ni análisis final. Las cuotas siguen sujetas a la revisión final de 60/15 minutos.','',
            '## Artefactos y procedencia','']
     _copy_for_audit(base/'partidos_diarios.csv',out/'partidos_diarios.csv')
     _copy_for_audit(run_dir/'handoff_prematch.json',out/'handoff_prematch.json')

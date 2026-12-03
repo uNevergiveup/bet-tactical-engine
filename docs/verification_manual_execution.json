@@ -54,7 +54,6 @@
     "discover_fixtures.py": "2651df71f7944b65bb8f01a2625e116c0f2b57114a463ff2ec5e89e2306027b6",
     "filter_major_leagues.py": "66f6b9953848eecd0f4e1ba40a9c6825fd5c63ec8e96f26db8e6f94d06359800",
     "generar_prompt_gemini.py": "da0f90e3b9c12ed59db9accac179fcd6e8c53935c5e216a1abad58bed1ade30c",
-    "generar_prompt_grok.py": "dc6a1d84316cf152b212fae0826be5b4849506f87fb387cf8743bb731f277ad4",
     "generate_context.py": "9d241dd106d673397fea7fb0069a25546d85cceb13e6238998390bfac9e37d79",
     "market_quality_gate.py": "cc1e6afeb7f132ffc192e997a40fb809912f99ea17ca24e180beee8bea0fb6c0",
     "match_identity.py": "90be4c15ef5399b375df4cf97c922389c46cf9f71d6f9f56d276e6be401cac70",

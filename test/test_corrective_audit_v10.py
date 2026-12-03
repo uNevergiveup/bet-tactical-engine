@@ -79,8 +79,7 @@ class TestCorrectiveAuditV10(unittest.TestCase):
         parsed = validate_research_identity(stripped, expected_event_id="7912816", expected_fixture_id=1649063)
         self.assertEqual(parsed["event_ids_found"], ["7912816"])
         self.assertEqual(parsed["fixture_ids_found"], ["1649063"])
-        self.assertTrue(parsed["sources_attributed"]["grok"])
-        self.assertTrue(parsed["sources_attributed"]["perplexity"])
+        self.assertEqual(set(parsed["sources_attributed"]), {"gemini", "codex_consolidation"})
         self.assertTrue(parsed["sources_attributed"]["codex_consolidation"])
 
         # 2) Rechaza Event ID correcto con Fixture ID de otro partido
@@ -112,7 +111,7 @@ class TestCorrectiveAuditV10(unittest.TestCase):
             attached = pc.attach_research(root, "7912816", src)
             self.assertTrue(attached.is_file())
             manifest = json.loads((mdir / "manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["inputs"]["qualitative_research"]["sources_attributed"]["grok"], True)
+            self.assertEqual(set(manifest["inputs"]["qualitative_research"]["sources_attributed"]), {"gemini", "codex_consolidation"})
 
     def test_fase_c_coach_chronological_resolution_and_unconfirmed_cup_guard(self) -> None:
         me_path = ROOT / "outputs/matches/7912816/inputs/match_engine_7912816.json"

@@ -26,14 +26,14 @@ class TacticalIntelligenceTests(unittest.TestCase):
     def test_report_adapter_deduplicates_and_excludes_post_cutoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            valid = root / "grok_7902458.json"
+            valid = root / "gemini_7902458.json"
             valid.write_text(json.dumps({
-                "source": "grok", "event_id_bwin": "7902458", "fixture_id": 1570450,
+                "source": "gemini", "event_id_bwin": "7902458", "fixture_id": 1570450,
                 "cutoff_utc": "2026-11-06T12:00:00+00:00", "url": "https://example.test/a",
                 "facts": [{"kind": "FACT", "label": "CONFIRMADO", "text": "Sevilla tiene una baja."},
                           {"kind": "FACT", "label": "CONFIRMADO", "text": "Sevilla tiene una baja."}]
             }))
-            late = root / "gemini_7902458.json"
+            late = root / "gemini_7902458_late.json"
             late.write_text(json.dumps({"source": "gemini", "event_id_bwin": "7902458", "fixture_id": 1570450,
                                         "cutoff_utc": "2026-11-06T18:00:00+00:00", "facts": ["dato posterior"]}))
             loaded = mod.load_qualitative_reports([valid, late], event_id="7902458", fixture_id=1570450,
@@ -45,10 +45,10 @@ class TacticalIntelligenceTests(unittest.TestCase):
     def test_same_report_copied_to_two_files_counts_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            payload = {"source": "grok", "event_id_bwin": "7902458", "fixture_id": 1570450,
+            payload = {"source": "gemini", "event_id_bwin": "7902458", "fixture_id": 1570450,
                        "cutoff_utc": "2026-11-06T12:00:00+00:00", "url": "https://example.test/a",
                        "facts": [{"kind": "FACT", "text": "Mismo hecho"}]}
-            a, b = root / "grok_a.json", root / "grok_b.json"
+            a, b = root / "gemini_a.json", root / "gemini_b.json"
             raw = json.dumps(payload); a.write_text(raw); b.write_text(raw)
             loaded = mod.load_qualitative_reports([a, b], event_id="7902458", fixture_id=1570450,
                                                    cutoff=mod.utc("2026-11-06T14:49:16+00:00"))
@@ -57,7 +57,7 @@ class TacticalIntelligenceTests(unittest.TestCase):
 
     def test_report_identity_mismatch_does_not_block_statistical_build(self):
         with tempfile.TemporaryDirectory() as tmp:
-            bad = Path(tmp) / "grok_bad.md"
+            bad = Path(tmp) / "gemini_bad.md"
             bad.write_text("Event ID: 7999999\nFixture ID: 1570450\ncutoff_utc: 2026-11-06T12:00:00+00:00\nFACT: texto")
             root = self.root
             integral = json.loads((root / "outputs/matches/7902458/analysis/deep_v1042/analisis_integral_7902458.json").read_text())

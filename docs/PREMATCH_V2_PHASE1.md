@@ -142,7 +142,7 @@ reserva a identidad, corte, integridad u otra dependencia esencial contradicha.
 
 Cada etapa exportará stage_report: qué hizo/encontró, faltantes, razón del siguiente
 paso, comando concreto, obligatoriedad (OBLIGATORY/RECOMMENDED/OPTIONAL), entradas
-externas Grok/Perplexity/manuales y artefactos reutilizados con hashes. Usuario
+externas Gemini/manuales y artefactos reutilizados con hashes. Usuario
 ejecuta cada comando; no se agenda ni ejecuta IA externa.
 
 A T−30 se diseñará una actualización separada del XI, sin recapturar cuotas ni

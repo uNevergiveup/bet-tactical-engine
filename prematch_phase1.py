@@ -196,7 +196,8 @@ class Phase1ApiClient:
                  timeout: int = 20, transport: Transport | None = None,
                  clock: Callable[[], datetime] = now_utc,
                  sleeper: Callable[[float], None] = time.sleep,
-                 min_interval_seconds: float = 1.0, journal_path: Path | None = None):
+                 min_interval_seconds: float = 1.0, journal_path: Path | None = None,
+                 db_path: Path | None = None):
         if min_interval_seconds < 0:
             raise ValueError('API_MIN_INTERVAL_INVALID')
         self.min_interval_seconds = min_interval_seconds
@@ -207,6 +208,11 @@ class Phase1ApiClient:
         if not offline and max_new_calls < 1:
             raise ValueError("--online exige --max-api-calls > 0")
         self.cache_dir = cache_dir
+        self.db_path: Path | None = (
+            Path(db_path)
+            if db_path is not None
+            else (self.cache_dir.parent / "ledger" / "ledger.sqlite" if self.cache_dir.parent.name == "outputs" else None)
+        )
         self.offline = offline
         self.max_new_calls = max_new_calls
         self.key = key or os.environ.get("FOOTBALL_API_KEY") or os.environ.get("API_FOOTBALL_KEY")
@@ -219,6 +225,7 @@ class Phase1ApiClient:
         self.sleeper = sleeper
         self.new_calls = 0
         self.cache_hits = 0
+        self.db_cache_hits = 0
         self.cache_misses = 0
         self.retries = 0
         self.errors = 0
@@ -254,7 +261,7 @@ class Phase1ApiClient:
                 payload = {"errors": {"http": str(exc)}}
             return int(exc.code), dict(exc.headers.items()) if exc.headers else {}, payload
 
-    def _read_cache(self, endpoint: str, params: dict[str, str]) -> ApiResult | None:
+    def _read_cache(self, endpoint: str, params: dict[str, str], *, skip_paths: set[str] | None = None) -> ApiResult | None:
         path = self.path_for(endpoint, params)
         versions=list(path.parent.glob(path.stem+'__*.json'))
         if path.is_file():versions.append(path)
@@ -262,6 +269,8 @@ class Phase1ApiClient:
             try:return parse_dt(json.loads(candidate.read_text()).get('fetched_at_utc')) or datetime.min.replace(tzinfo=UTC)
             except (OSError,ValueError,TypeError,AttributeError):return datetime.min.replace(tzinfo=UTC)
         for candidate in sorted(versions,key=lambda p:(acquired(p),str(p)),reverse=True):
+            if skip_paths and str(candidate.resolve()) in skip_paths:
+                continue
             result=self._read_cache_file(endpoint,params,candidate)
             if result is not None:return result
         return None
@@ -309,7 +318,112 @@ class Phase1ApiClient:
                                 "error": str(exc)})
             return None
 
-    def _read_legacy_cache(self, endpoint: str, params: dict[str, str]) -> ApiResult | None:
+    def _record_cache_in_db(self, path: Path, *, source_kind: str) -> None:
+        if self.db_path is None:
+            return
+        try:
+            from bet_engine.ledger.cache_sync import record_cache_file
+
+            record_cache_file(self.db_path, path, source_kind=source_kind)
+        except Exception:
+            pass
+
+    def _read_legacy_candidate(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        path: Path,
+        source: str,
+    ) -> ApiResult | None:
+        if not path.is_file():
+            return None
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            context_fetched = None
+            if source == 'legacy_generate_context':
+                from prematch_cache_record import unpack_record
+                document, context_fetched = unpack_record(document)
+            if not isinstance(document, dict) or not isinstance(document.get("response"), list):
+                raise ValueError("LEGACY_RESPONSE_NOT_LIST")
+            if source == "legacy_generate_context":
+                if document.get("get") != endpoint or normalized_params(document.get("parameters") or {})[0] != params:
+                    raise ValueError("LEGACY_CACHE_IDENTITY_MISMATCH")
+                if document.get("errors"):
+                    raise ValueError("LEGACY_API_ERRORS")
+                raw = document
+                fetched = context_fetched
+            else:
+                raw = {"response": document["response"], "paging": {"current": 1, "total": 1}}
+                fetched = parse_dt(document.get("retrieved_at_utc"))
+                if fetched is None:
+                    raise ValueError("LEGACY_TIMESTAMP_INVALID")
+            if fetched > self.clock() + timedelta(seconds=10):
+                raise ValueError("LEGACY_TIMESTAMP_FUTURE")
+            response = document["response"]
+            completeness = response_completeness(endpoint, response, raw)
+            ttl = (EMPTY_TTL_SECONDS if not response else
+                   PARTIAL_TTL_SECONDS if completeness.startswith("PARTIAL_") else
+                   TTL_SECONDS.get(endpoint, 86400))
+            if (self.clock() - fetched).total_seconds() > ttl:
+                return None
+            self.cache_hits += 1
+            meta = {"path": str(path.resolve()), "sha256": sha_file(path),
+                    "endpoint": endpoint, "params": params,
+                    "fetched_at_utc": fetched.isoformat(), "completeness": completeness,
+                    "source": source}
+            self.used_cache_files[str(path.resolve())] = meta
+            self.ledger.append({"endpoint": endpoint, "parameters": params,
+                                "status": "LEGACY_CACHE_HIT", "legacy_source": source,
+                                "cache_path": str(path.resolve()), "cache_sha256": meta["sha256"],
+                                "fetched_at_utc": fetched.isoformat(), "completeness": completeness})
+            return ApiResult(endpoint, params, response, source, path, fetched.isoformat(), completeness, raw)
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            self.ledger.append({"endpoint": endpoint, "parameters": params,
+                                "status": "LEGACY_CACHE_REJECTED", "legacy_source": source,
+                                "cache_path": str(path.resolve()), "error": str(exc)})
+            return None
+
+    def _read_db_cache(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        query: str,
+        checked_paths: set[str],
+    ) -> ApiResult | None:
+        if self.db_path is None or not self.db_path.is_file():
+            return None
+        try:
+            from bet_engine.ledger.store import lookup_api_cache_entries
+
+            rows = lookup_api_cache_entries(self.db_path, endpoint, query)
+        except Exception:
+            return None
+        for row in rows:
+            fp = str(row.get("file_path") or "")
+            if not fp:
+                continue
+            path = Path(fp)
+            if not path.is_file():
+                continue
+            resolved = str(path.resolve())
+            checked_paths.add(resolved)
+            kind = str(row.get("source_kind") or "phase1")
+            if kind == "phase1":
+                res = self._read_cache_file(endpoint, params, path)
+            else:
+                res = self._read_legacy_candidate(endpoint, params, path, kind)
+            if res is not None:
+                self.db_cache_hits += 1
+                return res
+        return None
+
+    def _read_legacy_cache(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        *,
+        skip_paths: set[str] | None = None,
+    ) -> ApiResult | None:
         """Read, never rewrite, compatible generate_context/preselection caches."""
         data_cache = self.cache_dir.parent / "data" / "cache"
         _, query = normalized_params(params)
@@ -322,60 +436,28 @@ class Phase1ApiClient:
         for path, source in candidates:
             if not path.is_file():
                 continue
-            try:
-                document = json.loads(path.read_text(encoding="utf-8"))
-                context_fetched = None
-                if source == 'legacy_generate_context':
-                    from prematch_cache_record import unpack_record
-                    document, context_fetched = unpack_record(document)
-                if not isinstance(document, dict) or not isinstance(document.get("response"), list):
-                    raise ValueError("LEGACY_RESPONSE_NOT_LIST")
-                if source == "legacy_generate_context":
-                    if document.get("get") != endpoint or normalized_params(document.get("parameters") or {})[0] != params:
-                        raise ValueError("LEGACY_CACHE_IDENTITY_MISMATCH")
-                    if document.get("errors"):
-                        raise ValueError("LEGACY_API_ERRORS")
-                    raw = document
-                    fetched = context_fetched
-                else:
-                    raw = {"response": document["response"], "paging": {"current": 1, "total": 1}}
-                    fetched = parse_dt(document.get("retrieved_at_utc"))
-                    if fetched is None:
-                        raise ValueError("LEGACY_TIMESTAMP_INVALID")
-                if fetched > self.clock() + timedelta(seconds=10):
-                    raise ValueError("LEGACY_TIMESTAMP_FUTURE")
-                response = document["response"]
-                completeness = response_completeness(endpoint, response, raw)
-                ttl = (EMPTY_TTL_SECONDS if not response else
-                       PARTIAL_TTL_SECONDS if completeness.startswith("PARTIAL_") else
-                       TTL_SECONDS.get(endpoint, 86400))
-                if (self.clock() - fetched).total_seconds() > ttl:
-                    continue
-                self.cache_hits += 1
-                meta = {"path": str(path.resolve()), "sha256": sha_file(path),
-                        "endpoint": endpoint, "params": params,
-                        "fetched_at_utc": fetched.isoformat(), "completeness": completeness,
-                        "source": source}
-                self.used_cache_files[str(path.resolve())] = meta
-                self.ledger.append({"endpoint": endpoint, "parameters": params,
-                                    "status": "LEGACY_CACHE_HIT", "legacy_source": source,
-                                    "cache_path": str(path.resolve()), "cache_sha256": meta["sha256"],
-                                    "fetched_at_utc": fetched.isoformat(), "completeness": completeness})
-                return ApiResult(endpoint, params, response, source, path, fetched.isoformat(), completeness, raw)
-            except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-                self.ledger.append({"endpoint": endpoint, "parameters": params,
-                                    "status": "LEGACY_CACHE_REJECTED", "legacy_source": source,
-                                    "cache_path": str(path.resolve()), "error": str(exc)})
+            if skip_paths and str(path.resolve()) in skip_paths:
+                continue
+            result = self._read_legacy_candidate(endpoint, params, path, source)
+            if result is not None:
+                self._record_cache_in_db(path, source_kind=source)
+                return result
         return None
 
     def get(self, endpoint: str, **params: Any) -> ApiResult:
         if endpoint not in ENDPOINTS:
             raise ValueError(f"ENDPOINT_NOT_ALLOWED: {endpoint}")
         ordered, query = normalized_params(params)
-        cached = self._read_cache(endpoint, ordered)
+        checked_paths: set[str] = set()
+        db_hit = self._read_db_cache(endpoint, ordered, query, checked_paths)
+        if db_hit is not None:
+            return db_hit
+        cached = self._read_cache(endpoint, ordered, skip_paths=checked_paths)
         if cached is not None:
+            if cached.cache_path is not None:
+                self._record_cache_in_db(cached.cache_path, source_kind="phase1")
             return cached
-        legacy = self._read_legacy_cache(endpoint, ordered)
+        legacy = self._read_legacy_cache(endpoint, ordered, skip_paths=checked_paths)
         if legacy is not None:
             return legacy
         self.cache_misses += 1
@@ -444,6 +526,7 @@ class Phase1ApiClient:
                             "raw_payload": payload, "response": response}
                 path = self.path_for(endpoint, ordered)
                 path = immutable_cache_json(path, document)
+                self._record_cache_in_db(path, source_kind="phase1")
                 meta = {"path": str(path.resolve()), "sha256": sha_file(path), "endpoint": endpoint,
                         "params": ordered, "fetched_at_utc": acquired.isoformat(),
                         "completeness": completeness, "source": "api"}

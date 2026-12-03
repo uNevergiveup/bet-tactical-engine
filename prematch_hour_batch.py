@@ -27,6 +27,17 @@ FINAL_PRICE_AGE = 20
 KICKOFF_MATCH_TOLERANCE_MINUTES = 5
 BWIN_START_OBSERVATION_MAX_AGE_MINUTES = 180
 MAX_PREFINALISTS = 4
+# Bloqueos "blandos" (Paso 4, docs/PLAN_CORRECCION_FLUJO.md): calibración todavía no
+# acreditada o margen conservador insuficiente. Verificado contra el inventario real de los
+# dos lotes del 3-dic-2026 (Paso 0.e) y contra bet_engine/markets/staking_and_policy.py
+# líneas 580-642: NUNCA incluye fugas (leak_guard), divergencia (extrema o no verificable),
+# muestra insuficiente, cola extrema ni margen de casa excesivo -- esos son bloqueos
+# estructurales duros y jamás se tratan como exploratorios.
+EXPLORATORY_SOFT_BLOCKS = frozenset({"CALIBRACION_NO_ACREDITADA", "EV_CENTRAL_INSUFICIENTE"})
+EXPLORATORY_MAX_ODD = 4.20
+EXPLORATORY_MIN_EV = 0.05
+EXPLORATORY_MIN_SAMPLE_N = 8
+MAX_EXPLORATORY_CANDIDATES = 3
 
 
 def _window_bounds(run, steps):
@@ -664,6 +675,62 @@ def _build_auto_quant_shortlist(packet):
     return {"packet_id": packet["packet_id"], "candidates": chosen}
 
 
+def _build_exploratory_tier(packet):
+    """Nivel B exploratorio (Paso 4, docs/PLAN_CORRECCION_FLUJO.md): opciones NO autorizadas
+    cuyo único motivo de bloqueo es "blando" (`EXPLORATORY_SOFT_BLOCKS`) y que además muestran
+    señal cuantitativa suficiente (EV central y conservador positivos, cuota accionable,
+    muestra mínima). Es solo registro: nunca se envía a research/refresh/cierre, nunca genera
+    stake (`stake_pct` siempre 0.0) y nunca sustituye al Nivel A (`bet_authorized`). Resultado
+    determinista: mismo lote, mismo orden y mismos elegidos siempre.
+    """
+    pool = []
+    for fx in packet.get("fixtures") or []:
+        if fx.get("status") != "REVISABLE":
+            continue
+        fid = fx["fixture_id"]
+        for opt in fx.get("priced_and_linked_options") or []:
+            qp = opt.get("quant_policy") or {}
+            if qp.get("bet_authorized") or qp.get("leak_guard_blocked"):
+                continue
+            reasons = qp.get("blocking_reasons") or []
+            prefixes = {str(r).split("(", 1)[0] for r in reasons}
+            if not prefixes or not prefixes <= EXPLORATORY_SOFT_BLOCKS:
+                continue
+            ev = qp.get("ev_model")
+            ev_lo = qp.get("ev_conservative_low")
+            raw_n = qp.get("raw_sample_n")
+            eff_n = qp.get("effective_sample_n")
+            try:
+                odd = float(opt.get("odd"))
+            except (TypeError, ValueError):
+                continue
+            if (not isinstance(ev, (int, float)) or ev < EXPLORATORY_MIN_EV
+                    or not isinstance(ev_lo, (int, float)) or ev_lo <= 0.0
+                    or odd > EXPLORATORY_MAX_ODD
+                    or not isinstance(raw_n, (int, float)) or not isinstance(eff_n, (int, float))
+                    or min(raw_n, eff_n) < EXPLORATORY_MIN_SAMPLE_N):
+                continue
+            axis = str(qp.get("correlation_axis") or "OTHER")
+            pool.append((round(ev, 6), fid, str(opt["selection_id"]), axis, opt, qp))
+
+    pool.sort(key=lambda item: (-item[0], item[1], item[2]))
+    chosen = []
+    seen_axis = set()
+    for ev, fid, sid, axis, opt, qp in pool:
+        if (fid, axis) in seen_axis:
+            continue
+        seen_axis.add((fid, axis))
+        chosen.append({
+            "fixture_id": fid, "selection_id": sid, "market_family": opt.get("market_family"),
+            "canonical_key": opt.get("canonical_key"), "odd": opt.get("odd"),
+            "ev_model": qp.get("ev_model"), "ev_conservative_low": qp.get("ev_conservative_low"),
+            "correlation_axis": axis, "blocking_reasons": qp.get("blocking_reasons"),
+        })
+        if len(chosen) >= MAX_EXPLORATORY_CANDIDATES:
+            break
+    return {"packet_id": packet["packet_id"], "tier": "B", "stake_pct": 0.0, "candidates": chosen}
+
+
 def prepare(args, steps):
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
@@ -729,14 +796,17 @@ def prepare(args, steps):
     auto_shortlist_path = output / "prefinalistas_quant_auto.json"
     auto_shortlist = _build_auto_quant_shortlist(packet)
     steps._atomic_json(auto_shortlist_path, auto_shortlist)
-    from prematch_sheets_sync import sync_shortlist_to_sheets
-    sync_shortlist_to_sheets(
+    exploratory_path = output / "exploratorios_paper.json"
+    exploratory_tier = _build_exploratory_tier(packet)
+    steps._atomic_json(exploratory_path, exploratory_tier)
+    _ledger_sync_prepare(
+        run,
         packet,
         auto_shortlist.get("candidates") or [],
         auto_shortlist_path,
-        origin="PYTHON",
         root=root,
-        disabled=getattr(args, "no_sheets_sync", False),
+        now_utc=now.isoformat(),
+        exploratory_candidates=exploratory_tier.get("candidates") or [],
     )
     prompt = output / "encargo_analista_codex_argon.md"
     response = output / "prefinalistas.json"
@@ -791,6 +861,7 @@ def prepare(args, steps):
     print(f"  lote_evidencia_json: {evidence_path}")
     print(f"  sesgo_direccional_json: {bias_path}")
     print(f"  prefinalistas_quant_auto_json: {auto_shortlist_path}")
+    print(f"  exploratorios_paper_json: {exploratory_path} ({len(exploratory_tier['candidates'])} candidatos Nivel B)")
     print(f"  prompt_analista_cuotas: {prompt}")
     print(f"  prefinalistas_json: {response}")
     print(f"  archivo_instruccion_analista_cuotas: {instruction_file}")
@@ -801,14 +872,54 @@ def prepare(args, steps):
 
 
 def _read_shortlist(steps, run, slot, folder, path):
+    """Lee el shortlist de `--shortlist` (Paso 5, docs/PLAN_CORRECCION_FLUJO.md: el motor es el
+    selector por defecto, el LLM de Fase 1 solo puede filtrar, nunca añadir).
+
+    Si `prefinalistas.json` no existe o no tiene candidatos y el paquete tiene un
+    `prefinalistas_quant_auto.json` con candidatos, se usa ese (del motor) en su lugar, avisando
+    por consola. Si `prefinalistas.json` sí tiene candidatos y también existe el auto-shortlist,
+    solo se aceptan los `(fixture_id, selection_id)` que estén en el auto-shortlist del motor
+    (el LLM puede quitar o reordenar roles, nunca añadir uno que el motor no ofreció); un
+    candidato bien formado fuera de ese conjunto se descarta con advertencia explícita, pero un
+    candidato mal formado sigue fallando la validación de siempre (nunca se lo filtra en
+    silencio). Sin `prefinalistas_quant_auto.json` en el paquete (p.ej. paquetes sintéticos de
+    prueba), el comportamiento es exactamente el de antes de este paso.
+    """
     resolved = path.expanduser().resolve()
-    if not resolved.is_file():
+    auto_path = resolved.parent / "prefinalistas_quant_auto.json"
+    auto_keys = None
+    if auto_path.is_file():
+        try:
+            auto_doc = json.loads(auto_path.read_bytes().decode("utf-8-sig"))
+        except ValueError:
+            auto_doc = None
+        if isinstance(auto_doc, dict) and isinstance(auto_doc.get("candidates"), list):
+            auto_keys = {
+                (c.get("fixture_id"), c.get("selection_id"))
+                for c in auto_doc["candidates"] if isinstance(c, dict)
+            }
+
+    raw = resolved.read_bytes() if resolved.is_file() else None
+    if raw is not None:
+        try:
+            probe = json.loads(raw.decode("utf-8-sig"))
+        except ValueError:
+            probe = None
+        if isinstance(probe, dict) and not probe.get("candidates") and auto_keys:
+            print(f"[hour-batch] {resolved} sin candidatos; se usa el shortlist del motor "
+                  f"{auto_path} (Paso 5, selector por defecto).")
+            resolved, raw = auto_path, auto_path.read_bytes()
+    elif auto_keys:
+        print(f"[hour-batch] {resolved} no existe; se usa el shortlist del motor "
+              f"{auto_path} (Paso 5, selector por defecto).")
+        resolved, raw = auto_path, auto_path.read_bytes()
+
+    if raw is None or not resolved.is_file():
         kind = "DIRECTORY" if resolved.is_dir() else "MISSING"
         raise ValueError(
             f"HOUR_SHORTLIST_FILE_REQUIRED:{kind}:{resolved} "
             "(--shortlist debe apuntar al archivo prefinalistas.json, no al directorio del paquete)"
         )
-    raw = resolved.read_bytes()
     response = json.loads(raw.decode("utf-8-sig"))
     if not isinstance(response, dict) or set(response) != {"packet_id", "candidates"}:
         raise ValueError("INVALID_HOUR_SHORTLIST_SCHEMA")
@@ -821,6 +932,19 @@ def _read_shortlist(steps, run, slot, folder, path):
     candidates = response["candidates"]
     if not isinstance(candidates, list) or len(candidates) > MAX_PREFINALISTS:
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
+    if auto_keys and resolved != auto_path:
+        filtered = []
+        for item in candidates:
+            if (isinstance(item, dict) and isinstance(item.get("fixture_id"), int)
+                    and isinstance(item.get("selection_id"), str)):
+                key = (item["fixture_id"], item["selection_id"])
+                if key not in auto_keys:
+                    print(f"[hour-batch] candidato descartado del shortlist LLM: {key} no está "
+                          "en el shortlist del motor (Paso 5, el motor nunca deja que el LLM "
+                          "añada selecciones que no ofreció).")
+                    continue
+            filtered.append(item)
+        candidates = filtered
     offered = {(row["fixture_id"], option["selection_id"]): (row, option)
                for row in packet["fixtures"] if row["status"] == "REVISABLE"
                for option in row["priced_and_linked_options"]}
@@ -859,25 +983,16 @@ def _read_shortlist(steps, run, slot, folder, path):
     return packet_id, list(selected.values()), hashlib.sha256(raw).hexdigest()
 
 
-def _research_questions(row, candidates, mode):
+def _research_questions(row, candidates, mode="focused"):
     families = sorted({option["market_family"] for _, option in candidates})
-    questions = []
-    if mode == "deep":
-        questions.extend([
-            "Comprueba bajas, sanciones, dudas, regresos, entrenador actual y adaptación de la plantilla.",
-            "Revisa alineaciones publicadas o probables, variantes, rotaciones, roles y gestión de minutos.",
-            "Contrasta estrategias, necesidad según la tabla, descanso, viajes y partidos siguientes con fuentes fechadas.",
-            "Busca designación arbitral, clima o superficie si afectan los mercados candidatos.",
-        ])
-    elif mode == "focused":
-        questions.append("Prioriza bajas, sanciones y alineaciones (publicadas o probables) que cambien el rol, la exposición o el planteamiento de un candidato.")
-        if row.get("contradictions"):
-            questions.append("De las contradicciones del JSON, comprueba solo la que pueda cambiar más una tesis. Distingue evidencia y rumor.")
-        if any(family.startswith("CARDS_") for family in families):
-            referee = (row.get("football_context") or {}).get("referee")
-            questions.append(f"Comprueba el árbitro ({referee or 'sin designación acreditada en los insumos'}) y su relevancia para las tarjetas candidatas.")
-    else:
-        questions.append("Prioriza novedades de XI, bajas, roles, árbitro o contexto que cambien una condición concreta del candidato.")
+    questions = [
+        "Prioriza bajas, sanciones y alineaciones (publicadas o probables) que cambien el rol, la exposición o el planteamiento de un candidato."
+    ]
+    if row.get("contradictions"):
+        questions.append("De las contradicciones del JSON, comprueba solo la que pueda cambiar más una tesis. Distingue evidencia y rumor.")
+    if any(family.startswith("CARDS_") for family in families):
+        referee = (row.get("football_context") or {}).get("referee")
+        questions.append(f"Comprueba el árbitro ({referee or 'sin designación acreditada en los insumos'}) y su relevancia para las tarjetas candidatas.")
     if "ON_TARGET_COLLECTIVE" in families:
         questions.append(
             "Para tiros a portería, usa Opta/Stats Perform como proveedor de liquidación Bwin según la política aportada. "
@@ -934,13 +1049,12 @@ def research(args, steps):
     packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist)
     packet_root = folder / "packets" / packet_id
     packet = steps._read_json(packet_root / "lote.json")
-    from prematch_sheets_sync import sync_shortlist_to_sheets
-    sync_shortlist_to_sheets(
+    _ledger_sync_shortlist(
         packet,
         [item for item, _, _ in selections],
         args.shortlist,
         root=root,
-        disabled=getattr(args, "no_sheets_sync", False),
+        now_utc=now.isoformat(),
     )
     rows = {row["fixture_id"]: row for row in packet["fixtures"]}
     grouped = defaultdict(list)
@@ -957,28 +1071,17 @@ def research(args, steps):
             print(f"[hour-batch-research] {fid} CIERRE_OPERATIVO | KICKOFF_REACHED")
             continue
         eid = str(row["bwin_event_id"])
+        provider = "gemini"
+        research_mode = "focused"
         research_root = packet_root / "events" / str(fid) / "research"
         requests = research_root / "requests"
         responses = research_root / "responses"
-        prompt = requests / f"encargo_{args.provider}_{eid}_{args.research_mode}.md"
-        inventory = requests / f"insumos_{args.provider}_{eid}_{args.research_mode}.json"
-        response = responses / f"{args.provider}_{eid}_{args.research_mode}.md"
+        prompt = requests / f"encargo_{provider}_{eid}_{research_mode}.md"
+        inventory = requests / f"insumos_{provider}_{eid}_{research_mode}.json"
+        response = responses / f"{provider}_{eid}_{research_mode}.md"
         catalog = steps._read_json(Path(row["catalog"]))
-        families = {option["market_family"] for _, option in candidates}
         candidate_ids = {option["selection_id"] for _, option in candidates}
-        relevant_quotes = [entry for entry in catalog["entries"] if
-                           (entry["market_family"] in families if args.research_mode == "deep"
-                            else entry["selection_id"] in candidate_ids)]
-        previous_report = None
-        if args.research_mode == "update":
-            reports = [item for item in _research_reports(packet_root, root, row)
-                       if not Path(item["path"]).name.endswith("_update.md")]
-            prior = steps._evaluate_research_inbox(reports, row, now)["accepted"]
-            previous_report = max(
-                prior,
-                key=lambda item: item.get("generated_utc") or item.get("cutoff_utc") or "",
-                default=None,
-            )
+        relevant_quotes = [entry for entry in catalog["entries"] if entry["selection_id"] in candidate_ids]
         from bet_engine.context.closing_brief import audit_prefinalist_player_attributions
 
         audited_candidates = []
@@ -999,8 +1102,8 @@ def research(args, steps):
         payload = {
             "packet_id": packet_id,
             "generated_at_utc": now.isoformat(),
-            "research_mode": args.research_mode,
-            "provider": args.provider,
+            "research_mode": research_mode,
+            "provider": provider,
             "fixture": {key: row.get(key) for key in (
                 "fixture_id", "bwin_event_id", "home", "away", "kickoff_madrid", "kickoff_utc",
                 "football_context", "contradictions", "catalog_by_family", "all_markets_view_status",
@@ -1018,30 +1121,23 @@ def research(args, steps):
                     f"event_id: {eid}\n"
                     f"analysis_cutoff_utc: {now.isoformat()}\n"
                     f"generated_at_utc: {now.isoformat()}\n"
-                    f"provider: {args.provider}\n"
-                    f"research_mode: {args.research_mode}\n\n"
+                    f"provider: {provider}\n"
+                    f"research_mode: {research_mode}\n\n"
                     f"{RESEARCH_PLACEHOLDER}\n"
-                    "<!-- Pega debajo el texto o exportación de Google Docs/Gemini (conserva las cabeceras de arriba) -->\n"
+                    "<!-- Pega debajo el texto o exportación de Google Docs / Gemini Deep Research (conserva las cabeceras de arriba) -->\n"
                 )
         except FileExistsError:
             pass
-        questions = _research_questions(row, candidates, args.research_mode)
-        if args.research_mode == "focused":
-            scope = ("Usa una consulta normal o una búsqueda breve. Limita la búsqueda a una pregunta por candidato y hasta dos "
-                     "comprobaciones compartidas, preferentemente de los últimos 14 días, con hasta 4 fuentes primarias o medios locales. "
-                     "Revisa entrenador, estrategia, tabla, calendario o rumores solo si cambian la tesis. Devuelve hasta 6 hallazgos. "
-                     "Si falta una fuente fiable, registra el faltante y termina.")
-        elif args.research_mode == "deep":
-            scope = ("Usa Deep Research si hay tiempo. Prioriza las últimas 4 semanas y amplía solo para contrastar un cambio de régimen. "
-                     "Usa hasta 8 fuentes pertinentes. Evita recapitulaciones de estadísticas ya aportadas.")
-        elif previous_report:
-            scope = (f"Adjunta el informe anterior impreso por el CLI. Busca solo novedades desde su corte "
-                     f"{previous_report['cutoff_utc'] or previous_report['generated_utc']}, con hasta 3 fuentes. "
-                     "Registra únicamente cambios materiales o indica que no encontraste cambios.")
-        else:
-            scope = "Sin informe anterior acreditado, revisa solo novedades materiales de las últimas 24 horas y usa hasta 3 fuentes."
+        questions = _research_questions(row, candidates, research_mode)
+        scope = (
+            "Usa Gemini Deep Research en modo acotado (focused): limita la investigación a una pregunta por candidato "
+            "y hasta dos comprobaciones compartidas, preferentemente de los últimos 14 días, con hasta 4–6 fuentes "
+            "primarias o medios locales. Revisa entrenador, estrategia, tabla, calendario o rumores solo si cambian "
+            "una tesis. Evita recapitulaciones amplias de estadísticas ya aportadas; devuelve hasta 6 hallazgos y, "
+            "si falta una fuente fiable, registra el faltante y termina."
+        )
         lines = [
-            f"# Investigación {args.research_mode} · {row['home']} – {row['away']} · {args.provider}", "",
+            f"# Investigación {research_mode} · {row['home']} – {row['away']} · {provider} (Deep Research)", "",
             f"Fixture `{fid}` · Event ID `{eid}` · kickoff `{row['kickoff_madrid']}`.",
             f"Lee el archivo adjunto `{inventory.name}`. Analiza únicamente este evento y sus candidatos.",
             "La investigación externa es opcional y no decide BET/NO BET. Aporta hechos cualitativos, fuentes y contradicciones al cierre.",
@@ -1059,12 +1155,10 @@ def research(args, steps):
             "No emitas la decisión financiera final (BET/NO BET/stake).",
         ]
         _write_markdown(prompt, lines)
-        print(f"[hour-batch-research] {fid} {args.provider} {args.research_mode}")
+        print(f"[hour-batch-research] {fid} {provider} {research_mode}")
         print(f"  research_prompt: {prompt}")
         print(f"  research_input: {inventory}")
         print(f"  research_response: {response}")
-        if previous_report:
-            print(f"  research_previous_report: {previous_report['path']}")
         generated += 1
     return 0 if generated else 2
 
@@ -1828,15 +1922,14 @@ def refresh(args, steps):
                       "fixtures": results}
     steps._atomic_json(summary, cierre_payload)
     original = folder / "packets" / packet_id / "lote.json"
-    from prematch_sheets_sync import sync_shortlist_to_sheets
-    sync_shortlist_to_sheets(
+    _ledger_sync_refresh(
         steps._read_json(original),
         [item for item, _, _ in selections],
         shortlist_path,
         cierre_doc=cierre_payload,
         cierre_path=summary,
         root=root,
-        disabled=getattr(args, "no_sheets_sync", False),
+        now_utc=published.isoformat(),
     )
     generated_prompts = []
     for row in results:
@@ -2028,42 +2121,115 @@ def settle(args, steps):
 
     n_settled = sum(1 for s in settled if s["status"] == "SETTLED")
     n_unsupported = len(settled) - n_settled
+    _ledger_sync_settlement(settlement_path, root=root)
     print(f"[hour-batch-settle] {args.fixture_id} marcador={hg}-{ag} liquidadas={n_settled} no_soportadas={n_unsupported}")
     print(f"  liquidacion_json: {settlement_path}")
     return 0
 
 
-def sync_sheets(args, steps):
-    """Sincroniza manualmente los prefinalistas (Python y/o LLM) de un lote horario a Google Sheets."""
-    from prematch_sheets_sync import sync_packet_dir_to_sheets
-
-    now = steps._now_utc()
-    root, run, slot, folder = _scope(args, steps, now)
-    packets_root = folder / "packets"
-    shortlist_path = getattr(args, "shortlist", None)
-    packet_id = getattr(args, "packet_id", None)
-
-    if shortlist_path:
-        sp = Path(shortlist_path).expanduser().resolve()
-        packet_dir = sp.parent
-    elif packet_id:
-        packet_dir = packets_root / str(packet_id)
-    else:
-        candidates = sorted(
-            [p for p in packets_root.iterdir() if p.is_dir() and (p / "lote.json").is_file()]
-            if packets_root.is_dir() else [],
-            key=lambda p: (p / "lote.json").stat().st_mtime,
-            reverse=True,
+def _ledger_sync_prepare(run_dir, packet, candidates, shortlist_path, *, root=None, now_utc=None,
+                          exploratory_candidates=None):
+    """Sincroniza corrida, fixtures, capturas/cuotas Bwin y prefinalistas PYTHON (no bloqueante).
+    `exploratory_candidates` (Paso 4) marca esas filas con tier='B' en `observations`."""
+    try:
+        from bet_engine.ledger import store
+        from bet_engine.ledger.sync import (
+            ingest_lote_doc,
+            ingest_lote_observations,
+            ingest_run_metadata,
+            sync_shortlist_to_db,
         )
-        if not candidates:
-            raise ValueError(f"NO_HOUR_PACKETS_FOUND:{packets_root}")
-        packet_dir = candidates[0]
 
-    sync_packet_dir_to_sheets(
-        packet_dir,
-        shortlist_path=shortlist_path,
-        include_auto=not getattr(args, "llm_only", False),
-        include_llm=not getattr(args, "python_only", False),
-        root=root,
-    )
-    return 0
+        db_path = store.default_db_path(root)
+        if run_dir is not None:
+            ingest_run_metadata(run_dir, db_path)
+        lote_res = ingest_lote_doc(packet, db_path)
+        cand_res = sync_shortlist_to_db(
+            packet,
+            candidates,
+            shortlist_path,
+            db_path=db_path,
+            origin="PYTHON",
+            now_utc=now_utc,
+        )
+        tier_by_key = {
+            (c["fixture_id"], c["selection_id"]): "B" for c in (exploratory_candidates or [])
+        }
+        obs_res = ingest_lote_observations(packet, db_path, tier_by_key=tier_by_key)
+        print(
+            f"[ledger-db] prepare {db_path} | fixtures={lote_res['fixtures_upserted']} "
+            f"| quotes=+{lote_res['quotes_inserted']} "
+            f"| PYTHON +{cand_res['inserted']}/~{cand_res['updated']} "
+            f"| observations +{obs_res['inserted']}/~{obs_res['updated']}"
+        )
+    except Exception as exc:  # pragma: no cover - no debe bloquear la preparación horaria
+        print(f"[ledger-db] Aviso: no se pudo guardar prepare en SQLite ({exc})")
+
+
+def _ledger_sync_shortlist(packet, candidates, shortlist_path, *, origin=None, root=None, now_utc=None):
+    """Sincroniza candidatos prefinalistas en la base SQLite del proyecto (no bloqueante)."""
+    try:
+        from bet_engine.ledger.sync import sync_shortlist_to_db
+
+        res = sync_shortlist_to_db(
+            packet,
+            candidates,
+            shortlist_path,
+            root=root,
+            origin=origin,
+            now_utc=now_utc,
+        )
+        print(
+            f"[ledger-db] {res['origin']} {res['db_path']} "
+            f"(+{res['inserted']}/~{res['updated']})"
+        )
+    except Exception as exc:  # pragma: no cover - no debe bloquear el flujo horario
+        print(f"[ledger-db] Aviso: no se pudo guardar prefinalistas en SQLite ({exc})")
+
+
+def _ledger_sync_refresh(packet, candidates, shortlist_path, *, cierre_doc, cierre_path, root=None, now_utc=None):
+    """Sincroniza candidatos y observaciones de cierre.json en SQLite (no bloqueante)."""
+    try:
+        from bet_engine.ledger import store
+        from bet_engine.ledger.sync import ingest_cierre_file, sync_shortlist_to_db
+
+        db_path = store.default_db_path(root)
+        cand_res = sync_shortlist_to_db(
+            packet,
+            candidates,
+            shortlist_path,
+            db_path=db_path,
+            cierre_doc=cierre_doc,
+            now_utc=now_utc,
+        )
+        obs_res = ingest_cierre_file(cierre_path, db_path)
+        print(
+            f"[ledger-db] cierre {db_path} | candidatos +{cand_res['inserted']}/~{cand_res['updated']} "
+            f"| observaciones +{obs_res['inserted']}/~{obs_res['updated']}"
+        )
+    except Exception as exc:  # pragma: no cover - no debe bloquear el cierre horario
+        print(f"[ledger-db] Aviso: no se pudo guardar cierre en SQLite ({exc})")
+
+
+def _ledger_sync_settlement(settlement_path, *, root=None):
+    """Sincroniza liquidacion.json en SQLite (no bloqueante)."""
+    try:
+        from bet_engine.ledger import store
+        from bet_engine.ledger.paper_settlement import settle_paper_observations
+        from bet_engine.ledger.sync import ingest_settlement_file
+
+        db_path = store.default_db_path(root)
+        res = ingest_settlement_file(settlement_path, db_path)
+        print(
+            f"[ledger-db] liquidacion {db_path} | liquidadas={res['settled']} "
+            f"sin_cierre_previo={res['missing_in_ledger']}"
+        )
+        # El liquidacion.json recién escrito es, además, una fuente local más de marcador final
+        # para otras observaciones "paper" pendientes del mismo fixture (Paso 3).
+        paper_res = settle_paper_observations(db_path, outputs_root=root / "outputs" if root else None)
+        print(
+            f"[ledger-db] settle-paper {db_path} | liquidadas={paper_res['settled']} "
+            f"void={paper_res['void']} sin_marcador={paper_res['sin_marcador']}"
+        )
+    except Exception as exc:  # pragma: no cover - no debe bloquear la liquidación
+        print(f"[ledger-db] Aviso: no se pudo guardar liquidación en SQLite ({exc})")

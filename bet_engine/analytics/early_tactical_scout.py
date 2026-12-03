@@ -50,9 +50,9 @@ class EarlyScoutError(RuntimeError):
     """Error explícito de validación epistémica o temporal en EARLY_TACTICAL_SCOUT."""
 
 
-RESEARCH_PROVIDERS = ("gemini", "grok", "perplexity")
+RESEARCH_PROVIDERS = ("gemini",)
 RESEARCH_PLACEHOLDER = "<!-- PREMATCH: INFORME PENDIENTE -->"
-RESEARCH_WINDOWS = {"deep": (240, 360), "update": (15, 60)}
+RESEARCH_WINDOWS = {"deep": (240, 360)}
 
 
 def _canonical_source_url(value: str) -> str:
@@ -68,12 +68,11 @@ def build_research_handoff(*, identity, asof_utc, phase, questions, sources=None
     if kickoff is None or asof_utc.tzinfo is None:
         raise EarlyScoutError("RESEARCH_REQUIRES_AWARE_TIMESTAMPS")
     lead = (kickoff - asof_utc).total_seconds() / 60
-    if phase == "deep":
-        assigned = "gemini"
-    elif phase == "update" and provider in {"perplexity", "grok"}:
-        assigned = provider
-    else:
-        raise EarlyScoutError("RESEARCH_UPDATE_REQUIRES_ONE_PROVIDER")
+    if phase != "deep":
+        raise EarlyScoutError(f"RESEARCH_PHASE_UNSUPPORTED:{phase}")
+    if provider not in (None, "gemini"):
+        raise EarlyScoutError("RESEARCH_ONLY_GEMINI_SUPPORTED")
+    assigned = "gemini"
     minimum, maximum = RESEARCH_WINDOWS[phase]
     if not minimum <= lead <= maximum:
         raise EarlyScoutError(f"RESEARCH_OUTSIDE_WINDOW:{phase}:lead={lead:.2f}m:allowed={minimum}..{maximum}m")
@@ -122,12 +121,9 @@ def build_research_handoff(*, identity, asof_utc, phase, questions, sources=None
 
 
 def build_research_handoff_prompt(identity, handoff):
-    task = ("Investiga los mecanismos tácticos pendientes con ejemplos fechados y contraevidencia."
-            if handoff["phase"] == "deep" else
-            "Busca novedades relevantes desde las referencias previas. Si no hay referencias previas, informa del estado actual con fuentes fechadas.")
-    scope = ("Revisa todos estos ámbitos para ambos equipos, además de las preguntas específicas."
-             if handoff["phase"] == "deep" else
-             "Usa estos ámbitos para detectar cambios materiales. Prioriza las preguntas específicas y evita repetir antecedentes.")
+    task = ("Usa Gemini Deep Research en modo acotado (focused): investiga únicamente los mecanismos tácticos "
+            "prioritarios y las preguntas pendientes con ejemplos fechados y contraevidencia.")
+    scope = ("Enfoca la búsqueda en las preguntas específicas y los ámbitos materiales de ambos equipos, sin recapitulaciones amplias.")
     prior = []
     for source in handoff["source_registry"]:
         citations = [row for row in source["citations"] if row["status"] == "DECLARED_AVAILABLE_AT_CUTOFF"]
@@ -186,21 +182,15 @@ def fixture_research_context(identity, pre_match, tactical_fx, phase, provider):
                "local_standings": {side: (pre_match.get(f"{side}_evidence") or {}).get("standings")
                                    for side in ("home", "away")}}
     teams = f"{identity['home']} y {identity['away']}"
-    if phase == "deep":
-        questions = [
-            f"¿Qué secuencias fechadas explican o contradicen la señal de {s['metric']} de {s['team'] or teams} "
-            f"con producción {s['production']} y concesión rival {s['opponent_conceded']}? ¿Qué ajuste rival la invalidaría?"
-            for s in signals[:2]
-        ]
-    elif provider == "perplexity":
-        questions = [f"¿Qué novedades oficiales de convocatoria, sanciones o disponibilidad de {teams} alteran la muestra local? Indica cambio, fuente primaria y fecha."]
-    else:
-        focus = ", ".join(dict.fromkeys(s["metric"] for s in signals[:3])) or "las llegadas y la salida bajo presión"
-        questions = [f"¿Qué declaraciones o cambios de rol recientes de {teams} afectan a {focus}? Señala la respuesta probable del rival y una explicación alternativa."]
-    if contradictions and (phase == "deep" or provider == "grok"):
+    questions = [
+        f"¿Qué secuencias fechadas explican o contradicen la señal de {s['metric']} de {s['team'] or teams} "
+        f"con producción {s['production']} y concesión rival {s['opponent_conceded']}? ¿Qué ajuste rival la invalidaría?"
+        for s in signals[:2]
+    ]
+    if contradictions:
         questions.append(f"¿Qué evidencia contemporánea permite resolver esta contradicción registrada? {contradictions[0]}")
     gaps = [name for name, state in coverage.items() if state not in {"SUFFICIENT", "COVERED", "STRONG"}][:3]
-    if gaps and (phase == "deep" or provider == "perplexity"):
+    if gaps:
         questions.append(f"Para {', '.join(gaps)}, ¿qué evidencia primaria comparable de {teams} cubre la carencia y qué sigue indeterminado?")
     if not questions:
         questions.append(f"¿Qué antecedentes fechados de {teams} permiten contrastar entrenadores, esquemas y adaptación de plantilla en {identity.get('league')}? Indica un contraejemplo y qué no se pudo contrastar.")

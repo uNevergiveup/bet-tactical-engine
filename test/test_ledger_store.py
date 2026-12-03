@@ -82,6 +82,32 @@ class LedgerStoreTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 c.execute("INSERT INTO observations(fixture_id, selection_id) VALUES (1, 'S1')")
 
+    def test_shortlist_candidates_vista_y_readonly(self) -> None:
+        cand = {
+            "packet_id": "pkt1", "origin": "PYTHON", "fixture_id": 1, "selection_id": "S1",
+            "bwin_event_id": "E1", "kickoff_madrid": "2026-12-02T16:00:00+01:00",
+            "competition": "Premier League", "match_name": "Home vs Away",
+            "role": "prefinalist", "market_family": "GOALS_FT",
+            "market_header_literal": "Total goles", "selection_literal": "Más de 2.5",
+            "odd_initial": 2.0, "min_odd": 1.85, "ev_model": 0.08, "p_model": 0.54,
+            "requires_confirmed_xi": 0, "case_for": "Tesis", "lineup_condition": "Sin XI",
+            "created_at_utc": "t0", "updated_at_utc": "t0",
+        }
+        self.assertEqual(store.upsert_shortlist_candidate(self.db, cand), "inserted")
+        cand_upd = {**cand, "odd_close": 2.1, "cierre_status": "LISTO_REVISION_FINAL", "updated_at_utc": "t1"}
+        self.assertEqual(store.upsert_shortlist_candidate(self.db, cand_upd), "updated")
+        rows = store.fetch_shortlist_candidates(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["created_at_utc"], rows[0]["updated_at_utc"], rows[0]["odd_close"]), ("t0", "t1", 2.1))
+
+        store.upsert_observation(self.db, _row())
+        store.set_result(self.db, 1, "S1", result=1, settlement_status="SETTLED", settled_utc="t2")
+        cols, view_rows = store.query_readonly(self.db, "SELECT match_name, odd_open, result, pnl_1u FROM v_resultados_completos")
+        self.assertEqual(cols, ["match_name", "odd_open", "result", "pnl_1u"])
+        self.assertEqual(view_rows[0]["pnl_1u"], 1.0)
+        with self.assertRaisesRegex(ValueError, "READONLY_SQL_ONLY"):
+            store.query_readonly(self.db, "DELETE FROM observations")
+
 
 if __name__ == "__main__":
     unittest.main()

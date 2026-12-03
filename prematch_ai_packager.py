@@ -12,7 +12,7 @@ Uso::
 
     python3 prematch_ai_packager.py --event-id 7909230 \\
         --expediente outputs/matches/7909230 \\
-        --unavailable perplexity,deepseek
+        --unavailable deepseek
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 PACKAGE_VERSION = '1.0.0'
-PROVIDERS = ('grok', 'gemini', 'perplexity', 'argon', 'deepseek', 'codex')
+PROVIDERS = ('gemini', 'argon', 'deepseek', 'codex')
 HEAD_BYTES = 16 * 1024
 JSON_PARSE_LIMIT = 32 * 1024 * 1024
 SHA_RE = re.compile(r'[0-9a-fA-F]{64}')
@@ -51,7 +51,7 @@ NAME_PREFIXES = (
     'tendencias_equipos_', 'jugadores_historicos_', 'profundidad_historica_',
     'analisis_integral_', 'analisis_', 'auditoria_calidad_', 'auditoria_adquisicion_',
     'auditoria_', 'cobertura_', 'codex_', 'copiar_', 'prompt_', 'fusion_',
-    'perplexity_', 'deepseek_', 'gemini_', 'argon_', 'grok_',
+    'deepseek_', 'gemini_', 'argon_',
 )
 FAMILY_BY_PREFIX = (
     ('research_profiles_', 'perfil_tactico_evento'),
@@ -82,15 +82,11 @@ FAMILY_BY_PREFIX = (
     ('copiar_', 'prompt_existente'),
     ('prompt_', 'prompt_existente'),
     ('fusion_', 'resultado_ia'),
-    ('perplexity_', 'resultado_ia'),
     ('deepseek_', 'resultado_ia'),
     ('gemini_', 'resultado_ia'),
     ('argon_', 'resultado_ia'),
-    ('grok_', 'resultado_ia'),
 )
 PROVIDER_FAMILIES = {
-    'grok': frozenset({'identidad'}),
-    'perplexity': frozenset({'identidad'}),
     'gemini': frozenset({'identidad', 'contexto_api', 'mapa_tactico', 'perfil_tactico', 'perfil_tactico_evento'}),
     'deepseek': frozenset({'identidad', 'estadisticas', 'mapa_tactico', 'perfil_tactico', 'perfil_tactico_evento'}),
     'argon': frozenset({'identidad', 'resultado_ia'}),
@@ -99,32 +95,19 @@ PROVIDER_FAMILIES = {
         'motor', 'mapa_tactico', 'analisis', 'orden_codex', 'estadisticas', 'perfil_tactico_evento',
     }),
 }
-ARGON_INPUTS = frozenset({'grok', 'gemini', 'perplexity'})
+ARGON_INPUTS = frozenset({'gemini'})
 EXCLUSION_TEXT = {
-    'grok': 'No adjuntes cuotas, el contexto API ni snapshots de archives/ o selection/.',
-    'perplexity': 'No adjuntes cuotas, el contexto API ni snapshots históricos.',
     'gemini': 'No adjuntes cuotas ni snapshots históricos. El contexto se adjunta por ruta, sin pegarlo.',
     'deepseek': 'No adjuntes cuotas. Si falta una estadística, declara el archivo ausente y no inventes cifras.',
     'argon': 'No adjuntes cuotas. No rellenes informes de otras IA que aún no existan.',
     'codex': 'No adjuntes snapshots históricos como si fueran la captura vigente.',
 }
 TASK_TEXT = {
-    'grok': (
-        'Tarea Grok: actualidad PREMATCH verificable de ambos clubes. Revisa canales oficiales, '
-        'prensa fechada, convocatoria, bajas, XI oficial o probable, declaraciones, árbitro y '
-        'meteorología horaria en el estadio. Separa hecho, inferencia y dato no verificado. '
-        'Excluye lo publicado después del kickoff.'
-    ),
     'gemini': (
-        'Tarea Gemini: scouting táctico PREMATCH con las fuentes locales adjuntas y la '
-        'investigación que tus instrucciones permanentes ya definen. No conviertas una formación '
+        'Tarea Gemini Deep Research (focused): scouting táctico PREMATCH acotado con las fuentes locales '
+        'adjuntas y la investigación que tus instrucciones permanentes ya definen. No conviertas una formación '
         'nominal en una conducta demostrada. Formula mecanismos contrapuestos y cita la ruta del '
         'archivo del que sale cada cifra.'
-    ),
-    'perplexity': (
-        'Tarea Perplexity: recolección de prensa PREMATCH, comunicados y crónicas fechadas de '
-        'ambos equipos. No interpretes precios. Entrega fuentes con fecha de publicación y '
-        'separa lo que no pudiste abrir.'
     ),
     'argon': (
         'Tarea Argon: audita los informes independientes ya escritos y no completes sus huecos. '
@@ -145,9 +128,7 @@ TASK_TEXT = {
     ),
 }
 OUTPUT_NAMES = {
-    'grok': 'grok_{event_id}.md',
     'gemini': 'gemini_{event_id}.md',
-    'perplexity': 'perplexity_{event_id}.md',
     'argon': 'fusion_{event_id}.md',
     'deepseek': 'deepseek_{event_id}.md',
     'codex': 'analisis_{event_id}.md',
@@ -278,9 +259,7 @@ def expected_paths(event_id: str) -> list[tuple[str, str]]:
         ('analisis', f'analysis/analisis_{event}.md'),
         ('orden_codex', f'CODEX_{event}.md'),
         ('gemini', f'research/external/gemini_{event}.md'),
-        ('grok', f'research/external/grok_{event}.md'),
         ('fusion', f'research/external/fusion_{event}.md'),
-        ('perplexity', f'research/external/perplexity_{event}.md'),
         ('rendimiento_profundo', f'analysis/deep_v1042/rendimiento_profundo_{event}.json'),
         ('contexto_ampliado', f'analysis/deep_v1042/contexto_ampliado_{event}.json'),
     ]
@@ -293,8 +272,6 @@ def provider_hints(event_id: str) -> dict[str, list[str]]:
         if not rel.startswith('research/external/')
     ]
     return {
-        'grok': ['inputs/match_identity.json'],
-        'perplexity': ['inputs/match_identity.json'],
         'gemini': [
             'inputs/match_identity.json',
             f'inputs/match_engine_{event}.txt',
@@ -309,9 +286,7 @@ def provider_hints(event_id: str) -> dict[str, list[str]]:
         ],
         'argon': [
             'inputs/match_identity.json',
-            f'research/external/grok_{event}.md',
             f'research/external/gemini_{event}.md',
-            f'research/external/perplexity_{event}.md',
         ],
         'codex': codex,
     }
@@ -1262,7 +1237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--expediente', type=Path, required=True, help='Carpeta del evento, normalmente outputs/matches/<EVENT_ID>')
     parser.add_argument('--project-root', type=Path, help='Raíz con AGENTS.md e instructions/. Por defecto se infiere.')
     parser.add_argument('--output-dir', type=Path, help='Solo dentro de <expediente>/ai_packages. Por defecto esa carpeta.')
-    parser.add_argument('--unavailable', default='', help='IA separadas por comas que no se preparan: grok,gemini,perplexity,argon,deepseek,codex')
+    parser.add_argument('--unavailable', default='', help='IA separadas por comas que no se preparan: gemini,argon,deepseek,codex')
     args = parser.parse_args(argv)
     try:
         result = package_event(

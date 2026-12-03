@@ -702,6 +702,66 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": ""
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 199,
+      "country": "Greece",
+      "names": ["Cup"],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior club cup; frozen API fixture 1635513 in 2026-12-02 discovery"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 121,
+      "country": "Denmark",
+      "names": ["DBU Pokalen"],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior club cup; frozen API fixture 1648051 in 2026-12-02 discovery"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 209,
+      "country": "Switzerland",
+      "names": ["Schweizer Cup"],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior club cup; frozen API fixture 1646670 in 2026-12-02 discovery"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 917,
+      "country": "Ecuador",
+      "names": ["Copa Ecuador"],
+      "gender": "M",
+      "season": 2025,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior club cup; frozen API fixture 1649538 in 2026-12-02 discovery"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 130,
+      "country": "Argentina",
+      "names": ["Copa Argentina"],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed senior club cup; frozen API fixture 1650306 in 2026-12-02 discovery"
     }
   ]
 }

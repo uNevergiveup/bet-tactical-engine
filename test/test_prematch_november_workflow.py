@@ -103,51 +103,46 @@ class NovemberWorkflowTests(TestCase):
     def test_reports_zero_one_several_and_rerun_preserves_evidence(self):
         self.cli("select-fixture")
         inbox = self.dossier / "research"
-        grok = inbox / "grok_7912617.md"
-        perplexity = inbox / "perplexity_7912617.md"
         gemini = inbox / "gemini_7912617.md"
         marker = gemini.read_bytes()
-        perplexity.write_text("")
         self.cli("reasoning-package")
         original_package = self.dossier / "codex_reasoning_package.json"
         saved = original_package.read_bytes()
         none = steps._read_json(original_package)["external_reports"]
-        self.assertEqual((len(none["accepted"]), len(none["ignored"]), len(none["rejected"])), (0, 3, 0))
+        self.assertEqual((len(none["accepted"]), len(none["ignored"]), len(none["rejected"])), (0, 1, 0))
 
         report_header = "fixture_id: 1649495\nevent_id: 7912617\ngenerated_at_utc: 2026-11-21T22:11:00Z\n"
-        grok.write_text(report_header + "\n| John Smith | OUT | [Club](https://club.example/news?utm_source=grok) |\n")
+        gemini.write_text(report_header + "\n| John Smith | OUT | [Club](https://club.example/news?utm_source=gemini) |\n")
         self.cli("select-fixture")
-        self.assertEqual(perplexity.read_text(), "")
-        self.assertEqual(gemini.read_bytes(), marker)
-        self.assertIn("John Smith", grok.read_text())
+        self.assertIn("John Smith", gemini.read_text())
         self.cli("early-scout")
         scout = self.dossier / "early_scout/early_scout_input_7912617.json"
         single = steps._read_json(scout)["external_reports"]
-        self.assertEqual([item["source"] for item in single["accepted"]], ["grok"])
+        self.assertEqual([item["source"] for item in single["accepted"]], ["gemini"])
 
-        perplexity.write_text(report_header + "\n| John Smith | Disponible | [Club](https://club.example/news#top) |\n")
-        gemini.write_text(report_header.replace("7912617", "7901187") + "\nHallazgos sobre el encuentro.\n")
-        self.cli("reasoning-package")
-        revision = next(self.dossier.glob("revisions/*/codex_reasoning_package.json"))
-        multiple = steps._read_json(revision)["external_reports"]
-        self.assertEqual([item["source"] for item in multiple["accepted"]], ["grok", "perplexity"])
-        self.assertEqual(multiple["rejected"][0]["source"], "gemini")
+        extra_ok = inbox / "nota_club_7912617.md"
+        extra_ok.write_text(report_header + "\n| John Smith | Disponible | [Club](https://club.example/news#top) |\n")
+        extra_bad = inbox / "nota_ajena.md"
+        extra_bad.write_text(report_header.replace("7912617", "7901187") + "\nHallazgos sobre el encuentro.\n")
+        self.cli("early-scout", "--external-report", str(extra_ok), "--external-report", str(extra_bad))
+        revision_scout = next(self.dossier.glob("early_scout/revisions/*/early_scout_input_7912617.json"))
+        multiple = steps._read_json(revision_scout)["external_reports"]
+        self.assertEqual([item["source"] for item in multiple["accepted"]], ["gemini", "nota_club_7912617"])
+        self.assertEqual(multiple["rejected"][0]["source"], "nota_ajena")
         self.assertEqual(multiple["repeated_sources"][0]["independent_corroborations"], 1)
         self.assertEqual(len(multiple["contradictions"]), 1)
         self.assertEqual(original_package.read_bytes(), saved)
+        self.assertNotEqual(marker, gemini.read_bytes())
 
     def test_provider_requests_include_fixture_evidence_and_preserve_inbox(self):
         self.cli("early-scout", "--research-phase", "deep", asof="2026-11-21T19:00:00+01:00")
-        self.cli("early-scout", "--research-phase", "update", "--research-provider", "grok")
         inbox = self.dossier / "research"
         deep = next(inbox.glob("requests/deep_gemini_*/encargo_gemini_*.md"))
-        update = next(inbox.glob("requests/update_grok_*/encargo_grok_*.md"))
         self.assertIn("producción", deep.read_text())
         self.assertIn("7.1", deep.read_text())
-        self.assertIn("Caída de remates", update.read_text())
-        self.assertIn("corners", update.read_text())
-        self.assertIn("RESEARCH_UPDATE_REQUIRES_ONE_PROVIDER",
-                      self.cli("early-scout", "--research-phase", "update", code=2))
+        self.assertIn("Gemini Deep Research", deep.read_text())
+        with self.assertRaises(SystemExit):
+            self.cli("early-scout", "--research-phase", "update")
 
     def test_manifest_resolves_real_snapshot(self):
         actual_run = original(MORNING)

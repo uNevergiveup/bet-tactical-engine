@@ -1,12 +1,19 @@
-"""CLI del ledger: ingesta de cierre.json (y, más adelante, liquidaciones e informes).
+"""CLI del ledger SQLite (Capa 1): ingesta automática/masiva de `outputs/`, consultas SQL
+de solo lectura e informes estadísticos.
 
-Uso: .venv/bin/python tools/ledger_cli.py {ingest-cierre|ingest-settlement} ... [--db RUTA]
+Uso:
+  .venv/bin/python tools/ledger_cli.py ingest-all [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-run [--eval-dir RUTA] [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-cierre --cierre-json RUTA/cierre.json [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-settlement --liquidacion-json RUTA/liquidacion.json [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-shortlist --lote-json RUTA/lote.json --shortlist RUTA/prefinalistas.json [--cierre-json RUTA] [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py query [--sql "SELECT ..."] [--view v_resultados_completos] [--limit 25] [--format table|json] [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py report [--db RUTA] [--min-n 30] [--tier A|B|C] [--since YYYY-MM-DD] [--only-settled]
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -16,145 +23,255 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import metrics, store  # noqa: E402
+from bet_engine.ledger import cache_sync, metrics, paper_settlement, store, sync  # noqa: E402
 
-
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+_QUERY_VIEWS = (
+    "v_resultados_completos",
+    "v_partidos_resumen",
+    "v_api_cache_resumen",
+    "runs",
+    "fixtures",
+    "bwin_snapshots",
+    "bwin_quotes",
+    "lineups",
+    "lineup_players",
+    "research_reports",
+    "llm_decisions",
+    "shortlist_candidates",
+    "observations",
+    "api_cache_index",
+    "api_fixture_stats",
+    "api_player_stats",
+)
 
 
 def ingest_cierre(cierre_path: Path | str, db_path: Path | str) -> dict[str, int]:
-    """Ingiere todas las comparaciones de un cierre.json en el ledger. Devuelve contadores."""
-    cierre_path = Path(cierre_path)
-    doc = json.loads(cierre_path.read_text(encoding="utf-8"))
-    sha = _sha256_file(cierre_path)
-    evaluated = doc.get("evaluated_at_utc")
-    counters = {"inserted": 0, "updated": 0, "skipped_no_selection_id": 0, "skipped_bad_odd": 0}
-    for fx in doc.get("fixtures") or []:
-        ticket = fx.get("execution_ticket") or {}
-        alloc_by_id = {a.get("selection_id"): a for a in ticket.get("allocations") or [] if a.get("selection_id")}
-        for c in fx.get("comparisons") or []:
-            sid = c.get("selection_id")
-            if not sid:
-                counters["skipped_no_selection_id"] += 1
-                continue
-            try:
-                odd = float(c["odd"])
-            except (KeyError, TypeError, ValueError):
-                counters["skipped_bad_odd"] += 1
-                continue
-            qd = c.get("quant_decision") or {}
-            p_fair = qd.get("p_market_fair")
-            row: dict[str, Any] = {
-                "fixture_id": fx.get("fixture_id"),
-                "selection_id": sid,
-                "bwin_event_id": fx.get("bwin_event_id"),
-                "league_id": fx.get("league_id"),
-                "kickoff_utc": fx.get("kickoff_utc"),
-                "market_family": c.get("market_family"),
-                "canonical_key": c.get("canonical_key"),
-                "market_header_literal": c.get("market_header_literal"),
-                "selection_literal": c.get("selection_literal"),
-                "odd_open": odd,
-                "odd_open_utc": evaluated,
-                "odd_last": odd,
-                "odd_last_utc": evaluated,
-                "p_model_raw": qd.get("p_model_raw", qd.get("p_model")),
-                "p_model_eff": qd.get("p_model"),
-                "p_market_fair_open": p_fair,
-                "p_market_fair_last": p_fair,
-                "p_shadow_local_bias": c.get("p_shadow_local_bias"),
-                "ev_model": qd.get("ev_model"),
-                "evaluation_lane": qd.get("evaluation_lane"),
-                "bet_authorized": 1 if qd.get("bet_authorized") else 0,
-                "stake_pct": (alloc_by_id.get(sid) or {}).get("stake_pct_bank", 0.0),
-                "source_cierre_sha256": sha,
-            }
-            counters[store.upsert_observation(db_path, row)] += 1
-    return counters
-
-
-def _map_outcome(sel: dict[str, Any]) -> tuple[int | None, str]:
-    """Mapea un registro de `settle_selection_record` (claves `status` y `outcome`) a
-    (result, settlement_status): ganada=1, perdida=0, PUSH=None/VOID, NOT_SUPPORTED=None."""
-    if sel.get("status") != "SETTLED":
-        return None, "NOT_SUPPORTED"
-    outcome = sel.get("outcome")
-    if outcome is True:
-        return 1, "SETTLED"
-    if outcome is False:
-        return 0, "SETTLED"
-    return None, "VOID"
+    """Ingiere todas las comparaciones y tablas asociadas de un cierre.json."""
+    res = sync.ingest_cierre_file(cierre_path, db_path)
+    return {k: res[k] for k in ("inserted", "updated", "skipped_no_selection_id", "skipped_bad_odd")}
 
 
 def ingest_settlement(liquidacion_path: Path | str, db_path: Path | str) -> dict[str, int]:
     """Ingiere un liquidacion.json (esquema 1.1-hour-batch-settlement) en el ledger."""
-    doc = json.loads(Path(liquidacion_path).read_text(encoding="utf-8"))
-    fixture_id = doc.get("fixture_id")
-    settled_utc = doc.get("settled_at_utc")
-    llm = doc.get("llm_decision") or {}
-    block = llm.get("decision_block") if llm.get("status") == "OK" else None
-    block = block or {}
-    counters = {"settled": 0, "missing_in_ledger": 0, "skipped_no_selection_id": 0}
-    for sel in doc.get("selections") or []:
-        sid = sel.get("selection_id")
-        if not sid:
-            counters["skipped_no_selection_id"] += 1
-            continue
-        result, status = _map_outcome(sel)
-        kwargs: dict[str, Any] = {}
-        if block and block.get("selection_id") == sid:
-            kwargs = {
-                "llm_decision": block.get("decision"),
-                "llm_stake_pct": block.get("stake_pct"),
-                "llm_ratifies": block.get("ratifies_quant_decision"),
-            }
-        ok = store.set_result(db_path, fixture_id, sid, result=result, settlement_status=status,
-                              settled_utc=settled_utc, **kwargs)
-        counters["settled" if ok else "missing_in_ledger"] += 1
-    return counters
+    return sync.ingest_settlement_file(liquidacion_path, db_path)
 
 
-def build_report(db_path: Path | str, *, min_n: int = 30) -> dict[str, Any]:
-    """Informe modelo vs mercado, CLV y ROI, por `market_family` y total."""
-    rows = store.fetch_rows(db_path)
+def ingest_lote_observations(lote_path: Path | str, db_path: Path | str) -> dict[str, int]:
+    """Registra en `observations` todas las opciones de un `lote.json` (Paso 2,
+    docs/PLAN_CORRECCION_FLUJO.md), sin pisar filas ya liquidadas por un cierre."""
+    packet = json.loads(Path(lote_path).read_text(encoding="utf-8"))
+    return sync.ingest_lote_observations(packet, db_path)
+
+
+def settle_paper(db_path: Path | str, *, now_utc: str | None = None) -> dict[str, int]:
+    """Liquida (solo lectura, sin red) las observaciones pendientes con marcador ya conocido
+    localmente (Paso 3, docs/PLAN_CORRECCION_FLUJO.md)."""
+    return paper_settlement.settle_paper_observations(db_path, now_utc=now_utc)
+
+
+def ingest_shortlist(
+    lote_path: Path | str,
+    shortlist_path: Path | str,
+    db_path: Path | str,
+    *,
+    cierre_path: Path | str | None = None,
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Ingiere `prefinalistas.json` o `prefinalistas_quant_auto.json` en `shortlist_candidates`."""
+    packet = json.loads(Path(lote_path).read_text(encoding="utf-8"))
+    shortlist_doc = json.loads(Path(shortlist_path).read_text(encoding="utf-8"))
+    candidates = shortlist_doc.get("candidates") or []
+    cierre_doc = json.loads(Path(cierre_path).read_text(encoding="utf-8")) if cierre_path else None
+    sync.ingest_lote_doc(packet, db_path)
+    return sync.sync_shortlist_to_db(
+        packet,
+        candidates,
+        shortlist_path,
+        db_path=db_path,
+        origin=origin,
+        cierre_doc=cierre_doc,
+    )
+
+
+def ingest_run(
+    scan_root: Path | str,
+    db_path: Path | str,
+    *,
+    matches_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Recorre una corrida (`--eval-dir`) o `outputs/discovery` e ingiere todas las tablas de Capa 1."""
+    return sync.ingest_all_outputs(scan_root, db_path, matches_root=matches_root)
+
+
+def build_report(
+    db_path: Path | str,
+    *,
+    min_n: int = 30,
+    tier: str | None = None,
+    since: str | None = None,
+    only_settled: bool = False,
+) -> dict[str, Any]:
+    """Informe modelo vs mercado, CLV y ROI, por `market_family` y total.
+
+    Filtros opcionales (Paso 7 de docs/PLAN_CORRECCION_FLUJO.md): `tier` (A|B|C), `since`
+    (fecha ISO `kickoff_utc >= since`) y `only_settled` (solo filas con `result` 0/1).
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+    if tier:
+        clauses.append("tier = ?")
+        params.append(tier)
+    if since:
+        clauses.append("kickoff_utc >= ?")
+        params.append(since)
+    if only_settled:
+        clauses.append("result IS NOT NULL")
+    rows = store.fetch_rows(db_path, " AND ".join(clauses), tuple(params))
     by_family: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         by_family.setdefault(r.get("market_family") or "DESCONOCIDA", []).append(r)
     return {
         "schema_version": store.SCHEMA_VERSION,
         "min_n": min_n,
+        "filtros": {"tier": tier, "since": since, "only_settled": only_settled},
         "total": metrics.summarize(rows, min_n=min_n),
         "by_market_family": {fam: metrics.summarize(rs, min_n=min_n) for fam, rs in sorted(by_family.items())},
+        "progreso_acreditacion": metrics.accreditation_progress(rows),
+        "llm": metrics.llm_value_added(rows, min_n=min_n),
     }
 
 
+def _format_table(cols: list[str], rows: list[dict[str, Any]]) -> str:
+    if not cols:
+        return "(sin columnas)"
+    if not rows:
+        return f"({' | '.join(cols)}) -> 0 filas"
+    widths = {c: len(c) for c in cols}
+    rendered: list[dict[str, str]] = []
+    for row in rows:
+        item = {}
+        for c in cols:
+            val = "" if row.get(c) is None else str(row.get(c))
+            if len(val) > 48:
+                val = val[:45] + "..."
+            item[c] = val
+            widths[c] = max(widths[c], len(val))
+        rendered.append(item)
+    header = " | ".join(c.ljust(widths[c]) for c in cols)
+    sep = "-+-".join("-" * widths[c] for c in cols)
+    body = [" | ".join(item[c].ljust(widths[c]) for c in cols) for item in rendered]
+    return "\n".join([header, sep, *body])
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ledger de selecciones (modelo vs mercado)")
+    parser = argparse.ArgumentParser(description="Ledger SQLite del proyecto (Capa 1 completa)")
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("ingest-cierre", help="Ingiere un cierre.json")
+
+    ia = sub.add_parser("ingest-all", help="Migra todas las corridas de outputs/discovery y lineups de outputs/matches")
+    ia.add_argument("--outputs-root", type=Path, default=None, help="Por defecto <raíz>/outputs")
+    ia.add_argument("--with-cache", action="store_true", help="Indexar también las cachés API-Football (Capa 2)")
+    ia.add_argument("--db", type=Path, default=None)
+
+    ic = sub.add_parser("ingest-cache", help="Indexa cachés API-Football y extrae stats de partidos y jugadores (Capa 2)")
+    ic.add_argument("--outputs-root", type=Path, default=None, help="Por defecto <raíz>/outputs")
+    ic.add_argument("--db", type=Path, default=None)
+
+    ir = sub.add_parser("ingest-run", help="Importa en bloque una corrida (--eval-dir) o outputs/discovery")
+    ir.add_argument("--eval-dir", type=Path, default=None, help="Por defecto recorre outputs/discovery")
+    ir.add_argument("--db", type=Path, default=None)
+
+    p = sub.add_parser("ingest-cierre", help="Ingiere un cierre.json y artefactos asociados")
     p.add_argument("--cierre-json", type=Path, required=True)
     p.add_argument("--db", type=Path, default=None)
+
     q = sub.add_parser("ingest-settlement", help="Ingiere un liquidacion.json")
     q.add_argument("--liquidacion-json", type=Path, required=True)
     q.add_argument("--db", type=Path, default=None)
+
+    lo = sub.add_parser("ingest-lote-observations",
+                        help="Registra en observations todas las opciones de un lote.json (Paso 2)")
+    lo.add_argument("--lote-json", type=Path, required=True)
+    lo.add_argument("--db", type=Path, default=None)
+
+    sp = sub.add_parser("settle-paper",
+                        help="Liquida (solo lectura, sin red) observaciones con marcador local ya conocido (Paso 3)")
+    sp.add_argument("--now-utc", default=None)
+    sp.add_argument("--db", type=Path, default=None)
+
+    s = sub.add_parser("ingest-shortlist", help="Ingiere prefinalistas*.json en shortlist_candidates")
+    s.add_argument("--lote-json", type=Path, required=True)
+    s.add_argument("--shortlist", type=Path, required=True)
+    s.add_argument("--cierre-json", type=Path, default=None)
+    s.add_argument("--origin", choices=("PYTHON", "LLM"), default=None)
+    s.add_argument("--db", type=Path, default=None)
+
+    qry = sub.add_parser("query", help="Ejecuta una consulta SQL de solo lectura sobre el ledger SQLite")
+    qry.add_argument("--sql", help="Consulta SELECT/WITH/PRAGMA personalizada")
+    qry.add_argument("--view", choices=_QUERY_VIEWS, default="v_resultados_completos",
+                     help="Vista o tabla a consultar si omites --sql")
+    qry.add_argument("--limit", type=int, default=25)
+    qry.add_argument("--format", choices=("table", "json"), default="table")
+    qry.add_argument("--db", type=Path, default=None)
+
     r = sub.add_parser("report", help="Informe modelo vs mercado, CLV y ROI")
     r.add_argument("--db", type=Path, default=None)
     r.add_argument("--min-n", type=int, default=30)
+    r.add_argument("--tier", choices=("A", "B", "C"), default=None)
+    r.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
+    r.add_argument("--only-settled", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     db = args.db if args.db is not None else store.default_db_path()
+    if args.command == "ingest-all":
+        out_root = args.outputs_root if args.outputs_root is not None else (_ROOT / "outputs")
+        res = ingest_run(out_root / "discovery", db, matches_root=out_root / "matches")
+        if getattr(args, "with_cache", False):
+            res["api_cache"] = cache_sync.ingest_api_caches(out_root, db)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "ingest-cache":
+        out_root = args.outputs_root if args.outputs_root is not None else (_ROOT / "outputs")
+        print(json.dumps(cache_sync.ingest_api_caches(out_root, db), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "ingest-run":
+        target = args.eval_dir if args.eval_dir is not None else (_ROOT / "outputs" / "discovery")
+        matches = None if args.eval_dir is not None else (_ROOT / "outputs" / "matches")
+        print(json.dumps(ingest_run(target, db, matches_root=matches), ensure_ascii=False, indent=2))
+        return 0
     if args.command == "ingest-cierre":
         print(json.dumps(ingest_cierre(args.cierre_json, db), ensure_ascii=False))
         return 0
     if args.command == "ingest-settlement":
         print(json.dumps(ingest_settlement(args.liquidacion_json, db), ensure_ascii=False))
         return 0
+    if args.command == "ingest-lote-observations":
+        print(json.dumps(ingest_lote_observations(args.lote_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "settle-paper":
+        print(json.dumps(settle_paper(db, now_utc=args.now_utc), ensure_ascii=False))
+        return 0
+    if args.command == "ingest-shortlist":
+        print(json.dumps(
+            ingest_shortlist(args.lote_json, args.shortlist, db, cierre_path=args.cierre_json, origin=args.origin),
+            ensure_ascii=False,
+        ))
+        return 0
+    if args.command == "query":
+        sql = args.sql or f"SELECT * FROM {args.view} LIMIT {int(args.limit)}"
+        cols, rows = store.query_readonly(db, sql)
+        if args.format == "json":
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            print(_format_table(cols, rows))
+        return 0
     if args.command == "report":
-        print(json.dumps(build_report(db, min_n=args.min_n), ensure_ascii=False, indent=2))
+        report = build_report(
+            db, min_n=args.min_n, tier=args.tier, since=args.since, only_settled=args.only_settled
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     return 2
 

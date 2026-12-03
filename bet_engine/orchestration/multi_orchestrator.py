@@ -1095,8 +1095,7 @@ def _default_shadow_evaluator(
 def _load_research_text(event_dir: Path) -> str | None:
     for rel in (
         "inputs/research.md",
-        "inputs/grok_report.md",
-        "inputs/perplexity_report.md",
+        "inputs/gemini_report.md",
         "inputs/codex_research.md",
     ):
         p = event_dir / rel

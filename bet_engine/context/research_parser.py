@@ -2,7 +2,7 @@
 
 Unifica la lectura tolerante y verificable de identidad, marcas temporales ISO 8601,
 alineaciones probables/oficiales (incluyendo tablas paralelas por equipo) y
-procedencia (Grok, Perplexity, consolidación Codex y hashes) para `prematch_case.py`
+procedencia (Gemini Deep Research, consolidación Codex y hashes) para `prematch_case.py`
 y `validate_prematch.py`, sin relajar bloqueos ante conflictos reales.
 """
 
@@ -239,7 +239,7 @@ def _extract_inline_header_metadata(raw: str, *, max_chars: int = 2000) -> dict[
         re.I,
     )
     pkg_eid_re = re.compile(
-        r"\binsumos_(?:gemini|grok|perplexity)_(\d{5,10})_(?:deep|focused|update)\.json\b",
+        r"\binsumos_gemini_(\d{5,10})(?:_(?:deep|focused))?\.json\b",
         re.I,
     )
 
@@ -335,8 +335,6 @@ def parse_research_identity_and_metadata(
     # Autoría y hashes fuente preservados en el cuerpo
     sources_attributed = {
         "gemini": bool(re.search(r"\bgemini\b", raw, re.I)),
-        "grok": bool(re.search(r"\bgrok\b", raw, re.I)),
-        "perplexity": bool(re.search(r"\bperplexity\b", raw, re.I)),
         "codex_consolidation": bool(re.search(r"\bconsolidado\b|\bcodex\b", raw, re.I)),
     }
     sha_refs = sorted(set(re.findall(r"\b[0-9a-f]{64}\b", raw.lower())))

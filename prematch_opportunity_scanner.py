@@ -572,7 +572,7 @@ def produce(args):
             '- Las cuotas históricas se auditan; no se presentan como vigentes.',
             '- El modelo Poisson independiente puede estar mal especificado, especialmente en córners.',
             '- La coincidencia de una diferencia positiva no acredita rentabilidad.',
-            '- No se asigna ganador definitivo ni se autoriza consumo automático de Gemini/Grok.', '']
+            '- No se asigna ganador definitivo ni se autoriza consumo automático de Gemini.', '']
     (out/'opportunity_report.md').write_text('\n'.join(lines),encoding='utf-8')
     return payload
 

@@ -244,7 +244,7 @@ fixtures ni se consideran esas omisiones como integraciones históricas verifica
 - Rutas/estado: `prematch_paths.py`, `prematch_daily.py`, `prematch_runtime.py`,
   `prematch_single.py`, `prematch_multi.py`, `prematch_release.py`,
   `select_single_match.py`, `prematch_opportunity_scanner.py`,
-  `prematch_market_mapping_v1.py`, `generar_prompt_grok.py`, `generar_prompt_gemini.py`.
+  `prematch_market_mapping_v1.py`, `generar_prompt_gemini.py`.
 - Cachés/adquisición: `prematch_cache_record.py`, `generate_context.py`,
   `prematch_phase1.py`, `bwin_market_preflight.py`, `prematch_history_recovery_v2.py`,
   `prematch_tactical_history.py`.

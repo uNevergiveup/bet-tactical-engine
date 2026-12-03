@@ -66,7 +66,7 @@ class FinalCycleTests(unittest.TestCase):
                 'SYNTHETIC TEST ONLY. No real football facts or official lineup claims.\n' * 4)
         self.report.write_text(body)
         external = self.event / 'research/external'; external.mkdir(parents=True)
-        for name in ('grok', 'gemini', 'fusion'): (external / f'{name}_7000001.md').write_text(body)
+        for name in ('gemini', 'fusion'): (external / f'{name}_7000001.md').write_text(body)
         manifest = {'event_id': '7000001', 'url': self.url, 'status': 'PREPARADO', 'steps': {},
                     'inputs': {k: release.reference(p) for k, p in
                                [('context', txt), ('context_json', js), ('identity', identity), ('odds', self.odds)]}}

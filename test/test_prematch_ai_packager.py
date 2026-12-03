@@ -99,8 +99,8 @@ class PackagerTest(unittest.TestCase):
             self.assertNotIn(sentinel, blob)
         self.assertIn(str((self.project / 'AGENTS.md').resolve()), prompts['codex'])
         self.assertIn(str((self.project / 'instructions' / 'analysis_instructions.txt').resolve()), prompts['gemini'])
-        self.assertNotIn('cuotas_bwin', prompts['grok'])
-        self.assertNotIn('match_engine', prompts['grok'])
+        self.assertNotIn('cuotas_bwin', prompts['deepseek'])
+        self.assertNotIn('match_engine', prompts['deepseek'])
         self.assertIn('match_engine', prompts['gemini'])
         self.assertNotIn('cuotas_bwin', prompts['gemini'])
         self.assertIn('cuotas_bwin', prompts['codex'])
@@ -110,11 +110,11 @@ class PackagerTest(unittest.TestCase):
         self.assertNotIn('archives/', prompts['codex'])
         self.assertNotIn(f'cuotas_bwin_{OTHER}', blob)
         self.assertNotIn(str((event / 'research' / 'external' / f'fusion_{EVENT}.md').resolve()), prompts['argon'])
-        self.assertIn(str((event / 'research' / 'external' / f'grok_{EVENT}.md').resolve()), prompts['argon'])
+        self.assertIn(str((event / 'research' / 'external' / f'gemini_{EVENT}.md').resolve()), prompts['argon'])
         self.assertIn('version=1.0-tactical-profiles / 7', prompts['gemini'])
-        self.assertNotIn('profiles.json', prompts['grok'])
-        self.assertIn('Local: Granada CF [CONCORDANTE_NO_VERIFICADO]', prompts['perplexity'])
-        self.assertIn('NO_VERIFICADO', prompts['perplexity'])
+        self.assertIn('profiles.json', prompts['deepseek'])
+        self.assertIn('Local: Granada CF [CONCORDANTE_NO_VERIFICADO]', prompts['gemini'])
+        self.assertIn('NO_VERIFICADO', prompts['gemini'])
 
         by_path = {item['ruta_relativa']: item for item in inventory['archivos']}
         odds_row = by_path[f'inputs/cuotas_bwin_{EVENT}.txt']
@@ -143,10 +143,10 @@ class PackagerTest(unittest.TestCase):
         self.assertEqual(result.coverage, 'INCOMPLETA')
         self.assertIn(f'inputs/cuotas_bwin_{EVENT}.txt', result.missing)
         self.assertIn(f'inputs/match_engine_{EVENT}.txt', result.missing)
-        self.assertIn(f'research/external/perplexity_{EVENT}.md', result.missing)
+        self.assertIn(f'research/external/gemini_{EVENT}.md', result.missing)
         self.assertTrue(all(path is not None for path in result.prompts.values()))
         self.assertIn('Ausentes para este encargo', (result.prompts['argon']).read_text(encoding='utf-8'))
-        self.assertIn(f'research/external/grok_{EVENT}.md', inventory['proveedores']['argon']['ausentes'])
+        self.assertIn(f'research/external/gemini_{EVENT}.md', inventory['proveedores']['argon']['ausentes'])
         self.assertEqual(inventory['archivos'][0]['relacion_manifiesto'], 'SIN_MANIFIESTO')
         self.assertFalse((event / 'manifest.json').exists())
 
@@ -221,21 +221,21 @@ class PackagerTest(unittest.TestCase):
 
     def test_ia_no_disponible_y_prompt_ajeno(self):
         event = self._complete_event()
-        foreign = write(event / 'ai_packages' / 'prompts' / f'COPIAR_GROK_{EVENT}.md', 'EDITADO_POR_USUARIO\n')
-        external = event / 'research' / 'external' / f'COPIAR_GROK_{EVENT}.md'
+        foreign = write(event / 'ai_packages' / 'prompts' / f'COPIAR_ARGON_{EVENT}.md', 'EDITADO_POR_USUARIO\n')
+        external = event / 'research' / 'external' / f'COPIAR_ARGON_{EVENT}.md'
         external_hash = digest(external)
         result = self.package(event)
         self.assertEqual(foreign.read_text(encoding='utf-8'), 'EDITADO_POR_USUARIO\n')
-        alternate = event / 'ai_packages' / 'prompts' / f'COPIAR_GROK_{EVENT}.prematch_ai_packager.md'
+        alternate = event / 'ai_packages' / 'prompts' / f'COPIAR_ARGON_{EVENT}.prematch_ai_packager.md'
         self.assertTrue(alternate.is_file())
-        self.assertEqual(result.prompts['grok'], alternate.resolve())
+        self.assertEqual(result.prompts['argon'], alternate.resolve())
         self.package(event)
         self.assertEqual(foreign.read_text(encoding='utf-8'), 'EDITADO_POR_USUARIO\n')
-        self.assertEqual(len(list((event / 'ai_packages' / 'prompts').glob('COPIAR_GROK*'))), 2)
+        self.assertEqual(len(list((event / 'ai_packages' / 'prompts').glob('COPIAR_ARGON*'))), 2)
         gemini_bytes = result.prompts['gemini'].read_bytes()
         gemini_mtime = result.prompts['gemini'].stat().st_mtime_ns
-        second = self.package(event, unavailable=['grok', 'deepseek'], now=NOW + timedelta(minutes=5))
-        self.assertIsNone(second.prompts['grok'])
+        second = self.package(event, unavailable=['argon', 'deepseek'], now=NOW + timedelta(minutes=5))
+        self.assertIsNone(second.prompts['argon'])
         self.assertIsNone(second.prompts['deepseek'])
         self.assertFalse(alternate.exists())
         self.assertEqual(foreign.read_text(encoding='utf-8'), 'EDITADO_POR_USUARIO\n')
@@ -335,10 +335,10 @@ class PackagerTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             code = packager.main([
                 '--event-id', EVENT, '--expediente', str(event),
-                '--project-root', str(self.project), '--unavailable', 'perplexity',
+                '--project-root', str(self.project), '--unavailable', 'deepseek',
             ])
         self.assertEqual(code, 0)
-        self.assertFalse((event / 'ai_packages' / 'prompts' / f'COPIAR_PERPLEXITY_{EVENT}.md').exists())
+        self.assertFalse((event / 'ai_packages' / 'prompts' / f'COPIAR_DEEPSEEK_{EVENT}.md').exists())
         self.assertTrue((event / 'ai_packages' / 'prompts' / f'COPIAR_CODEX_{EVENT}.md').is_file())
         fresh = self.matches / '7000001'
         fresh.mkdir()
@@ -403,10 +403,8 @@ class PackagerTest(unittest.TestCase):
             f'analysis/analisis_{EVENT}.md': 'DECISIÓN\nNO BET de prueba\n',
             f'CODEX_{EVENT}.md': f'# Orden\n{SENTINEL_ORDER}\n',
             f'research/external/gemini_{EVENT}.md': f'Event ID: {EVENT}\n{SENTINEL_REPORT}\n',
-            f'research/external/grok_{EVENT}.md': f'Event ID: {EVENT}\n',
             f'research/external/fusion_{EVENT}.md': f'Event ID: {EVENT}\n',
-            f'research/external/perplexity_{EVENT}.md': f'Event ID: {EVENT}\n',
-            f'research/external/COPIAR_GROK_{EVENT}.md': 'NO TOCAR\n',
+            f'research/external/COPIAR_ARGON_{EVENT}.md': 'NO TOCAR\n',
             f'analysis/deep_v1042/rendimiento_profundo_{EVENT}.json': json.dumps({
                 'schema_version': 'deep-1', 'event_id_bwin': EVENT,
             }),

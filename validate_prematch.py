@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Validación LOCAL V1.5.3 multi-informe (sin red ni LLM) de Bwin + API-Football + Perplexity.
+"""Validación LOCAL V1.5.3 multi-informe (sin red ni LLM) de Bwin + API-Football + Gemini.
 
 Uso: desde la raíz del proyecto, `python validate_prematch.py`.
 Requisitos: Python >= 3.9, biblioteca estándar, tzdata del sistema para Europe/Madrid.
@@ -1071,7 +1071,7 @@ def audit_report(meta:dict, out:dict, api:dict, expected_id:str):
         issue(out,'BLOCK','REPORT_CUTOFF_LATE','El corte analítico declarado es posterior al kickoff del reporte.')
     if meta['generated_utc']:
         issue(out,'INFO','REPORT_GENERATION_SELF_REPORTED',
-              'report_generated_utc procede del texto de Perplexity; no demuestra la hora real de generación ni de descarga.')
+              'report_generated_utc procede del texto de Gemini; no demuestra la hora real de generación ni de descarga.')
         if meta['cutoff_utc'] and meta['cutoff_utc'] > meta['generated_utc']:
             issue(out,'REVIEW','REPORT_CUTOFF_AFTER_GENERATION',
                   'El reporte declara un corte documental posterior a su propia generación: verificar marcas temporales.')
@@ -1147,7 +1147,7 @@ def report_filename_event(path: Path) -> str | None:
 
 
 def main() -> int:
-    ap=argparse.ArgumentParser(description='Auditor autónomo Bwin/API/Perplexity: ejecuta python validate_prematch.py')
+    ap=argparse.ArgumentParser(description='Auditor autónomo Bwin/API/Gemini: ejecuta python validate_prematch.py')
     ap.add_argument('--root',type=Path,default=Path(__file__).resolve().parent, help='Ruta raíz del proyecto')
     ap.add_argument('--url',help='URL Bwin objetivo explícita; anula BWIN_EVENT_URL sin editar constants.py')
     ap.add_argument('--api',type=Path, help='Opcional: TXT API si hay varias capturas del evento')

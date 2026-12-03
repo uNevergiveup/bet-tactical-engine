@@ -160,7 +160,7 @@ Estos comandos no se ejecutaron sobre partidos reales durante la reparación.
 - El smoke test cubre piezas conectadas y un ciclo final sintético separado;
   falta acreditar una única prueba que encadene desde descubrimiento hasta
   adquisición completa canónica y revisión final con todos los contratos.
-- No se han integrado estadísticas ni paquetes IA de Gemini/Grok, por instrucción.
+- No se han integrado estadísticas ni paquetes IA de Gemini, por instrucción.
 
 Por esos motivos la nueva transición es utilizable y tiene regresiones, pero
 no se declara el objetivo PREMATCH end-to-end completo ni READY.

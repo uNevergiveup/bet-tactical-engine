@@ -113,20 +113,20 @@ class ResearchKitV2Tests(unittest.TestCase):
             'selection_time':NOW,'selection':{},'selected_path':selected,'decision_path':decision}
         active=self.directory/'research/external';active.mkdir(parents=True)
         self.active={}
-        for name in ('COPIAR_GEMINI_7903872.md','COPIAR_GROK_7903872.md',
-                     'ENTRADA_GEMINI_7903872.md','ENTRADA_GROK_7903872.md','ENTRADA_ARGON_7903872.md',
-                     'gemini_7903872.md','grok_7903872.md','fusion_7903872.md','reporte_cualitativo_7903872.md'):
+        for name in ('COPIAR_GEMINI_7903872.md',
+                     'ENTRADA_GEMINI_7903872.md','ENTRADA_ARGON_7903872.md',
+                     'gemini_7903872.md','fusion_7903872.md','reporte_cualitativo_7903872.md'):
             path=active/name;path.write_text('ACTIVE '+name)
             self.active[path]=t.sha(path)
         for target,name,value in ((release,'selected_context',self.ctx),(single,'match_manifest',self.manifest)):
             mocked=patch.object(target,name,return_value=value);mocked.start();self.addCleanup(mocked.stop)
         allowed=patch.object(single,'ensure_prematch',return_value=30);allowed.start();self.addCleanup(allowed.stop)
 
-    def test_three_specialized_prompts_correct_metadata_and_no_active_overwrite(self):
+    def test_specialized_prompts_correct_metadata_and_no_active_overwrite(self):
         folder=release.research_kit(self.root,Path('selected.json'))
         prompts=sorted(folder.glob('PROMPT_*.txt'))
         self.assertEqual([p.name for p in prompts],[
-            'PROMPT_ARGON_7903872.txt','PROMPT_GEMINI_7903872.txt','PROMPT_GROK_7903872.txt'])
+            'PROMPT_ARGON_7903872.txt','PROMPT_GEMINI_7903872.txt'])
         bodies={p.name:p.read_text() for p in prompts}
         for body in bodies.values():
             self.assertIn('La Liga (League ID 140)',body)
@@ -134,7 +134,6 @@ class ResearchKitV2Tests(unittest.TestCase):
             self.assertIn('cutoff_utc estricto:',body)
             self.assertNotIn('9.99',body);self.assertNotIn('api_odds',body)
         self.assertIn('mecanismos colectivos',bodies['PROMPT_GEMINI_7903872.txt'])
-        self.assertIn('cuentas oficiales en X',bodies['PROMPT_GROK_7903872.txt'])
         self.assertIn('auditoría cruzada',bodies['PROMPT_ARGON_7903872.txt'])
         self.assertIn(str(self.directory/'research/external/reporte_cualitativo_7903872.md'),
                       bodies['PROMPT_ARGON_7903872.txt'])
@@ -148,7 +147,7 @@ class ResearchKitV2Tests(unittest.TestCase):
         before={p:t.sha(p) for p in folder.iterdir()}
         self.assertEqual(release.research_kit(self.root,Path('selected.json')),folder)
         self.assertEqual({p:t.sha(p) for p in folder.iterdir()},before)
-        target=folder/'PROMPT_GROK_7903872.txt';target.write_text('DO NOT OVERWRITE')
+        target=folder/'PROMPT_ARGON_7903872.txt';target.write_text('DO NOT OVERWRITE')
         protected=folder/'PROMPT_GEMINI_7903872.txt';digest=t.sha(protected)
         with self.assertRaisesRegex(ValueError,'WOULD_OVERWRITE'):
             release.research_kit(self.root,Path('selected.json'))
@@ -188,12 +187,12 @@ class FinalReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'selected event'):release.final_review(self.root,Path('selected.json'),self.root/'other.md')
     def test_external_placeholders_cannot_be_evidence(self):
         folder=self.directory/'research/external';folder.mkdir(parents=True)
-        (folder/'grok_7000001.md').write_text('STATUS: PENDIENTE_MANUAL\n')
+        (folder/'gemini_7000001.md').write_text('STATUS: PENDIENTE_MANUAL\n')
         with self.assertRaisesRegex(ValueError,'pendiente'):
             release.validate_external_inputs(self.ctx,self.analysis)
     def test_postkickoff_external_cutoff_is_blocked(self):
         folder=self.directory/'research/external';folder.mkdir(parents=True)
-        (folder/'grok_7000001.md').write_text('Event ID: 7000001\nFixture ID: 1\ncutoff_utc: '+(NOW+timedelta(hours=2)).isoformat()+'\n'+'Evidence text '*30)
+        (folder/'gemini_7000001.md').write_text('Event ID: 7000001\nFixture ID: 1\ncutoff_utc: '+(NOW+timedelta(hours=2)).isoformat()+'\n'+'Evidence text '*30)
         with self.assertRaisesRegex(ValueError,'cutoff_utc'):
             release.validate_external_inputs(self.ctx,self.analysis)
 

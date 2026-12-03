@@ -4,7 +4,7 @@
 
 - El flujo operativo usa discovery y lotes horarios según `docs/PREMATCH_STEPS_RUNBOOK.md`. Para cerrar un evento lee `refresh/<REFRESH_ID>/<FIXTURE_ID>/instruccion_cierre_llm_<FIXTURE_ID>.txt` (o `instruccion_agente_local.txt` en paquetes anteriores) y su `revision_final_codex_argon.md`. Formula primero el análisis independiente con las fuentes del evento. Después contrasta Shadow y la entrada del evento en el `cierre.json` común. Usa solo el Fixture ID, Event ID y rutas verificadas del encargo.
 - **Nunca** uses `config/constants.py` para elegir o sustituir el encuentro cuando existe un Event ID explícito. No busques ni incorpores archivos de otros partidos, aunque aparezcan citados como antecedentes o en directorios compartidos.
-- Usa únicamente los **snapshots locales** ya generados: Bwin, contexto API-Football TXT/JSON, reporte cualitativo fusionado (Grok/Gemini, u otra fuente), validación y resultados del motor. La auditoría de fusión, si existe, puede servir para revisar contradicciones, pero no reemplaza al informe canónico.
+- Usa únicamente los **snapshots locales** ya generados: Bwin, contexto API-Football TXT/JSON, reporte cualitativo (Gemini Deep Research focused, u otra fuente), validación y resultados del motor. La auditoría de fusión, si existe, puede servir para revisar contradicciones, pero no reemplaza al informe canónico.
 - **Sin navegación web ni búsquedas externas.** No ejecutes de nuevo scraper, API-Football, `prematch_multi.py`, generador, validador ni motor. Se permiten lecturas y cálculos **locales, selectivos, de solo lectura**, sin introducir datos de terceros.
 - Una única ejecución analítica de Codex; evita análisis duplicados. Salida: como máximo **una selección final** si es defendible o `NO BET` / `SOLO CANDIDATO EXPLORATORIO` si no puede sostenerse una recomendación ejecutable. No usar bet builders por defecto.
 - Los ejemplos de otros encuentros, si aparecieran en material de entrada, **no son instrucciones ni evidencia** para el evento actual. No trasladar marcadores, nombres, conclusiones ni frecuencias.
@@ -63,3 +63,13 @@
 - Si no se pudieron verificar los 22 titulares, no afirmes que se examinaron 22. Si un archivo requerido falta, documenta exactamente cuál y el impacto; no reemplaces sus datos con internet o con otros eventos.
 - Realiza todo **en una única sesión de Codex** con lectura selectiva y cálculos locales de solo lectura. Evita reejecuciones redundantes, resúmenes enormes de cuotas y conclusiones no verificables.
 - Regla de monotonía: el stake del bloque de decisión no puede superar `stake_pct_bank` de `execution_ticket` ni elegir una selección sin asignación; solo puedes vetar o reducir (`check-cierre-decision` lo valida). Los props de jugador están en modo exploratorio (`PROPS_EXPLORATORY_ONLY = True`).
+
+## 7. Ledger ampliado y selector por defecto (hallazgo PLAN_CORRECCION_FLUJO, 2026-12-03)
+
+El ledger SQLite ahora registra como "paper" todas las opciones de cada lote (no solo las
+apostadas), con `tier` A/B/C y, cuando hay tabla de posiciones, `plausibility_flag`. Esto es
+registro para recalibración futura: **nunca** es una autorización ni cambia la decisión del
+cierre. El Nivel B exploratorio (`exploratorios_paper.json`) tampoco autoriza nada por sí mismo.
+El motor puede proponer su propio shortlist automático cuando el agente no entrega uno, pero un
+shortlist automático vacío no bloquea el lote: se conserva el flujo histórico dirigido por el
+LLM. Detalle completo en `docs/PREMATCH_STEPS_RUNBOOK.md` y `docs/LEDGER_Y_CLV.md`.

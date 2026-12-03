@@ -155,7 +155,7 @@ reconciliación empírica de sus conteos. Una eventual corrección estadística
 posterior al corte no reescribe el expediente PREMATCH y solo entra en la
 auditoría posterior.
 
-Abre Codex, Argon o Grok CLI en la raíz del repositorio con acceso de lectura
+Abre Codex o Argon en la raíz del repositorio con acceso de lectura
 al RUN y permiso de escritura en la carpeta del lote. Pásale el contenido de
 `instruccion_analista_cuotas.txt`, guardado junto a `encargo_analista_codex_argon.md`.
 La misma instrucción queda al comienzo del encargo y en la última línea de
@@ -193,17 +193,17 @@ evento:
 
 El prompt incorpora identidad, kickoff, mercado, cuota capturada, tesis,
 condiciones de XI, contradicciones, política de liquidación y preguntas
-específicas. Adjunta el prompt y el JSON en Gemini. Copia su respuesta al
+específicas. Adjunta el prompt y el JSON en Gemini Deep Research. Copia su respuesta al
 archivo de `responses`. Una reejecución actualiza el encargo y conserva la
-respuesta existente. `focused` es el modo predeterminado. Pide una consulta
-normal o búsqueda breve, hasta cuatro fuentes y solo preguntas que cambien
-una tesis. `deep` conserva la búsqueda amplia opcional. `update` se concentra
-en novedades desde el último informe aceptado o, si falta, en las últimas
-24 horas. La interfaz del proveedor controla la duración. El CLI permite
-generar encargos antes del kickoff sin esperar a un informe externo.
+respuesta existente. El único proveedor y modo activo es `gemini` con
+`focused`, que ejecuta Gemini Deep Research de forma acotada (una pregunta por
+candidato y hasta dos comprobaciones compartidas, preferentemente de los
+últimos 14 días, con 4–6 fuentes primarias o medios locales y hasta 6
+hallazgos). El CLI permite generar encargos antes del kickoff sin esperar a un
+informe externo.
 
-El lote prepara receptáculos vacíos o marcados para Gemini, Grok y Perplexity.
-El cierre detecta sus respuestas e ignora los receptáculos pendientes y archivos
+El lote prepara el receptáculo de respuesta para Gemini Deep Research (`focused`).
+El cierre detecta su respuesta e ignora los receptáculos pendientes y archivos
 vacíos. Los informes deben traer `fixture_id`, `event_id`, fecha de generación
 y un corte prepartido compatible. `auditoria_informes.json` registra aceptación,
 rechazo, SHA-256, fechas declaradas, contradicciones y fuentes repetidas.
@@ -360,6 +360,46 @@ liquidarlas sin esa base sería inventar el resultado. Cada selección se cruza 
 `execution_ticket.allocations` (cuota de cierre ya refrescada, no la inicial, y la
 decisión real: `decision`/`stake_pct_bank`/`p_model`/`ev_model`) y, si ya existe,
 con el bloque de decisión de `resultado_cierre_llm.md` (hallazgo 10).
+
+### Registro ampliado del ledger, Nivel B exploratorio y selector por defecto del motor (Pasos 2-7 de `docs/PLAN_CORRECCION_FLUJO.md`)
+
+Desde la corrección de flujo de 2026-12-03, `hour-batch-prepare` y
+`hour-batch-settle` registran en el ledger SQLite (`outputs/ledger/ledger.sqlite`)
+no solo las selecciones que terminan apostadas, sino **todas** las opciones
+`priced_and_linked_options` de cada lote, como filas "paper" (`source_stage =
+"prepare"`) pensadas para recalibración futura, nunca para liquidación
+automática. Cada fila lleva un `tier` (A = autorizada por el motor, B =
+candidata exploratoria por bloqueo blando, C = bloqueada) y, si el lote trae
+`football_context.standings`, un `plausibility_flag` (`CONTRADICE_TABLA` si el
+lado que favorece `p_model_raw` está claramente peor en la tabla; nunca
+bloquea nada, solo anota). Una fila ya liquidada por el cierre
+(`source_stage = "cierre"`) nunca se pisa: el refresco de un lote posterior
+solo puede completar columnas que sigan vacías. `hour-batch-settle` liquida
+también estas filas "paper" (familias de la grilla de goles, mismo límite que
+`liquidacion.json`: el resto queda sin liquidar, no se inventa el resultado).
+
+El **Nivel B exploratorio** (`exploratorios_paper.json`, hasta 3 candidatos
+por lote) es una lista de **solo registro**: identifica opciones con un
+bloqueo *blando* (`CALIBRACION_NO_ACREDITADA` o `EV_CENTRAL_INSUFICIENTE`,
+nunca un freno anti-fuga duro), cuota ≤4.20, EV≥0.05 y muestra bruta≥8. No
+autoriza, no cambia `stake_pct` ni compite con el `execution_ticket`: solo
+deja constancia en el ledger para medir después si estas candidatas
+exploratorias habrían rendido.
+
+El selector de `prefinalistas.json`/shortlist en `_read_shortlist` usa ahora
+por defecto el shortlist automático del propio motor (`_build_auto_quant_shortlist`)
+cuando el agente no entrega una lista propia o la entrega vacía. Si el
+shortlist automático del motor también resulta vacío para ese lote (algo
+frecuente en la práctica), se conserva el comportamiento histórico dirigido
+por el LLM en vez de bloquear todo el lote; esto es una decisión de diseño
+deliberada, no un defecto.
+
+`tools/ledger_cli.py report` admite `--tier A|B|C`, `--since YYYY-MM-DD` y
+`--only-settled`, y añade dos secciones al informe: `progreso_acreditacion`
+(n liquidadas por familia/liga frente a los umbrales reales de
+`calibration_accreditation.py`) y `llm` (ROI de "solo motor" frente a "motor +
+veto LLM" cuando hay `llm_decision`, con `"INSUFICIENTE"` si n<30 por grupo).
+Ver `docs/LEDGER_Y_CLV.md` para los comandos completos.
 
 ## 5. Márgenes efectivos, cierre y auditoría
 

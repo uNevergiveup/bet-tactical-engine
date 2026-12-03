@@ -2263,8 +2263,6 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Bankroll de referencia para calcular el monto exacto por apuesta (1000.0 por defecto)")
         batch.add_argument("--currency", default="EUR",
                            help="Moneda del bankroll para la boleta de ejecución (EUR por defecto)")
-        batch.add_argument("--no-sheets-sync", action="store_true",
-                           help="Desactivar la sincronización automática con Google Sheets en esta ejecución")
         if command == "hour-batch-refresh":
             batch.add_argument("--shortlist", required=True, type=Path, help="JSON de prefinalistas devuelto por Codex o Argon")
             batch.add_argument("--manual-lineups-json", type=Path,
@@ -2289,27 +2287,13 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="Hora inicial del paquete en Europe/Madrid")
     batch_research.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
     batch_research.add_argument("--shortlist", required=True, type=Path, help="JSON de prefinalistas devuelto por Codex o Argon")
-    batch_research.add_argument("--provider", choices=("gemini", "grok", "perplexity"), default="gemini")
-    batch_research.add_argument("--research-mode", choices=("focused", "deep", "update"), default="focused",
-                                help="focused: preguntas prioritarias; deep: investigación amplia; update: novedades")
+    batch_research.add_argument("--provider", choices=("gemini",), default="gemini",
+                                help="Proveedor único de investigación: gemini (Deep Research)")
+    batch_research.add_argument("--research-mode", choices=("focused",), default="focused",
+                                help="Modo único: Gemini Deep Research acotado (focused) a las preguntas prioritarias")
     batch_research.add_argument("--fixture-id", type=int, action="append", default=[], help="Limitar a fixtures concretos; se puede repetir")
-    batch_research.add_argument("--no-sheets-sync", action="store_true",
-                                help="Desactivar la sincronización automática con Google Sheets en esta ejecución")
     batch_research.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
                                 confirm_external=False, refresh_todo=False)
-
-    batch_sheets = sub.add_parser("hour-batch-sync-sheets", help="Sincronizar prefinalistas (Python y/o LLM) del lote a Google Sheets")
-    batch_sheets.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
-    batch_sheets.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
-    batch_sheets.add_argument("--hour", required=True, type=df.parse_hour,
-                              help="Hora inicial del paquete en Europe/Madrid")
-    batch_sheets.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
-    batch_sheets.add_argument("--packet-id", help="ID de paquete concreto (por defecto usa el más reciente de la hora)")
-    batch_sheets.add_argument("--shortlist", type=Path, help="Archivo JSON específico a sincronizar (prefinalistas.json o prefinalistas_quant_auto.json)")
-    batch_sheets.add_argument("--python-only", action="store_true", help="Sincronizar solo prefinalistas_quant_auto.json")
-    batch_sheets.add_argument("--llm-only", action="store_true", help="Sincronizar solo prefinalistas.json")
-    batch_sheets.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
-                              confirm_external=False, refresh_todo=False)
 
     batch_settle = sub.add_parser(
         "hour-batch-settle",
@@ -2466,8 +2450,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_es.add_argument("--import-analysis", type=Path, help="Ruta a JSON de analisis tactico generado por Codex/IA")
     p_es.add_argument("--output-dir", type=Path)
     p_es.add_argument("--research-without-bwin", action="store_true")
-    p_es.add_argument("--research-phase", choices=("deep", "update"), help="Prepara encargo manual en T−6/T−4 h o T−60/T−15 min")
-    p_es.add_argument("--research-provider", choices=("perplexity", "grok"), help="Proveedor único para novedades; deep usa Gemini")
+    p_es.add_argument("--research-phase", choices=("deep",), help="Prepara encargo manual de Gemini Deep Research (focused) en T−6/T−4 h")
     p_es.add_argument("--research-question", action="append", default=[], help="Pregunta pendiente; se puede repetir")
     p_es.add_argument("--source-registry", action="append", default=[], type=Path,
                       help="Registro JSON del mismo fixture o encargo previo; se puede repetir")
@@ -3430,15 +3413,14 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
     now_utc = _now_utc(args.asof)
     root, eval_dir, _, _ = _resolve_eval_dir(args, now_utc)
     phase = getattr(args, "research_phase", None)
-    provider = getattr(args, "research_provider", None)
+    provider = "gemini"
     questions = args.research_question
     registries = args.source_registry
     target_rec = _resolve_target_rec_from_eval(
         eval_dir,
         args,
         now_utc,
-        min_lead_minutes=({"deep": 240, "update": RESEARCH_UPDATE_MIN_LEAD_MINUTES}.get(phase)
-                          or EARLY_SCOUT_MIN_LEAD_MINUTES),
+        min_lead_minutes=(240 if phase == "deep" else EARLY_SCOUT_MIN_LEAD_MINUTES),
     )
 
     fid = int(target_rec["fixture_id"])
@@ -3570,15 +3552,14 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
 
 
 def cmd_hour_batch(args):
-    from prematch_hour_batch import prepare, refresh, research, settle, sync_sheets
+    from prematch_hour_batch import prepare, refresh, research, settle
 
     if args.hour.minute:
         raise StepError("HOUR_BATCH_REQUIRES_HH_00")
     if getattr(args, "refresh_todo", False) and not args.confirm_external:
         raise StepError("HOUR_BATCH_REFRESH_TODO_REQUIRES_CONFIRM_EXTERNAL")
     action = {"hour-batch-prepare": prepare, "hour-batch-refresh": refresh,
-              "hour-batch-research": research, "hour-batch-sync-sheets": sync_sheets,
-              "hour-batch-settle": settle}[args.command]
+              "hour-batch-research": research, "hour-batch-settle": settle}[args.command]
     return action(args, sys.modules[__name__])
 
 
@@ -3595,10 +3576,6 @@ def _validate_cli(args):
         if getattr(args, "research_without_bwin", False) and args.event_id:
             raise StepError("RESEARCH_WITHOUT_BWIN_REQUIRES_FIXTURE_ID_ONLY")
     if command == "early-scout":
-        if args.research_phase == "update" and not args.research_provider:
-            raise StepError("RESEARCH_UPDATE_REQUIRES_ONE_PROVIDER: usa --research-provider grok o perplexity")
-        if args.research_provider and args.research_phase != "update":
-            raise StepError("RESEARCH_PROVIDER_REQUIRES_UPDATE: deep usa Gemini")
         if not args.research_phase and (args.research_question or args.source_registry):
             raise StepError("RESEARCH_QUESTIONS_AND_SOURCES_REQUIRE_PHASE")
         if args.research_phase and args.import_analysis:

@@ -6,7 +6,7 @@ PREPARE: API fixtures -> primeras divisiones -> preselección -> patrones -> dis
 SCAN: captura nuevas cuotas por evento -> preflight -> Opportunity Scanner (no calibrado).
 
 Nunca ejecuta un partido pasado, no permite un --asof retrospectivo del usuario
-y NO habilita Grok/Gemini/Codex. Internamente congela un único corte por ejecución.
+y NO habilita Gemini/Codex. Internamente congela un único corte por ejecución.
 Perfiles persistentes definidos en config/prematch_windows.json.
 """
 from __future__ import annotations

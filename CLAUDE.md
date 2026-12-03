@@ -61,7 +61,7 @@ No te limites a repetir medias globales ni a actuar como validador burocrático.
    - Contrasta quién forma el doble pivote, quién ocupa la mediapunta (`4:2`), quién da amplitud y qué lateral defiende a qué extremo. Un jugador etiquetado `M` puede haber sumado faltas/entradas como interior de contención y hoy actuar de enganche adelantado con dos pivotes posicionales detrás (o viceversa).
 2. **Auditoría estricta de pertenencia de club y titulares vs. banquillo**:
    - Verifica en `api_roster` el `side` (`home`/`away`) y `role` (`TITULAR`/`SUPLENTE`) de cada nombre citado en `case_for` o `watch_players`. Si una tesis previa apoyaba el roce o las transiciones en futbolistas que son suplentes o pertenecen al otro club, invalida explícitamente ese argumento.
-3. **Lectura de informes cualitativos aceptados (`gemini` / `grok` / `perplexity`)**:
+3. **Lectura de informes cualitativos aceptados (`gemini`, Deep Research focused)**:
    - Extrae hechos accionables fechados: entrenador actual y ajustes recientes, bajas en ataque/defensa que redistribuyen funciones, días de descanso y sustituciones tempranas recientes (riesgo de cambio al 60'–65'), meteorología (lluvia/viento que altera pases y duelos) y perfil del árbitro (faltas pitadas vs. severidad en tarjetas).
    - Distingue `CONFIRMADO_OFICIAL`, `PUBLICADO_PREPARTIDO`, `PROBABLE`, `INFERIDO` y `NO_VERIFICADO`. Dos medios que citan la misma rueda de prensa cuentan como **una sola fuente primaria**.
 4. **Fracturas de serie temporal (`full` vs `last_5` vs `last_3` y localía)**:
@@ -96,3 +96,17 @@ Escribe una única evaluación concisa, trazable y sin duplicados con:
    Además, el bloque debe respetar la regla de monotonía: el `stake_pct` no puede superar `stake_pct_bank` de la
    asignación de `execution_ticket` ni elegir una selección sin asignación (solo vetar o reducir); si no, se marca
    `INVALIDO_FORMATO`. Los props de jugador están en modo exploratorio (`PROPS_EXPLORATORY_ONLY = True`, tope 0.75 %).
+
+---
+
+## 5. Registro ampliado del ledger (hallazgo PLAN_CORRECCION_FLUJO, 2026-12-03)
+
+Desde esta corrección, `hour-batch-prepare`/`hour-batch-settle` registran en el ledger SQLite
+**todas** las opciones del lote como filas "paper" (`tier` A/B/C, `plausibility_flag`), no solo
+las apostadas; esto es **solo para recalibración futura y nunca autoriza nada por sí mismo**. El
+Nivel B exploratorio (`exploratorios_paper.json`) es puramente de registro: nunca eleva una
+opción a `PICK`/`PICK_TACTICO_PROP` ni cambia `stake_pct`. El selector de shortlist usa por
+defecto el shortlist automático del motor cuando el agente no entrega uno propio, pero si ese
+shortlist automático también resulta vacío se conserva el comportamiento histórico dirigido por
+el LLM (decisión deliberada, no un defecto). Ver `docs/PREMATCH_STEPS_RUNBOOK.md` y
+`docs/LEDGER_Y_CLV.md` para los comandos y el detalle completo.

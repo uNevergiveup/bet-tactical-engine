@@ -222,24 +222,11 @@ Tarea Gemini — scouting táctico profundo:
 6. Cita fuente primaria, fecha de publicación y fecha del partido para cada afirmación material.
 
 Salida independiente prevista: {external/f'gemini_{eid}.md'}
-No leas ni completes el informe de Grok; conserva independencia investigadora.
-'''
-    grok=common+f'''
-Tarea Grok — actualidad verificable:
-1. Revisa cuentas oficiales en X, webs de clubes y competición, ruedas de prensa y prensa local fechada.
-2. Verifica entrenadores actuales, declaraciones, lesiones, sanciones, dudas, convocatoria, viajes y disponibilidad.
-3. Distingue XI oficial, XI probable y mera especulación; identifica fuente y hora exacta de cada uno.
-4. Investiga cambios tácticos recientes sólo con testimonios o observaciones fechadas, indicando evidencia contraria.
-5. Registra posts individuales y URLs originales; separa fuentes independientes de republicaciones o sindicación.
-6. Señala expresamente qué actualidad no pudo corroborarse antes del cutoff.
-
-Salida independiente prevista: {external/f'grok_{eid}.md'}
-No leas ni completes el informe de Gemini; conserva independencia investigadora.
 '''
     argon=common+f'''
 Tarea Argon — auditoría cruzada y síntesis canónica:
-- Entradas independientes: {external/f'gemini_{eid}.md'} y {external/f'grok_{eid}.md'}.
-- Verifica primero Event ID, Fixture ID, kickoff y cutoff de ambos archivos. Conserva sus bytes originales.
+- Entrada independiente: {external/f'gemini_{eid}.md'}.
+- Verifica primero Event ID, Fixture ID, kickoff y cutoff del archivo. Conserva sus bytes originales.
 - Audita afirmación por afirmación: fuente primaria, fecha, independencia, identidad de equipo/jugador y nivel CONFIRMADO, PROBABLE, INFERIDO o NO VERIFICADO.
 - Detecta acuerdos que proceden de una misma fuente, contradicciones reales, omisiones y afirmaciones posteriores al cutoff.
 - No rellenes hechos ausentes ni resuelvas contradicciones mediante suposiciones. Mantén explícito NO VERIFICADO cuando corresponda.
@@ -251,7 +238,6 @@ Salidas previstas, sin alterar las entradas:
 El informe canónico debe conservar Event ID, Fixture ID, kickoff, cutoff_utc y registro de fuentes fechadas.
 '''
     outputs={folder/f'PROMPT_GEMINI_{eid}.txt':gemini,
-             folder/f'PROMPT_GROK_{eid}.txt':grok,
              folder/f'PROMPT_ARGON_{eid}.txt':argon}
     # Check the complete transaction before writing a single byte.
     candidates={research_context:context_bytes,**{p:body.encode('utf-8') for p,body in outputs.items()}}
@@ -291,7 +277,7 @@ def analysis_input(root,path):
 def validate_external_inputs(ctx,canonical_report):
     """Record supplied independent reports, without claiming provider execution."""
     folder=ctx['directory']/'research/external';eid=ctx['event_id'];refs={}
-    for provider in ('grok','gemini','fusion'):
+    for provider in ('gemini','fusion'):
         path=folder/f'{provider}_{eid}.md'
         body=path.read_text(encoding='utf-8-sig')
         if 'STATUS: PENDIENTE_MANUAL' in body or len(body.strip())<200:raise ValueError(provider+': investigación/fusión pendiente')

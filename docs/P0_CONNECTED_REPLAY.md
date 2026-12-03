@@ -5,7 +5,7 @@ Estado global: **PARTIAL**. Replay encadenado: **PASS**.
 Se añade `test/test_prematch_connected_e2e.py`. Ejecuta un único expediente
 sintético 7000001/99 en un directorio temporal, con reloj controlado solo en
 tests. No usa información deportiva real ni consulta proveedores. No cambia
-archivos de Gemini/Grok, probabilidades, reglas comerciales ni márgenes.
+archivos de Gemini, probabilidades, reglas comerciales ni márgenes.
 
 ## Recorrido observado
 

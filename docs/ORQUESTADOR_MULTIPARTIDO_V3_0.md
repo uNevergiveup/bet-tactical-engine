@@ -144,7 +144,7 @@ Suite ejecutada: `test/test_multi_slot_contracts_and_ranker.py` (3 tests) + `tes
 ## I. Riesgos, limitaciones y puntos pendientes antes de ejecución online real
 
 1. **Integración online end-to-end no ejecutada en vivo**: por mandato estricto de seguridad, todas las pruebas se ejecutaron offline con stubs/snapshots controlados; el encadenamiento vivo `--online --confirm-external` (`trial.prepare` + `bwin_discovery.py` + API-Football real) queda pendiente de primera prueba controlada en jornada real.
-2. **Investigación cualitativa y lectura visual de capturas XI**: V3.0 pausa limpiamente en `WAITING_RESEARCH` o `WAITING_LINEUPS` y provee la bandeja `outputs/matches/<EVENT_ID>/lineups/manual/`, pero no invoca automáticamente navegadores ni LLMs externos; requiere adjuntar el `.md` de Grok/Perplexity o el JSON validado de XI mediante `attach-research` / `attach-lineups`.
+2. **Investigación cualitativa y lectura visual de capturas XI**: V3.0 pausa limpiamente en `WAITING_RESEARCH` o `WAITING_LINEUPS` y provee la bandeja `outputs/matches/<EVENT_ID>/lineups/manual/`, pero no invoca automáticamente navegadores ni LLMs externos; requiere adjuntar el `.md` de Gemini o el JSON validado de XI mediante `attach-research` / `attach-lineups`.
 3. **Suites heredadas en `test/`**: existen 53 discrepancias (16 failures + 37 errors) en pruebas históricas no mantenidas fuera del núcleo activo; conviene archivarlas o actualizarlas aparte para evitar ruido en `unittest discover`.
 
 ---

@@ -75,6 +75,7 @@ class UnifiedApiClient:
         cutoff_utc: str | datetime | None = None,
         max_new_calls: int = 0,
         api_key: str = "",
+        db_path: Path | None = None,
     ) -> None:
         self.root = Path(root)
         self.offline_only = offline_only
@@ -90,6 +91,7 @@ class UnifiedApiClient:
             offline=offline_only,
             max_new_calls=self.max_new_calls,
             clock=clock,
+            db_path=db_path,
         )
 
     def get(self, endpoint: str, **params: Any) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PREMATCH multiplexado: preparar hasta 3 eventos y validar/motorizar por Event ID.
 
-No ejecuta Perplexity ni Codex. Nunca modifica config/constants.py.
+No ejecuta Gemini ni Codex. Nunca modifica config/constants.py.
 Uso: python prematch_multi.py --help
 """
 from __future__ import annotations

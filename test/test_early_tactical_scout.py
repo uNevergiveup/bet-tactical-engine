@@ -26,7 +26,7 @@ class ResearchHandoffTests(unittest.TestCase):
                      "published_at_utc": "2026-11-19T17:00:00Z", "available_at_utc": "2026-11-19T18:00:00Z"}
             registry.write_text(json.dumps({
                 "fixture_id": 1492457, "event_id": "7901446",
-                "sources": [{**entry, "provider": "grok"}, {**entry, "provider": "perplexity",
+                "sources": [{**entry, "provider": "gemini"}, {**entry, "provider": "manual",
                              "url": entry["url"] + "?utm_source=news#intro"},
                             {**entry, "url": "https://club.example/future", "claim": "EVIDENCIA_FUTURA",
                              "available_at_utc": "2026-11-20T00:25:00Z"}],
@@ -43,10 +43,10 @@ class ResearchHandoffTests(unittest.TestCase):
                 self.assertEqual((handoff["provider"], handoff["execution_mode"]), ("gemini", "REPLAY"))
                 self.assertEqual(len(handoff["source_registry"]), 2)
                 self.assertNotIn("EVIDENCIA_FUTURA", deep.with_name("research_gemini.md").read_text())
-                self.assertEqual(steps.main(common + ["--asof", "2026-11-20T00:10:00Z", "--research-phase",
-                                                      "update", "--research-provider", "grok", "--source-registry", str(deep)]), 0)
-                self.assertTrue(list(root.glob("research_update_*/research_grok.md")))
-                self.assertEqual(resolver.call_args.kwargs["min_lead_minutes"], 15)
+                self.assertIn("Gemini Deep Research", deep.with_name("research_gemini.md").read_text())
+                self.assertEqual(resolver.call_args.kwargs["min_lead_minutes"], 240)
+                with self.assertRaises(SystemExit):
+                    steps.main(common + ["--asof", "2026-11-20T00:10:00Z", "--research-phase", "update"])
 
     def test_deep_window_and_registry_identity(self):
         identity = _base_identity()
@@ -109,13 +109,13 @@ class TestEarlyTacticalScout(unittest.TestCase):
             res = prepare_early_scout_package(
                 identity=_base_identity(),
                 output_dir=Path(td),
-                external_reports=[{"source": "perplexity", "raw_text": bad_report}],
+                external_reports=[{"source": "gemini", "raw_text": bad_report}],
                 asof_utc=datetime(2026, 11, 19, 23, 0, tzinfo=timezone.utc),
             )
             si = res["scout_input"]
             self.assertEqual(len(si["external_reports"]["accepted"]), 0)
             self.assertEqual(si["external_reports"]["rejected"][0]["reason"], "IDENTITY_MISMATCH")
-            self.assertIn("IDENTITY_MISMATCH:perplexity", si["coverage"]["warnings"])
+            self.assertIn("IDENTITY_MISMATCH:gemini", si["coverage"]["warnings"])
 
     def test_2_missing_verifiable_timestamp_downgrades_coverage(self):
         with tempfile.TemporaryDirectory() as td:
@@ -146,7 +146,7 @@ class TestEarlyTacticalScout(unittest.TestCase):
             res = prepare_early_scout_package(
                 identity=_base_identity(),
                 output_dir=Path(td),
-                external_reports=[{"source": "perplexity", "raw_text": xi_md}],
+                external_reports=[{"source": "gemini", "raw_text": xi_md}],
                 asof_utc=datetime(2026, 11, 19, 23, 30, tzinfo=timezone.utc),
             )
             lineups = res["scout_input"]["external_reports"]["accepted"][0]["lineups"]
@@ -305,7 +305,7 @@ class TestEarlyTacticalScout(unittest.TestCase):
                 output_dir=Path(td),
                 pre_match=pre_match,
                 tactical_fx=tactical_fx,
-                external_reports=[{"source": "perplexity", "raw_text": rep_md}],
+                external_reports=[{"source": "gemini", "raw_text": rep_md}],
                 asof_utc=datetime(2026, 11, 19, 23, 0, tzinfo=timezone.utc),
             )
             stats = res["scout_input"]["statistical_context"]
@@ -326,7 +326,7 @@ class TestEarlyTacticalScout(unittest.TestCase):
             res = prepare_early_scout_package(
                 identity=_base_identity(),
                 output_dir=Path(td),
-                external_reports=[{"source": "perplexity", "raw_text": rep}],
+                external_reports=[{"source": "gemini", "raw_text": rep}],
                 asof_utc=datetime(2026, 11, 19, 23, 0, tzinfo=timezone.utc),
             )
             contras = res["scout_input"]["external_reports"]["contradictions"]
