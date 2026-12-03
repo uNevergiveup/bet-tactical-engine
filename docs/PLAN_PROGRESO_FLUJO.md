@@ -371,3 +371,47 @@ paquetes sintéticos tampoco autorizan nada, así que el auto-shortlist les sale
 filtro no actúa.
 
 Commit: `06d7694a` (`test(hour-batch): el motor como selector por defecto del shortlist (Paso 5)`).
+
+## PASO 6 — Chequeo de plausibilidad con la tabla (solo anotación) — ESTADO: COMPLETO
+
+**No se omitió**: se verificó primero que `football_context.standings` sí tiene datos
+suficientes en los lotes reales del 3-dic (15 fixtures, 17 lados con `status: "AVAILABLE"`,
+`points` y `played`, hasta 30 partidos jugados en algunos casos) — el paso procedió.
+
+Archivo nuevo y limpio (comiteado): `bet_engine/markets/plausibility.py` ·
+`plausibility_flag(option, football_context) -> "CONTRADICE_TABLA" | None`. Cubre
+MATCH_RESULT_1X2 (`home_win`/`away_win`; `draw` no tiene lado y no marca),
+DOUBLE_CHANCE (`double_chance_1x`→home, `double_chance_x2`→away; `double_chance_12` no tiene
+lado), y cualquier familia con "HANDICAP" en el nombre por sufijo `_home`/`_away` de la clave
+(cubre `EUROPEAN_HANDICAP_1X2`, aunque hoy esa familia no tenga devig por el hallazgo del Paso
+1). Decisión de interpretación documentada: "el lado que `p_model_raw` favorece" se tomó como
+`p_model_raw > 0.5` para esa selección (el modelo dice que ese lado es más probable que no),
+no simplemente "el lado que esta selección representa" — si no, se habría marcado cualquier
+opción de un lado claramente perdedor según el propio modelo, lo que no es una contradicción
+sino que el modelo y la tabla coinciden. Con eso, y ambos lados con `>= 8` partidos jugados,
+marca si la brecha de puntos-por-partido del rival sobre el lado favorecido es `>= 0.75`. Nunca
+bloquea, nunca toca `bet_authorized`/`stake_pct`: solo anota.
+
+Integración (archivos ya sucios, editados in-place, **NO comiteados**, regla 10):
+- `bet_engine/ledger/store.py`: columna nueva `plausibility_flag TEXT` en `_COLUMNS`,
+  `_OBS_COLUMN_TYPES` (migración aditiva), `_LOTE_REFRESH_COLUMNS` y el `CREATE TABLE`;
+  `SCHEMA_VERSION` → `"1.6-ledger"`.
+- `bet_engine/ledger/sync.py`: `ingest_lote_observations` ahora calcula
+  `plausibility_flag(opt, fx.get("football_context"))` por cada opción y lo guarda en la fila.
+
+Tests nuevos y limpios (comiteados): `test/test_market_plausibility.py` (11 tests): marca
+`CONTRADICE_TABLA` con brecha real; no marca con brecha pequeña; no marca si el modelo no
+favorece ese lado (`p_model_raw <= 0.5`); empate y doble-oportunidad "12" sin lado no marcan;
+doble-oportunidad "1X" sí toma partido por home; hándicap por sufijo; menos de 8 partidos
+jugados no marca; `standings` no disponibles no marca; familia no cubierta (BTTS) no marca;
+sin `football_context` no rompe. Además, un test nuevo en `test/test_ledger_lote_observations.py`
+(ya comiteado en el Paso 2; esta sesión le añade un caso) verifica que el flag se propaga desde
+`football_context` hasta la fila de `observations`.
+
+Verificación real (copia `/tmp/ledger_prueba.sqlite`): de las 1448 observaciones de los dos
+lotes del 3-dic, **3 quedan marcadas `CONTRADICE_TABLA`** (el resto, `NULL`).
+
+Suite equivalente: 1363/22 fail/57 err (línea base 1317/22/57): sin regresiones, 12 tests
+nuevos OK.
+
+Commit: `1a60dd0f` (`feat(markets): chequeo de plausibilidad contra la tabla (Paso 6)`).
