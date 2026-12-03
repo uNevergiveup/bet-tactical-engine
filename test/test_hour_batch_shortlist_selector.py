@@ -1,0 +1,118 @@
+"""`prematch_hour_batch._read_shortlist` como selector por defecto del motor (Paso 5 de
+docs/PLAN_CORRECCION_FLUJO.md): si `prefinalistas.json` falta o está vacío, se usa
+`prefinalistas_quant_auto.json`; si ambos existen con candidatos, el LLM solo puede filtrar
+(nunca añadir) frente al auto-shortlist del motor. Sin auto-shortlist en el paquete (paquetes
+sintéticos sin él), el comportamiento es idéntico al de antes de este paso.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+import prematch_hour_batch as batch
+import prematch_steps as steps
+
+
+def _lote(packet_id, run, slot_iso, fixture_id=1001):
+    return {
+        "packet_id": packet_id, "eval_dir": str(run), "hour_madrid": slot_iso,
+        "fixtures": [{
+            "fixture_id": fixture_id, "status": "REVISABLE",
+            "priced_and_linked_options": [
+                {"selection_id": "A", "market_family": "GOALS_FT",
+                 "canonical_key": "over_2_5_goals", "odd": "1.90"},
+                {"selection_id": "B", "market_family": "GOALS_FT",
+                 "canonical_key": "under_2_5_goals", "odd": "1.90"},
+            ],
+        }],
+    }
+
+
+def _auto_shortlist(packet_id, *selection_ids, fixture_id=1001):
+    return {"packet_id": packet_id, "candidates": [
+        {"fixture_id": fixture_id, "selection_id": sid, "role": "prefinalist",
+         "case_for": "[AUTO-QUANT] x", "lineup_condition": "Mercado colectivo limpio de fugas."}
+        for sid in selection_ids
+    ]}
+
+
+def _llm_shortlist(packet_id, *selection_ids, fixture_id=1001):
+    return {"packet_id": packet_id, "candidates": [
+        {"fixture_id": fixture_id, "selection_id": sid, "role": "prefinalist",
+         "case_for": "Tesis", "lineup_condition": "Condición"}
+        for sid in selection_ids
+    ]}
+
+
+class ReadShortlistSelectorTests(TestCase):
+    def setUp(self) -> None:
+        self.td = TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.root = Path(self.td.name)
+        self.run = self.root / "run"
+        self.slot_iso = "2026-12-03T19:00:00+01:00"
+        self.slot = datetime.fromisoformat(self.slot_iso)
+        self.folder = self.run / "hour_batches/2026-12-03_1900"
+        self.packet_id = "0123456789abcdef" * 2
+        self.packet_dir = self.folder / "packets" / self.packet_id
+        self.packet_dir.mkdir(parents=True)
+        steps._atomic_json(self.packet_dir / "lote.json", _lote(self.packet_id, self.run, self.slot_iso))
+        self.shortlist_path = self.packet_dir / "prefinalistas.json"
+
+    def _read(self):
+        return batch._read_shortlist(steps, self.run, self.slot, self.folder, self.shortlist_path)
+
+    def test_usa_auto_shortlist_si_prefinalistas_no_existe(self) -> None:
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
+                            _auto_shortlist(self.packet_id, "A"))
+        packet_id, selected, _ = self._read()
+        self.assertEqual(packet_id, self.packet_id)
+        self.assertEqual([item[0]["selection_id"] for item in selected], ["A"])
+
+    def test_usa_auto_shortlist_si_prefinalistas_esta_vacio(self) -> None:
+        steps._atomic_json(self.shortlist_path, {"packet_id": self.packet_id, "candidates": []})
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
+                            _auto_shortlist(self.packet_id, "A", "B"))
+        packet_id, selected, _ = self._read()
+        self.assertEqual(packet_id, self.packet_id)
+        self.assertEqual({item[0]["selection_id"] for item in selected}, {"A", "B"})
+
+    def test_llm_puede_filtrar_pero_no_anadir_frente_al_motor(self) -> None:
+        steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "A", "B"))
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
+                            _auto_shortlist(self.packet_id, "A"))
+        packet_id, selected, _ = self._read()
+        self.assertEqual(packet_id, self.packet_id)
+        self.assertEqual([item[0]["selection_id"] for item in selected], ["A"])
+
+    def test_candidato_malformado_sigue_fallando_la_validacion_aunque_haya_auto_shortlist(self) -> None:
+        steps._atomic_json(self.shortlist_path, {
+            "packet_id": self.packet_id,
+            "candidates": [{"fixture_id": "no-es-entero", "selection_id": "A", "role": "prefinalist",
+                            "case_for": "x", "lineup_condition": "y"}],
+        })
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
+                            _auto_shortlist(self.packet_id, "A"))
+        with self.assertRaises(ValueError) as ctx:
+            self._read()
+        self.assertIn("INVALID_HOUR_CANDIDATE", str(ctx.exception))
+
+    def test_sin_auto_shortlist_comportamiento_igual_que_antes(self) -> None:
+        steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "A"))
+        # No se escribe prefinalistas_quant_auto.json: paquete sintético sin motor.
+        packet_id, selected, _ = self._read()
+        self.assertEqual(packet_id, self.packet_id)
+        self.assertEqual([item[0]["selection_id"] for item in selected], ["A"])
+
+    def test_sin_auto_shortlist_y_sin_prefinalistas_sigue_fallando_como_antes(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            self._read()
+        self.assertIn("HOUR_SHORTLIST_FILE_REQUIRED", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
