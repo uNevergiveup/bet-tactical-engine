@@ -20,16 +20,18 @@ plan que ya estaban sucios antes de tocar nada:
 
 **Discrepancia con la regla 10**: casi todos los archivos que este plan necesita tocar
 (`bet_engine/ledger/store.py`, `bet_engine/ledger/sync.py`, `prematch_hour_batch.py`,
-`prematch_steps.py`, `tools/ledger_cli.py`, `CLAUDE.md`) ya estaban sucios antes de empezar. La
-regla 10 pide no incluirlos en mis commits, pero `git add <ruta>` sobre un archivo que ya tiene
-cambios ajenos añadiría también esos cambios ajenos al commit. Decisión adoptada (anotada aquí en
-vez de forzar la regla, por la regla 13): para cada paso que deba tocar uno de estos archivos,
-antes de editar hago `git stash push -- <rutas>` (aísla el contenido ajeno dejando el archivo en
-su versión de HEAD), edito sobre esa base limpia, `git add` + `git commit` solo de mi cambio, y
-después `git stash pop` para reintegrar el contenido ajeno sobre mi commit. Si el pop genera
-conflicto se resuelve a mano conservando ambos cambios y se anota aquí. Los archivos nuevos
-(`bet_engine/ledger/sync.py`, etc.) no tienen este problema: son contenido ajeno no commiteado
-que edito in-place y NO incluyo en mis commits (regla 10), dejando constancia de qué añadí.
+`prematch_steps.py`, `tools/ledger_cli.py`, `CLAUDE.md`, `AGENTS.md`, varios `test/test_*.py`)
+ya estaban sucios (modificados o `??`) antes de empezar. Decisión final adoptada (más simple que
+el intento de aislar con `git stash` anotado en una versión anterior de esta nota, que se
+descarta: el riesgo de conflicto al hacer `pop` sobre archivos tan extensamente reescritos por
+la sesión previa era alto): leo la regla 10 de forma literal. **Edito estos archivos in-place
+cuando el paso lo exige** (la base de código que corren mis pruebas es la del árbol de trabajo
+real, no la de un commit), **pero nunca los incluyo en `git add`/`git commit`**. Cada paso deja
+constancia aquí de exactamente qué función/línea añadí o cambié en cada archivo sucio, para que
+el usuario pueda revisarlo y commitearlo junto con el resto de su trabajo cuando decida. Los
+commits de cada paso solo contienen: (a) archivos nuevos y limpios creados por mí (tests nuevos,
+módulos nuevos con nombre propio, documentos nuevos) y (b) archivos que ya estaban limpios al
+empezar esta sesión (ej. `bet_engine/markets/staking_and_policy.py`, `bet_engine/ledger/metrics.py`).
 
 ## PASO 0 — Línea base y verificaciones — ESTADO: COMPLETO
 
@@ -111,4 +113,116 @@ que edito in-place y NO incluyo en mis commits (regla 10), dejando constancia de
 5. Criterio cumplido: progreso creado, 5 verificaciones respondidas, sin commit de código (solo
    este documento).
 
-Commit de este paso: ver tabla final.
+Commit: `934384fe` (`docs(plan-flujo): paso 0...`).
+
+## PASO 1 — Devig multivía (RESULT_AND_GOALS, DOUBLE_CHANCE) — ESTADO: COMPLETO
+
+Archivo tocado (limpio al empezar, comiteado normalmente): `bet_engine/markets/staking_and_policy.py`.
+
+1. `compute_market_devig_map` generalizó `_register_group` con un parámetro `probability_mass`
+   (default 1.0, idéntico al comportamiento previo). DOUBLE_CHANCE usa `probability_mass=2.0`
+   porque las 3 selecciones son una cobertura redundante (Σ(1/odd) ≈ 2, no una partición que
+   sume 1): `p_i = (1/odd_i)/(Σ(1/odd_j)/2)`, `overround = Σ(1/odd_j)/2 − 1`.
+2. RESULT_AND_GOALS: escaneo dinámico de claves `result_and_goals_{resultado}_{over|under}_{línea}`
+   agrupadas por línea; solo se registra una línea si las 6 claves están completas (nunca devig
+   parcial), reutilizando `_register_group` con `probability_mass=1.0` (es una partición real de
+   6 vías).
+3. **EUROPEAN_HANDICAP_1X2 queda SIN devig** (hecho verificado, no forzado — regla 13): en los
+   catálogos reales de ambos lotes la selección de empate de cada hándicap existe como literal
+   (`"Hándicap empate - <equipo> (<línea>)"`, 58 apariciones) pero **su `canonical_key` está
+   vacío** (`""`); nunca aparece en `odds_map`. El trío (local/empate/visitante) no es
+   identificable hoy sin tocar el enlazado de mercados (asignación de `canonical_key`), que es
+   un cambio de otro módulo y de mayor alcance que este paso. Documentado como pregunta
+   pendiente para el usuario (ver sección de preguntas al final).
+4. MAX_ACCEPTABLE_OVERROUND no necesitó tocarse: ya se aplica genéricamente sobre
+   `devig_map[key]["overround"]` en el consumidor (`staking_and_policy.py` línea ~580),
+   independiente de `market_way`, así que los nuevos grupos quedan cubiertos automáticamente.
+5. Tests nuevos: `test/test_devig_multiway.py` (6 tests): trío DC con `p` conocidas y overround
+   exacto; grupo RAG de 6 con suma de probabilidades 1.0; grupos incompletos (DC y RAG) →
+   `{}`; dos líneas RAG independientes ambas registradas; regresión de 1X2/BTTS/O-U/AH
+   inalterada.
+6. Verificación con datos reales (los dos lotes del 3-dic): **336 opciones RESULT_AND_GOALS y 42
+   DOUBLE_CHANCE obtienen `p_market_fair` nuevo** (coincide exactamente con lo esperado por el
+   plan, ≈336 y ≈42). Overround medio RAG 19.9% (rango 17.4%-21.7%) y DC 5.9% (rango 5.5%-6.4%).
+   El overround de RAG es alto (por encima de `MAX_ACCEPTABLE_OVERROUND`=10.5%), así que estas
+   336 opciones seguirán bloqueadas por `MARGEN_CASA_EXCESIVO` aguas abajo — no se tocó esa
+   constante (regla 7), solo se hizo el devig disponible.
+7. Suite equivalente tras el cambio: 1323/22 fail/57 err (línea base 1317/22/57): sin
+   regresiones, 6 tests nuevos OK.
+
+Commit: `ab72b1a6` (`feat(devig): partición RESULT_AND_GOALS y cobertura DOUBLE_CHANCE`).
+
+## PASO 2 — Ledger: observaciones "paper" de TODAS las opciones del lote — ESTADO: COMPLETO
+
+Archivos editados in-place (ya sucios antes de empezar; **NO comiteados**, regla 10 — ver nota
+al inicio de este documento):
+- `bet_engine/ledger/store.py`: `SCHEMA_VERSION` → `"1.5-ledger"`; 7 columnas nuevas en
+  `_COLUMNS`, `_OBS_COLUMN_TYPES` (migración aditiva `ALTER TABLE ADD COLUMN`, vía `init_db`
+  existente) y en el `CREATE TABLE observations` del `_SCHEMA`: `tier`, `source_stage`,
+  `blocking_reasons`, `raw_sample_n`, `effective_sample_n`, `calibration_level`, `packet_id`.
+  Nueva tupla `_LOTE_REFRESH_COLUMNS` (columnas que `upsert_lote_observation` sí puede
+  actualizar en una fila `prepare` existente) y `_CIERRE_OWNED_COLUMNS` (columnas que nunca se
+  pisan si `source_stage='cierre'`). `_UPDATE_COLUMNS` (la de `upsert_observation`, usada por
+  `ingest_cierre_doc`) ganó `"source_stage"` para que una fila que nació `prepare` quede
+  marcada `cierre` en cuanto el cierre real la actualiza. Función nueva
+  `get_fixture_league_id(db_path, fixture_id)` (lookup de solo lectura contra `fixtures`).
+  Función nueva `upsert_lote_observation(db_path, row)`: INSERT normal si no existe la fila;
+  si existe y `source_stage='cierre'`, solo rellena columnas `NULL` (nunca pisa cierre); si no,
+  actualiza `_LOTE_REFRESH_COLUMNS` (nunca `odd_open*`/`p_market_fair_open`/claves de
+  identificación del mercado).
+- `bet_engine/ledger/sync.py`: función nueva `ingest_lote_observations(packet, db_path,
+  *, tier_by_key=None)` — itera `fixtures[].priced_and_linked_options[]`, resuelve `league_id`
+  cruzando con `fixtures` del ledger cuando el lote no lo trae (hecho verificado en Paso 0.a),
+  construye la fila (incluye `blocking_reasons` serializado a JSON) y llama a
+  `store.upsert_lote_observation`. Wiring: (a) `ingest_all_outputs` la llama justo después de
+  `ingest_lote_doc` para cada `lote.json` encontrado (contadores `lote_obs_*` nuevos en
+  `totals`), envuelta en `try/except Exception` con aviso impreso (regla 9); (b)
+  `ingest_cierre_doc` ahora manda `"source_stage": "cierre"` en la fila que pasa a
+  `upsert_observation`.
+- `prematch_hour_batch.py`: el hook `_ledger_sync_prepare` (ya envuelto en
+  `try/except Exception`, llamado desde `prepare()` justo después de escribir
+  `prefinalistas_quant_auto.json`, exactamente donde pedía el paso) ahora también llama a
+  `ingest_lote_observations(packet, db_path)` y reporta `observations +N/~M` en su línea de log.
+- `tools/ledger_cli.py`: función `ingest_lote_observations(lote_path, db_path)` + subcomando
+  `ingest-lote-observations --lote-json <ruta> [--db ...]`.
+- `test/test_ledger_cli.py` y `test/test_prematch_hour_batch.py` (ya sucios): 2 aserciones
+  ajustadas porque el comportamiento cambió de forma esperada (ver más abajo) — sin este ajuste
+  la suite habría subido de 22 a 24 failures, violando la regla 5.
+
+Archivo nuevo y limpio (comiteado): `test/test_ledger_lote_observations.py` (5 tests): 3
+opciones (autorizada/bloqueada/sin-devig) → 3 filas con `tier` correcto; reingesta del mismo
+lote → 0 inserciones nuevas, mismas filas (idempotencia, regla 11); `league_id` ausente en el
+lote se resuelve cruzando `fixtures`; fila ya liquidada por cierre (`source_stage='cierre'`,
+todas las columnas pobladas) → `skipped_cierre_protected`, nada se pisa (`odd_open`, `result`,
+`llm_decision` se conservan); familia sin devig deja `p_market_fair_open` NULL en vez de
+inventar un valor.
+
+**Efecto colateral esperado y corregido en 2 tests preexistentes** (regla 4, corregido al primer
+intento): al registrar ahora `hour-batch-prepare` todas las opciones del lote como `prepare`
+antes de que el cierre las toque, dos tests que contaban inserciones/filas de `observations`
+literalmente cambiaron de resultado sin que hubiera ningún bug:
+- `test_ledger_cli.py::test_ingest_run_y_query`: `obs_inserted` pasó de 2 a 1 (la selección "A",
+  presente en el `lote.json` de la prueba, ya llega insertada por `ingest_lote_observations`
+  antes de que `ingest_cierre_doc` la encuentre, así que esta la cuenta como `updated`; solo "C",
+  ajena al lote, es inserción nueva). Se añadieron aserciones sobre `lote_obs_inserted`/`obs_updated`.
+- `test_prematch_hour_batch.py::test_early_refresh_reuses_packet_and_limits_shadow_to_independent_selection`:
+  `len(obs_rows)` pasó de 1 a 2, porque el fixture de la prueba tiene 2 opciones priceadas y
+  ambas quedan registradas desde `prepare` (antes solo se registraba la que llegaba a
+  `comparisons` de cierre). Se ajustó la aserción para verificar las 2 filas y que la que
+  coincide con `comparison["selection_id"]` tenga `source_stage='cierre'`.
+
+Verificación real (`cp outputs/ledger/ledger.sqlite /tmp/ledger_prueba.sqlite`, regla 8):
+ingesta de los dos `lote.json` del 3-dic → **1438 filas insertadas, 0 actualizadas, 0
+`skipped_cierre_protected`** (coincide exactamente con lo esperado, ≈1438). `observations` queda
+en 1448 filas totales (1438 nuevas + 10 preexistentes de `ingest_cierre`). **0 filas con
+`league_id` NULL** tras la ingesta (se resolvió cruzando `fixtures`, que ya tenía cobertura
+2328/2328). Distribución de `tier`: 1438 en `C` (0 `bet_authorized` en ambos lotes, como ya
+sabíamos del Paso 0.e) y 10 en `NULL` (las filas preexistentes de cierre, que no pasan por esta
+función). Reingesta del mismo `lote.json` sobre la misma copia → `inserted=0`, confirma
+idempotencia también con datos reales.
+
+Suite equivalente final (tras los 2 ajustes): 1328/22 fail/57 err (línea base 1317/22/57): sin
+regresiones, 11 tests nuevos/ajustados OK.
+
+Commit: `51bb64e9` (`test(ledger): cobertura de ingest_lote_observations (Paso 2)`) — solo el
+test nuevo; la implementación vive sin commitear en los archivos ya sucios listados arriba.
