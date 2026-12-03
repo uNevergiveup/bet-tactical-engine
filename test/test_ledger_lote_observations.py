@@ -138,6 +138,34 @@ class LoteObservationsIngestTests(unittest.TestCase):
         self.assertIsNone(rows["sel_no_devig"]["p_market_fair_open"])
         self.assertEqual(rows["sel_no_devig"]["market_family"], "MULTIGOAL_TEAM")
 
+    def test_plausibility_flag_se_propaga_desde_football_context(self) -> None:
+        packet = {
+            "packet_id": "q" * 32,
+            "fixtures": [{
+                "fixture_id": 2002, "kickoff_utc": "2026-12-03T19:00:00Z", "league_id": None,
+                "football_context": {"standings": {
+                    "home": {"status": "AVAILABLE", "points": 10, "played": 10},
+                    "away": {"status": "AVAILABLE", "points": 25, "played": 10},
+                }},
+                "priced_and_linked_options": [{
+                    "selection_id": "home_sel", "market_family": "MATCH_RESULT_1X2",
+                    "canonical_key": "home_win", "market_header_literal": "1X2",
+                    "selection_literal": "Local", "odd": "1.80",
+                    "captured_at_utc": "2026-12-03T15:00:00Z",
+                    "quant_policy": {
+                        "bet_authorized": False, "evaluation_lane": "QUANT_CALIBRATED",
+                        "p_model_raw": 0.60, "p_model": 0.58, "p_market_fair": 0.55,
+                        "ev_model": -0.01, "raw_sample_n": 20, "effective_sample_n": 12.0,
+                        "calibration_level": "ACREDITADA", "raw_kelly_stake_pct": 0.0,
+                        "blocking_reasons": ["EV_CENTRAL_INSUFICIENTE(x)"],
+                    },
+                }],
+            }],
+        }
+        ingest_lote_observations(packet, self.db)
+        row = store.fetch_rows(self.db)[0]
+        self.assertEqual(row["plausibility_flag"], "CONTRADICE_TABLA")
+
 
 if __name__ == "__main__":
     unittest.main()
