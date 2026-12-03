@@ -226,3 +226,51 @@ regresiones, 11 tests nuevos/ajustados OK.
 
 Commit: `51bb64e9` (`test(ledger): cobertura de ingest_lote_observations (Paso 2)`) — solo el
 test nuevo; la implementación vive sin commitear en los archivos ya sucios listados arriba.
+
+## PASO 3 — Liquidación paper de observaciones — ESTADO: COMPLETO
+
+Archivo nuevo y limpio (comiteado): `bet_engine/ledger/paper_settlement.py` ·
+`settle_paper_observations(db_path, *, now_utc=None, min_hours_after_kickoff=3,
+outputs_root=None)`. Elegí un módulo nuevo en vez de ampliar `sync.py` (que el plan ofrecía
+como alternativa) precisamente para poder commitearlo limpio, dado el problema de la regla 10
+documentado arriba. Diseño:
+- Busca `liquidacion.json` ya escritos bajo `outputs_root.rglob("liquidacion.json")`,
+  filtrando por `path.parent.name == str(fixture_id)` (es el layout real confirmado en el
+  Paso 0.c: `.../refresh/<id>/<fixture_id>/liquidacion.json`). Nunca sale a red: si no hay
+  ninguno para el fixture, la fila queda intacta (`sin_marcador`).
+- Reutiliza `settle_goal_grid_selection` (mismo veredicto que usa `prematch_hour_batch.py::settle`
+  real) y, sin duplicarlo, `bet_engine.ledger.sync._map_outcome` para el mapeo
+  True→1/False→0/PUSH→(None,"VOID")/NOT_SUPPORTED→(None,"NOT_SUPPORTED").
+- Selecciona de `observations` las filas con `result IS NULL AND settlement_status` vacío, y
+  dentro de esas solo las que ya pasaron `kickoff_utc + min_hours_after_kickoff` (si no,
+  `too_early`, no se tocan). Cachea el marcador por `fixture_id` dentro de la misma corrida.
+- Idempotente: una fila ya liquidada no vuelve a entrar en el `SELECT` (tiene `result`/
+  `settlement_status` no NULL), así que una segunda corrida no la recuenta.
+
+Wiring (archivos ya sucios, editados in-place, **NO comiteados**, regla 10):
+- `tools/ledger_cli.py`: import de `paper_settlement`, función `settle_paper(db_path,
+  now_utc=None)` y subcomando `settle-paper [--now-utc] [--db]`.
+- `prematch_hour_batch.py::_ledger_sync_settlement` (el hook ya existente, llamado desde
+  `settle()` tras escribir `liquidacion.json`, ya envuelto en `try/except Exception`, regla 9):
+  ahora también llama a `settle_paper_observations(db_path, outputs_root=root/"outputs")`
+  justo después de `ingest_settlement_file`, porque el `liquidacion.json` recién escrito es una
+  fuente local más de marcador para otras observaciones pendientes del mismo fixture.
+
+Tests nuevos (archivo limpio, comiteado): `test/test_ledger_paper_settlement.py` (5 tests):
+marcador 2-1 liquida las 4 familias soportadas con el resultado exacto que pedía el plan
+(`over_2_5_goals=1`, `btts_yes=1`, `result_and_goals_home_win_over_2_5=1`,
+`double_chance_x2=0`); familia no soportada (`EUROPEAN_HANDICAP_1X2`) → `NOT_SUPPORTED`,
+`result` queda NULL; sin `liquidacion.json` → `sin_marcador`, fila intacta; kickoff reciente →
+`too_early`, fila intacta; segunda corrida sobre una fila ya liquidada no la recuenta
+(idempotencia, regla 11).
+
+Verificación real (regla 8, misma copia `/tmp/ledger_prueba.sqlite` del Paso 2, ya con las 1448
+filas): `settle_paper_observations` → **`sin_marcador: 1448`** en las 1448 filas, `settled=0`,
+`not_supported=0`. Confirma exactamente lo anticipado en el Paso 0.c: no existe ningún
+`liquidacion.json` real en `outputs/` todavía (0 resultados de `find`), así que hoy esta
+función no puede liquidar nada con datos reales — es el comportamiento correcto, no una falla.
+
+Suite equivalente: 1333/22 fail/57 err (línea base 1317/22/57): sin regresiones, 5 tests
+nuevos OK.
+
+Commit: `ec4cfa78` (`feat(ledger): liquidación paper de observaciones sin red (Paso 3)`).
