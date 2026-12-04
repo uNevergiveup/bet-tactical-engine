@@ -140,6 +140,17 @@ Después del partido:
 
 ## H. Si algo falla
 
+Los comandos largos (`phase1-run`, `hour-batch-*`, `odds-capture`, `stats-fetch`…) muestran en la terminal solo
+los pasos, el estado de cada partido (✓ listo, … pendiente, ✗ error), los avisos y un resumen final con el
+estado de la ejecución y **qué hacer** para cada pendiente. Todo el detalle técnico queda en
+`outputs/logs/<fecha>/<hora>_<comando>.log` (la ruta sale al principio y al final). Para ver la salida
+completa de siempre, añade `--verbose`. Historial de ejecuciones (queda en el ledger, tabla `command_runs`):
+
+```bash
+.venv/bin/python tools/ledger_cli.py runs
+```
+
+
 | Síntoma | Mirar |
 |---|---|
 | Faltan mercados o familias | `scrape_coverage_audit.py` → `CAPTURA_CON_HUECOS`, `FAMILIA_AUSENTE`; diagnóstico `prospective_trial/captures/<eid>/*.json` |

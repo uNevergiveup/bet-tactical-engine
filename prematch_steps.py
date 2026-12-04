@@ -3600,5 +3600,31 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def cli(argv: list[str] | None = None) -> int:
+    """Entrada de terminal: `main` con registro amigable (consola resumida, log completo en
+    outputs/logs y fila en `command_runs` del ledger). `--verbose` o BET_LOG_MODE=raw = salida de siempre."""
+    from bet_engine.ops.run_log import logged_run, resolve_mode
+
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    mode, clean = resolve_mode(raw_argv)
+    if not clean or "-h" in clean or "--help" in clean:
+        return main(clean)
+    command = next((a for a in clean if not a.startswith("-")), "prematch_steps")
+    root = Path(__file__).resolve().parent
+    db_path = None
+    try:
+        from bet_engine.ledger import store
+
+        db_path = store.default_db_path(root)
+    except Exception:  # noqa: BLE001
+        db_path = None
+    with logged_run(command, clean, mode=mode, log_root=root / "outputs" / "logs", db_path=db_path) as ctx:
+        try:
+            ctx["exit_code"] = main(clean)
+        except SystemExit as exc:  # argparse --help / errores de uso
+            ctx["exit_code"] = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 2)
+    return int(ctx["exit_code"])
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli())

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import os
 import subprocess
 import sys
 from datetime import date, datetime, timedelta
@@ -199,13 +200,28 @@ def render_markdown(summary: dict[str, Any]) -> str:
 
 
 def _tee_runner(cmd: list[str]) -> tuple[int, str]:
-    print("$ " + " ".join(cmd), flush=True)
-    proc = subprocess.Popen(cmd, cwd=_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    """Lanza un paso y devuelve su salida completa (se parsea). En terminal muestra solo lo
+    importante (estado por partido, avisos, errores); con BET_LOG_MODE=raw, todo."""
+    from bet_engine.ops.run_log import RunSummary
+
+    friendly = sys.stdout.isatty() and os.environ.get("BET_LOG_MODE", "").lower() != "raw"
+    step = next((a for a in cmd[2:] if not a.startswith("-")), cmd[-1])
+    print(f"▶ {step}" if friendly else "$ " + " ".join(cmd), flush=True)
+    summary = RunSummary(step)
+    proc = subprocess.Popen(cmd, cwd=_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env={**os.environ, "BET_LOG_MODE": "raw"})
     lines = []
     for line in proc.stdout or []:
-        print(line, end="", flush=True)
         lines.append(line)
-    return proc.wait(), "".join(lines)
+        shown = summary.feed(line)
+        if not friendly:
+            print(line, end="", flush=True)
+        elif shown is not None:
+            print(shown, flush=True)
+    code = proc.wait()
+    if friendly:
+        print(f"  {'✓' if code == 0 else '✗'} {step} terminó (código {code})", flush=True)
+    return code, "".join(lines)
 
 
 def _days(start: date, max_days: int) -> list[date]:

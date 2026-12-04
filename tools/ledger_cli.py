@@ -11,6 +11,7 @@ Uso:
   .venv/bin/python tools/ledger_cli.py report [--db RUTA] [--min-n 30] [--tier A|B|C] [--since YYYY-MM-DD] [--only-settled]
   .venv/bin/python tools/ledger_cli.py place-bet --fixture-id ID --selection-id SEL --odd 2.10 --stake-pct 1.0 [--amount 10] [--note TEXTO]
   .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
+  .venv/bin/python tools/ledger_cli.py runs [--limit 20]
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ _QUERY_VIEWS = (
     "api_fixture_stats",
     "api_player_stats",
     "placed_bets",
+    "command_runs",
 )
 
 
@@ -237,6 +239,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--format", choices=("table", "json"), default="table")
     pl.add_argument("--db", type=Path, default=None)
 
+    rn = sub.add_parser("runs", help="Últimas ejecuciones de prematch_steps.py con su estado y su log")
+    rn.add_argument("--limit", type=int, default=20)
+    rn.add_argument("--db", type=Path, default=None)
+
     r = sub.add_parser("report", help="Informe modelo vs mercado, CLV y ROI")
     r.add_argument("--db", type=Path, default=None)
     r.add_argument("--min-n", type=int, default=30)
@@ -334,6 +340,16 @@ def main(argv: list[str] | None = None) -> int:
         if summary["bets_with_clv"]:
             print(f"\nCLV: {summary['bets_with_clv']} apuestas · mediana {summary['clv_median']:+.1%} · "
                   f"{summary['positive_pct']:.0f} % entraron a mejor cuota que la posterior")
+        return 0
+    if args.command == "runs":
+        from bet_engine.ops.run_log import recent_runs
+
+        rows = recent_runs(db, limit=args.limit)
+        if not rows:
+            print("Aún no hay ejecuciones registradas.")
+            return 0
+        print(_format_table(["id", "started_at_utc", "command", "overall", "exit_code", "seconds",
+                             "status_counts", "warnings_count", "log_path"], rows))
         return 0
     if args.command == "report":
         report = build_report(
