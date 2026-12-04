@@ -424,6 +424,42 @@ def _todo_view(steps, snapshot):
     return (steps._read_json(Path(path)).get("vista_todo") or {}) if path else {}
 
 
+# Paso 1B (docs/PLAN_FLUJO_ANTICIPADO.md): explorar todos los mercados NO autoriza stake. Las
+# ofertas capturadas que el motor no modela (familia sin modelo, periodo no soportado, prop no
+# enlazado, mercado sin clasificar) se conservan en `unmodeled_options` con `SIN_MODELO` y
+# `bet_authorized=False` para que lleguen al ledger como observación de Nivel C y al inventario,
+# en lugar de perderse en silencio. No alimentan el shortlist ni el Nivel B.
+UNMODELED_STATUS = "SIN_MODELO"
+_UNMODELED_FIELDS = ("selection_id", "market_family", "canonical_key", "market_header_literal",
+                     "selection_literal", "direction", "line", "odd", "temporal_scope", "target_scope",
+                     "target_entity", "settlement_status", "captured_at_utc")
+
+
+def _unmodeled_reason(entry):
+    family = entry.get("market_family") or ""
+    if not family or family == "UNMAPPED_COMMERCIAL_MARKET":
+        return "MERCADO_SIN_CLASIFICAR"
+    if entry.get("target_scope") == "PLAYER":
+        return "PROP_NO_ENLAZADO_A_HISTORIAL"
+    if entry.get("temporal_scope") not in (None, "FT"):
+        return f"PERIODO_SIN_MODELO({entry.get('temporal_scope')})"
+    return f"FAMILIA_SIN_MODELO({family})"
+
+
+def _unmodeled_options(offers, options):
+    """Ofertas con cuota que no llegaron a `priced_and_linked_options`, sin stake (Nivel C)."""
+    seen = {opt.get("selection_id") for opt in options}
+    rows = []
+    for entry in offers:
+        if not entry.get("selection_id") or entry["selection_id"] in seen:
+            continue
+        reason = _unmodeled_reason(entry)
+        rows.append({**{key: entry.get(key) for key in _UNMODELED_FIELDS},
+                     "quant_policy": {"status": UNMODELED_STATUS, "bet_authorized": False,
+                                      "evaluation_lane": UNMODELED_STATUS, "blocking_reasons": [reason]}})
+    return rows
+
+
 def _prepare_event(steps, args, root, run, output, target, position, player_history):
     now = steps._now_utc()
     if not target["temporal_eligible"] or _lead(steps, target, now) < steps.ANALYSIS_MIN_LEAD_MINUTES:
@@ -451,6 +487,11 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
     offers = [entry for entry in catalog["entries"] if _usable_offer(entry)]
     player_options, player_coverage, player_sources = link_player_props(offers, player_history, pre, now)
     options = _market_options(offers, target, pre, tactical, now, price_status, player_options)
+    try:
+        unmodeled = _unmodeled_options(offers, options)
+    except Exception as exc:  # regla 9: nunca aborta prepare
+        print(f"  [WARN] unmodeled_options no calculado para {target['fixture_id']}: {exc}")
+        unmodeled = []
     event_dir = output / "events" / str(target["fixture_id"])
     steps._prepare_research_inbox(event_dir / "research" / "responses", str(target["bwin_event_id"]))
     path = event_dir / "catalogo.json"
@@ -485,6 +526,7 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
         "capture_coverage": catalog["capture_coverage"],
         "player_prop_coverage": player_coverage, "player_history_sources": player_sources,
         "priced_and_linked_options": options, "contradictions": tactical.get("contradictions") or [],
+        "unmodeled_options": unmodeled,
     }
 
 
@@ -538,6 +580,11 @@ def _evidence_only_packet(packet):
         options = row.get("priced_and_linked_options")
         if options:
             row_copy["priced_and_linked_options"] = [_evidence_only_option(o) for o in options]
+        # Las opciones sin modelo quedan en lote.json y en el catálogo; aquí solo su recuento,
+        # para no gastar el contexto del analista en mercados que no pueden recibir stake.
+        unmodeled = row_copy.pop("unmodeled_options", None)
+        if unmodeled is not None:
+            row_copy["unmodeled_options_count"] = len(unmodeled)
         rows.append(row_copy)
     return {**packet, "fixtures": rows}
 

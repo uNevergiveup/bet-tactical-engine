@@ -341,7 +341,10 @@ def ingest_lote_observations(
         kickoff_utc = _scalar_str(fx.get("kickoff_utc"))
         bwin_event_id = _scalar_str(fx.get("bwin_event_id"))
 
-        for opt in fx.get("priced_and_linked_options") or []:
+        # `unmodeled_options` (Paso 1B, docs/PLAN_FLUJO_ANTICIPADO.md): ofertas capturadas sin
+        # modelo, siempre `bet_authorized=False` → tier 'C'; solo acumulan evidencia, nunca stake.
+        options = list(fx.get("priced_and_linked_options") or []) + list(fx.get("unmodeled_options") or [])
+        for opt in options:
             sid = opt.get("selection_id")
             if not sid or not isinstance(sid, str):
                 counters["skipped_no_selection_id"] += 1
