@@ -55,8 +55,8 @@ def _auto():
 
 
 def _provisional():
-    base = {"fixture_id": 1, "void_rule": "ANULA_SI_NO_TITULAR", "void_rule_discrepancy": True,
-            "void_rule_verified": False, "flags": ["PROP_SIN_AJUSTE_RIVAL"]}
+    base = {"fixture_id": 1, "void_rule": "ANULA_SI_NO_TITULAR", "void_rule_discrepancy": False,
+            "void_rule_verified": True, "flags": ["PROP_SIN_AJUSTE_RIVAL"]}
     return {"candidatos": [], "en_vigilancia": [],
             "props_exploratorios": [{**base, "selection_id": "estable", "role_profile": {"level": "ESTABLE"}},
                                     {**base, "selection_id": "rota", "role_profile": {"level": "ROTA"},
@@ -84,7 +84,7 @@ class SanityReportTests(unittest.TestCase):
 
     def test_props_estable_sin_ajuste_y_rol_variable(self) -> None:
         self.assertIn("PROP_SIN_AJUSTE_RIVAL", self.flags["estable"])
-        self.assertIn("PROP_ANULACION_NO_VERIFICADA", self.flags["estable"])
+        self.assertNotIn("PROP_ANULACION_NO_VERIFICADA", self.flags["estable"])
         self.assertNotIn("PROP_ROL_VARIABLE", self.flags["estable"])
         self.assertIn("PROP_ROL_VARIABLE", self.flags["rota"])
         self.assertIn("SIN_DEVIG", self.flags["estable"])

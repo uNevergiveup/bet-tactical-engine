@@ -213,9 +213,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += ["", f"_{len(props) - MAX_PROPS_IN_MARKDOWN} props más en `revision_prefinalistas.json` "
                       "(ordenados: primero sin bloqueo del motor, después por EV)._"]
     if any(r["is_prop"] for r in report["rows"]):
-        lines += ["", "> Props: stake 0 (`PROPS_EXPLORATORY_ONLY`). Regla del usuario `ANULA_SI_NO_TITULAR`; la "
-                      "política local del repo dice que la apuesta sigue viva si el jugador entra desde el banquillo "
-                      "(`PROP_ANULACION_NO_VERIFICADA`). Sin ajuste por rival en el modelo (`PROP_SIN_AJUSTE_RIVAL`)."]
+        lines += ["", "> Props: stake 0 (`PROPS_EXPLORATORY_ONLY`). Bwin anula si el jugador no arranca de titular "
+                      "(confirmado 2026-12-04); si es titular y sale pronto, la apuesta corre. "
+                      "`PROP_ANULACION_NO_VERIFICADA` solo aparece en familias sin política de liquidación local. "
+                      "Sin ajuste por rival en el modelo (`PROP_SIN_AJUSTE_RIVAL`)."]
     return "\n".join(lines) + "\n"
 
 

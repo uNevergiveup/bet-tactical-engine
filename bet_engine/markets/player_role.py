@@ -8,10 +8,11 @@ Límite conocido (Paso 0(g)): la muestra solo trae partidos en los que el jugado
 denominador de partidos del equipo, así que `starts_rate` es titularidades / apariciones y
 `p_start_est` sobrestima la titularidad de quien a veces no sale del banquillo.
 
-Regla de anulación dada por el usuario: `ANULA_SI_NO_TITULAR`. Por eso `p_model_cond` (la
+Regla de anulación confirmada por el usuario (2026-12-04) y ya recogida en la política local
+(`PLAYER_OPTA_PROPS_SETTLEMENT_POLICY`): `ANULA_SI_NO_TITULAR`. Si no arranca de titular se anula
+aunque entre después; si arranca y sale pronto, la apuesta corre. Por eso `p_model_cond` (la
 probabilidad del motor condicionada a que juegue) NUNCA se multiplica por `p_start_est`: este solo
-informa de `p_void_est = 1 − p_start_est` (probabilidad de anulación y capital inmovilizado). La
-política local del repo dice otra cosa (ver `void_rule_check`): pregunta pendiente para el usuario.
+informa de `p_void_est = 1 − p_start_est` (probabilidad de anulación y capital inmovilizado).
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ UNSTABLE_MAX_POSITION_CONSISTENCY = 0.50
 STARTER_ROLE = "STARTER"
 
 USER_VOID_RULE = "ANULA_SI_NO_TITULAR"
+STARTER_VOID_RULE_REPO = "VOID_IF_PLAYER_NOT_IN_STARTING_XI_ACTIVE_IF_STARTER_EVEN_IF_SUBSTITUTED"
 REPO_VOID_RULE = PLAYER_OPTA_PROPS_SETTLEMENT_POLICY["participation_void_rule"]
+REPO_VOID_RULE_SOURCE = PLAYER_OPTA_PROPS_SETTLEMENT_POLICY.get("participation_void_rule_source")
 
 
 def player_role_profile(history: Iterable[dict[str, Any]] | None, *, n: int = ROLE_SAMPLE_N,
@@ -79,13 +82,15 @@ def _level(p: dict[str, Any], *, injured: bool, suspended: bool) -> tuple[str, l
 def void_rule_check(market_family: str | None, rule_text: str | None = None) -> dict[str, Any]:
     """Regla del usuario frente a la política local del repo y al texto del mercado, si existe."""
     repo_applies = str(market_family or "").upper() in PLAYER_OPTA_PROPS_SETTLEMENT_POLICY["applies_to_families"]
+    discrepancy = repo_applies and REPO_VOID_RULE != STARTER_VOID_RULE_REPO
     return {
         "void_rule": USER_VOID_RULE,
         "void_rule_text": rule_text,
         "void_rule_repo": REPO_VOID_RULE if repo_applies else None,
-        # La política local mantiene viva la apuesta si el jugador entra desde el banquillo.
-        "void_rule_discrepancy": repo_applies,
-        "void_rule_verified": bool(rule_text),
+        "void_rule_source": REPO_VOID_RULE_SOURCE if repo_applies else None,
+        "void_rule_discrepancy": discrepancy,
+        # Verificada si hay texto del mercado o si la familia está cubierta por la política confirmada.
+        "void_rule_verified": bool(rule_text) or (repo_applies and not discrepancy),
     }
 
 

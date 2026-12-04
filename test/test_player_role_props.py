@@ -75,7 +75,15 @@ class PropEntryTests(unittest.TestCase):
         self.assertEqual(row["void_rule"], USER_VOID_RULE)
         self.assertEqual(row["void_rule"], "ANULA_SI_NO_TITULAR")
         self.assertEqual(row["void_rule_repo"], REPO_VOID_RULE)
-        self.assertTrue(row["void_rule_discrepancy"])
+        # Confirmada por el usuario el 2026-12-04 y recogida en la política local: sin discrepancia.
+        self.assertEqual(REPO_VOID_RULE, "VOID_IF_PLAYER_NOT_IN_STARTING_XI_ACTIVE_IF_STARTER_EVEN_IF_SUBSTITUTED")
+        self.assertFalse(row["void_rule_discrepancy"])
+        self.assertTrue(row["void_rule_verified"])
+        self.assertEqual(row["void_rule_source"], "USER_CONFIRMED_2026-12-04")
+
+    def test_familia_sin_politica_local_queda_no_verificada(self) -> None:
+        row = prop_role_entry(_prop("a", STABLE, family="PLAYER_SCORER"))
+        self.assertIsNone(row["void_rule_repo"])
         self.assertFalse(row["void_rule_verified"])
         self.assertIn("PROP_SIN_AJUSTE_RIVAL", row["flags"])
 

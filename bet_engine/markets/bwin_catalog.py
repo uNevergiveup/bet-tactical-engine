@@ -94,7 +94,10 @@ PLAYER_OPTA_PROPS_SETTLEMENT_POLICY = {
     "settlement_provider": "OPTA_STATS_PERFORM",
     "settlement_basis": "BWIN_ES_STANDARD_OPTA_PLAYER_STATS_RULES",
     "temporal_scope_rule": "REGULATION_90_PLUS_INJURY_TIME_EXCLUDES_EXTRA_TIME_AND_PENALTY_SHOOTOUT",
-    "participation_void_rule": "VOID_ONLY_IF_PLAYER_DOES_NOT_ENTER_PITCH_ACTIVE_IF_STARTER_OR_USED_SUBSTITUTE",
+    # Confirmado por el usuario el 2026-12-04: Bwin anula si el jugador no ARRANCA de titular, aunque
+    # entre después; si es titular y sale lesionado o sustituido, la apuesta corre.
+    "participation_void_rule": "VOID_IF_PLAYER_NOT_IN_STARTING_XI_ACTIVE_IF_STARTER_EVEN_IF_SUBSTITUTED",
+    "participation_void_rule_source": "USER_CONFIRMED_2026-12-04",
     "operational_guardrail": "SYSTEM_REQUIRES_CONFIRMED_STARTER_TO_AVOID_CAMEO_MINUTE_EXPOSURE",
     "inclusive_threshold_rule": "N_PLUS_INCLUDES_EXACTLY_N",
     "historical_evidence_provider": "API_FOOTBALL",
