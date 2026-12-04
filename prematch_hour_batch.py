@@ -799,6 +799,32 @@ def _is_player_prop(option):
     return option.get("target_scope") == "PLAYER" or qp.get("evaluation_lane") == "TACTICAL_PROP_LLM_GATED"
 
 
+def _provisional_props(packet):
+    """Paso 4B: props que el motor ya evaluó (`p_model`), clasificados por perfil de rol. Stake 0
+    mientras `PROPS_EXPLORATORY_ONLY` siga en True; nunca se multiplica p_model por p_start."""
+    from bet_engine.markets.player_role import prop_role_entry
+
+    props, watch = [], []
+    for fx in packet.get("fixtures") or []:
+        if fx.get("status") != "REVISABLE":
+            continue
+        for opt in fx.get("priced_and_linked_options") or []:
+            if not _is_player_prop(opt) or (opt.get("quant_policy") or {}).get("p_model") is None:
+                continue
+            row = {**prop_role_entry({**opt, "fixture_id": fx["fixture_id"]}),
+                   "match": f"{fx.get('home')} – {fx.get('away')}", "lineup_status": fx.get("lineup_status", "PROBABLE")}
+            level = row["role_profile"]["level"]
+            if level == "ESTABLE":
+                props.append(row)
+            elif level == "ROTA":
+                props.append({**row, "flags": [*row["flags"], "ROL_VARIABLE"],
+                              "aviso": "Reevaluar con el XI oficial (T-75): el rol o la titularidad varían."})
+            else:
+                watch.append({**row, "motivo": f"PERFIL_{level}", "aviso": "Reevaluar a T-75 con el XI oficial."})
+    order = lambda r: (r["fixture_id"], -(r.get("ev_model_cond") or 0.0), r["selection_id"])  # noqa: E731
+    return sorted(props, key=order), sorted(watch, key=order)
+
+
 def _build_provisional_shortlist(packet, auto_shortlist=None):
     """`prefinalistas_provisionales.json`: Nivel A del motor (cualquier familia autorizada) con el
     riesgo de alineación del equipo y un stake provisional informativo. No altera `quant_policy`
@@ -827,11 +853,12 @@ def _build_provisional_shortlist(packet, auto_shortlist=None):
             discarded.append({**row, "motivo": f"LINEUP_RISK_{risk['level']}"})
         else:
             candidates.append(row)
+    props, watch = _provisional_props(packet)
     return {"packet_id": packet.get("packet_id"), "phase": PROVISIONAL_PHASE,
             "provisional_stake_factor": PROVISIONAL_STAKE_FACTOR,
             "note": ("Lista informativa sin XI oficial: no alimenta research ni refresh; a T-75 refresh "
                      "re-evalúa con el XI real. Explorar no autoriza stake en familias sin modelo."),
-            "candidatos": candidates, "descartados": discarded, "props_exploratorios": [], "en_vigilancia": []}
+            "candidatos": candidates, "descartados": discarded, "props_exploratorios": props, "en_vigilancia": watch}
 
 
 def prepare(args, steps):
