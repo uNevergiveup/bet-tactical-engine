@@ -787,9 +787,13 @@ def _build_exploratory_tier(packet):
     return {"packet_id": packet["packet_id"], "tier": "B", "stake_pct": 0.0, "candidates": chosen}
 
 
-# Paso 4 (docs/PLAN_FLUJO_ANTICIPADO.md): lista provisional SIN XI oficial. PROVISIONAL: el factor
-# lo decide el usuario (pregunta pendiente). Vive aquí y no en staking_and_policy.py a propósito.
-PROVISIONAL_STAKE_FACTOR = 0.5
+# Paso 4 (docs/PLAN_FLUJO_ANTICIPADO.md): lista provisional SIN XI oficial. Decisión del usuario
+# (2026-12-04): no esperar al XI si eso cuesta cuota. El recorte depende de cuánto dependa el pick de
+# la alineación: con riesgo BAJO o MEDIO se apuesta ya a stake completo del motor; sin datos de
+# descanso (DESCONOCIDO) se apuesta la mitad o se espera; con ALTO se espera al XI. Vive aquí y no
+# en staking_and_policy.py a propósito; nunca supera el stake del motor (monotonía).
+PROVISIONAL_STAKE_FACTOR_BY_RISK = {"BAJO": 1.0, "MEDIO": 1.0, "DESCONOCIDO": 0.5}
+PROVISIONAL_TIMING_BY_RISK = {"BAJO": "APOSTAR_YA", "MEDIO": "APOSTAR_YA", "DESCONOCIDO": "MITAD_O_ESPERAR_XI"}
 PROVISIONAL_PHASE = "PROVISIONAL_SIN_XI"
 PROVISIONAL_EXCLUDED_RISK = frozenset({"ALTO"})
 
@@ -847,17 +851,22 @@ def _build_provisional_shortlist(packet, auto_shortlist=None):
                "market_header_literal": opt.get("market_header_literal"),
                "selection_literal": opt.get("selection_literal"), "odd": opt.get("odd"),
                "phase": PROVISIONAL_PHASE, "lineup_status": fx.get("lineup_status", "PROBABLE"),
-               "lineup_risk": risk, "stake_pct_engine": stake,
-               "stake_pct_provisional": round(stake * PROVISIONAL_STAKE_FACTOR, 4)}
-        if risk.get("level") in PROVISIONAL_EXCLUDED_RISK:
-            discarded.append({**row, "motivo": f"LINEUP_RISK_{risk['level']}"})
+               "lineup_risk": risk, "stake_pct_engine": stake}
+        level = risk.get("level")
+        if level in PROVISIONAL_EXCLUDED_RISK:
+            discarded.append({**row, "stake_pct_provisional": 0.0, "timing": "ESPERAR_XI",
+                              "motivo": f"LINEUP_RISK_{level}"})
         else:
-            candidates.append(row)
+            factor = PROVISIONAL_STAKE_FACTOR_BY_RISK.get(level, PROVISIONAL_STAKE_FACTOR_BY_RISK["DESCONOCIDO"])
+            candidates.append({**row, "stake_pct_provisional": round(stake * factor, 4),
+                               "timing": PROVISIONAL_TIMING_BY_RISK.get(level, "MITAD_O_ESPERAR_XI")})
     props, watch = _provisional_props(packet)
     return {"packet_id": packet.get("packet_id"), "phase": PROVISIONAL_PHASE,
-            "provisional_stake_factor": PROVISIONAL_STAKE_FACTOR,
-            "note": ("Lista informativa sin XI oficial: no alimenta research ni refresh; a T-75 refresh "
-                     "re-evalúa con el XI real. Explorar no autoriza stake en familias sin modelo."),
+            "provisional_stake_factor_by_risk": dict(PROVISIONAL_STAKE_FACTOR_BY_RISK),
+            "note": ("Lista informativa sin XI oficial: no alimenta research ni refresh. Una apuesta ya colocada "
+                     "conserva su cuota: que la cuota baje después no la invalida (CLV a favor); a T-75 solo se "
+                     "decide lo no colocado o un veto por el XI real. Explorar no autoriza stake en familias "
+                     "sin modelo."),
             "candidatos": candidates, "descartados": discarded, "props_exploratorios": props, "en_vigilancia": watch}
 
 

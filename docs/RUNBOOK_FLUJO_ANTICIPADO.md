@@ -66,13 +66,24 @@ exploratorios y en vigilancia. Reingesta manual, si hiciera falta (idempotente):
 
 Solo si cumple todo: (i) sin `EV_SOSPECHOSO`; (ii) devig verificable (sin `SIN_DEVIG`); (iii) n efectiva
 ≥ 10 (sin `MUESTRA_CHICA`); (iv) si lleva `SESGO_MODELO_FAVORECE_SELECCION`, divergencia < 3 pp;
-(v) `lineup_risk` BAJO o MEDIO; (vi) sin `MERCADO_VISTO_UNA_VEZ` (la cuota existe en más de una captura).
-Stake provisional = stake del motor × 0,5 (`prefinalistas_provisionales.json`).
+(v) `lineup_risk` BAJO, MEDIO o DESCONOCIDO; (vi) sin `MERCADO_VISTO_UNA_VEZ` (la cuota existe en más de una captura).
+
+Stake provisional (`prefinalistas_provisionales.json`, campo `timing`): no se espera al XI si eso cuesta cuota.
+
+| `lineup_risk` | Stake | `timing` |
+|---|---|---|
+| BAJO o MEDIO | 100 % del motor | `APOSTAR_YA` |
+| DESCONOCIDO (sin datos de descanso) | 50 % | `MITAD_O_ESPERAR_XI` |
+| ALTO | 0 (va a `descartados`) | `ESPERAR_XI` |
+
+Si sabes que la tesis depende de un jugador concreto (duda física, rumores de rotación), espera al XI aunque
+el riesgo sea BAJO: el sistema no tiene datos de bajas. Una apuesta ya colocada conserva su cuota; que baje
+después no la invalida (es CLV a favor). A T-75 solo se decide lo no colocado o un veto por el XI real.
 
 Props: perfil `ESTABLE` y, como falta el ajuste por rival (`PROP_SIN_AJUSTE_RIVAL`), **solo observación**.
-Ojo con la regla de anulación: el repo dice que Bwin anula solo si el jugador **no entra al campo**
-(`PROP_ANULACION_NO_VERIFICADA`). Si es así, un suplente que entra al 80' deja la apuesta viva y casi
-perdida. Confirma el texto de reglas en Bwin antes de fiarte de "si no es titular, se anula".
+Regla de anulación (confirmada 2026-12-04): Bwin anula si el jugador **no arranca de titular**, aunque entre
+después. Apostar antes del XI no arriesga perder por suplencia; el riesgo es la sustitución o lesión temprana
+de un titular. Entre el 36 % y el 49 % de los props desaparecen minutos antes del partido.
 Si ninguno cumple, no se apuesta: el lote queda igualmente registrado en el ledger.
 
 ## F. Recapturas (solo Bwin, sin API-Football) a T-24 h, T-12 h y T-3 h

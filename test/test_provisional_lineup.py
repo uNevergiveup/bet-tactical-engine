@@ -66,13 +66,21 @@ class ProvisionalShortlistTests(unittest.TestCase):
         self.assertEqual(cand["market_family"], "FAMILIA_POCO_HABITUAL")
         self.assertEqual(cand["phase"], batch.PROVISIONAL_PHASE)
         self.assertEqual(cand["stake_pct_engine"], 1.0)
-        self.assertEqual(cand["stake_pct_provisional"], 1.0 * batch.PROVISIONAL_STAKE_FACTOR)
+        self.assertEqual((cand["stake_pct_provisional"], cand["timing"]), (1.0, "APOSTAR_YA"))
         self.assertEqual((out["props_exploratorios"], out["en_vigilancia"]), ([], []))
+
+    def test_stake_segun_riesgo_medio_completo_desconocido_mitad(self) -> None:
+        (medio,) = batch._build_provisional_shortlist(_packet("MEDIO"))["candidatos"]
+        self.assertEqual((medio["stake_pct_provisional"], medio["timing"]), (1.0, "APOSTAR_YA"))
+        (desc,) = batch._build_provisional_shortlist(_packet("DESCONOCIDO"))["candidatos"]
+        self.assertEqual((desc["stake_pct_provisional"], desc["timing"]), (0.5, "MITAD_O_ESPERAR_XI"))
 
     def test_riesgo_alto_va_a_descartados_con_motivo(self) -> None:
         out = batch._build_provisional_shortlist(_packet("ALTO"))
         self.assertEqual(out["candidatos"], [])
         self.assertEqual(out["descartados"][0]["motivo"], "LINEUP_RISK_ALTO")
+        self.assertEqual((out["descartados"][0]["stake_pct_provisional"], out["descartados"][0]["timing"]),
+                         (0.0, "ESPERAR_XI"))
 
     def test_no_autorizadas_y_props_no_son_candidatos(self) -> None:
         packet = _packet(options=[_option("n", authorized=False), _option("p", "PLAYER_SHOTS", scope="PLAYER")])
