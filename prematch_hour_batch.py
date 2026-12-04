@@ -492,6 +492,14 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
     except Exception as exc:  # regla 9: nunca aborta prepare
         print(f"  [WARN] unmodeled_options no calculado para {target['fixture_id']}: {exc}")
         unmodeled = []
+    try:  # Paso 4 (docs/PLAN_FLUJO_ANTICIPADO.md): riesgo de rotación del equipo sin XI; nunca aborta
+        from bet_engine.markets.lineup_risk import lineup_risk, team_schedule_context
+
+        lineup_fields = {"lineup_status": "PROBABLE",
+                         "lineup_risk": lineup_risk(team_schedule_context(pre, _kickoff(steps, target).isoformat()))}
+    except Exception as exc:
+        print(f"  [WARN] lineup_risk no calculado para {target['fixture_id']}: {exc}")
+        lineup_fields = {"lineup_status": "PROBABLE", "lineup_risk": {"level": "DESCONOCIDO", "reasons": ["ERROR_CALCULO"]}}
     event_dir = output / "events" / str(target["fixture_id"])
     steps._prepare_research_inbox(event_dir / "research" / "responses", str(target["bwin_event_id"]))
     path = event_dir / "catalogo.json"
@@ -527,6 +535,7 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
         "player_prop_coverage": player_coverage, "player_history_sources": player_sources,
         "priced_and_linked_options": options, "contradictions": tactical.get("contradictions") or [],
         "unmodeled_options": unmodeled,
+        **lineup_fields,
     }
 
 
@@ -778,6 +787,53 @@ def _build_exploratory_tier(packet):
     return {"packet_id": packet["packet_id"], "tier": "B", "stake_pct": 0.0, "candidates": chosen}
 
 
+# Paso 4 (docs/PLAN_FLUJO_ANTICIPADO.md): lista provisional SIN XI oficial. PROVISIONAL: el factor
+# lo decide el usuario (pregunta pendiente). Vive aquí y no en staking_and_policy.py a propósito.
+PROVISIONAL_STAKE_FACTOR = 0.5
+PROVISIONAL_PHASE = "PROVISIONAL_SIN_XI"
+PROVISIONAL_EXCLUDED_RISK = frozenset({"ALTO"})
+
+
+def _is_player_prop(option):
+    qp = option.get("quant_policy") or {}
+    return option.get("target_scope") == "PLAYER" or qp.get("evaluation_lane") == "TACTICAL_PROP_LLM_GATED"
+
+
+def _build_provisional_shortlist(packet, auto_shortlist=None):
+    """`prefinalistas_provisionales.json`: Nivel A del motor (cualquier familia autorizada) con el
+    riesgo de alineación del equipo y un stake provisional informativo. No altera `quant_policy`
+    ni alimenta research/refresh: a T-75 `refresh` re-evalúa con el XI real y manda."""
+    auto = auto_shortlist if auto_shortlist is not None else _build_auto_quant_shortlist(packet)
+    index = {(fx["fixture_id"], opt["selection_id"]): (fx, opt)
+             for fx in packet.get("fixtures") or [] for opt in fx.get("priced_and_linked_options") or []}
+    candidates, discarded = [], []
+    for cand in auto.get("candidates") or []:
+        fx, opt = index.get((cand["fixture_id"], cand["selection_id"]), (None, None))
+        if opt is None or _is_player_prop(opt):
+            continue  # los props van a props_exploratorios (Paso 4B), con stake 0
+        qp = opt.get("quant_policy") or {}
+        if not qp.get("bet_authorized"):
+            continue
+        risk = fx.get("lineup_risk") or {"level": "DESCONOCIDO", "reasons": ["SIN_CALCULO"]}
+        stake = float(qp.get("raw_kelly_stake_pct") or 0.0)
+        row = {"fixture_id": fx["fixture_id"], "selection_id": opt["selection_id"],
+               "match": f"{fx.get('home')} – {fx.get('away')}", "market_family": opt.get("market_family"),
+               "market_header_literal": opt.get("market_header_literal"),
+               "selection_literal": opt.get("selection_literal"), "odd": opt.get("odd"),
+               "phase": PROVISIONAL_PHASE, "lineup_status": fx.get("lineup_status", "PROBABLE"),
+               "lineup_risk": risk, "stake_pct_engine": stake,
+               "stake_pct_provisional": round(stake * PROVISIONAL_STAKE_FACTOR, 4)}
+        if risk.get("level") in PROVISIONAL_EXCLUDED_RISK:
+            discarded.append({**row, "motivo": f"LINEUP_RISK_{risk['level']}"})
+        else:
+            candidates.append(row)
+    return {"packet_id": packet.get("packet_id"), "phase": PROVISIONAL_PHASE,
+            "provisional_stake_factor": PROVISIONAL_STAKE_FACTOR,
+            "note": ("Lista informativa sin XI oficial: no alimenta research ni refresh; a T-75 refresh "
+                     "re-evalúa con el XI real. Explorar no autoriza stake en familias sin modelo."),
+            "candidatos": candidates, "descartados": discarded, "props_exploratorios": [], "en_vigilancia": []}
+
+
 def prepare(args, steps):
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
@@ -843,6 +899,11 @@ def prepare(args, steps):
     auto_shortlist_path = output / "prefinalistas_quant_auto.json"
     auto_shortlist = _build_auto_quant_shortlist(packet)
     steps._atomic_json(auto_shortlist_path, auto_shortlist)
+    provisional_path = output / "prefinalistas_provisionales.json"
+    try:  # regla 9: nunca aborta prepare
+        steps._atomic_json(provisional_path, _build_provisional_shortlist(packet, auto_shortlist))
+    except Exception as exc:
+        print(f"  [WARN] prefinalistas_provisionales no generado: {exc}")
     exploratory_path = output / "exploratorios_paper.json"
     exploratory_tier = _build_exploratory_tier(packet)
     steps._atomic_json(exploratory_path, exploratory_tier)
@@ -908,6 +969,7 @@ def prepare(args, steps):
     print(f"  lote_evidencia_json: {evidence_path}")
     print(f"  sesgo_direccional_json: {bias_path}")
     print(f"  prefinalistas_quant_auto_json: {auto_shortlist_path}")
+    print(f"  prefinalistas_provisionales_json: {provisional_path}")
     print(f"  exploratorios_paper_json: {exploratory_path} ({len(exploratory_tier['candidates'])} candidatos Nivel B)")
     print(f"  prompt_analista_cuotas: {prompt}")
     print(f"  prefinalistas_json: {response}")
