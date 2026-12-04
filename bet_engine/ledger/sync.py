@@ -32,6 +32,18 @@ def _read_json_safe(path: Path | str | None) -> dict[str, Any] | None:
         return None
 
 
+def hours_between(start_iso: Any, end_iso: Any) -> float | None:
+    """Horas de `start_iso` a `end_iso` (ISO-8601, `Z` admitido); None si falta o no parsea."""
+    try:
+        start = datetime.fromisoformat(str(start_iso).replace("Z", "+00:00"))
+        end = datetime.fromisoformat(str(end_iso).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if start.tzinfo is None or end.tzinfo is None:
+        return None
+    return round((end - start).total_seconds() / 3600.0, 3)
+
+
 def _float_or_none(val: Any) -> float | None:
     if val is None or val == "" or isinstance(val, bool):
         return None
@@ -387,6 +399,7 @@ def ingest_lote_observations(
                 "source_stage": "prepare",
                 "tier": tier,
                 "plausibility_flag": plausibility_flag(opt, fx.get("football_context")),
+                "hours_to_kickoff_open": hours_between(odd_open_utc, kickoff_utc),
             }
             status = store.upsert_lote_observation(db_path, row)
             counters[status] += 1

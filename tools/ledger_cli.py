@@ -23,7 +23,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import cache_sync, metrics, paper_settlement, store, sync  # noqa: E402
+from bet_engine.ledger import cache_sync, lifecycle, metrics, paper_settlement, store, sync  # noqa: E402
 
 _QUERY_VIEWS = (
     "v_resultados_completos",
@@ -213,6 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
     qry.add_argument("--format", choices=("table", "json"), default="table")
     qry.add_argument("--db", type=Path, default=None)
 
+    lc = sub.add_parser("lifecycle-report",
+                        help="Movimiento y desaparición de cuotas por familia y horas a kickoff (solo lectura)")
+    lc.add_argument("--db", type=Path, default=None)
+    lc.add_argument("--since", default=None, help="Fecha ISO: capturas con captured_at_utc >= este valor")
+    lc.add_argument("--format", choices=("table", "json"), default="table")
+
     r = sub.add_parser("report", help="Informe modelo vs mercado, CLV y ROI")
     r.add_argument("--db", type=Path, default=None)
     r.add_argument("--min-n", type=int, default=30)
@@ -249,6 +255,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "ingest-lote-observations":
         print(json.dumps(ingest_lote_observations(args.lote_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "lifecycle-report":
+        report = lifecycle.lifecycle_report(lifecycle.selection_lifecycles(
+            lifecycle.load_quote_rows(db, since=args.since)))
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        elif report["status"] != "OK":
+            print(report["status"])
+        else:
+            print(f"Fixtures con ≥ 2 capturas: {report['fixtures_with_2plus_captures']}")
+            cols = ["market_family", "bucket", "selections", "with_2plus_captures", "disappeared_pct",
+                    "disappeared_median_hours_to_kickoff", "move_median", "move_p10", "move_p90", "down_pct", "up_pct"]
+            print(_format_table(cols, report["groups"]))
         return 0
     if args.command == "settle-paper":
         print(json.dumps(settle_paper(db, now_utc=args.now_utc), ensure_ascii=False))

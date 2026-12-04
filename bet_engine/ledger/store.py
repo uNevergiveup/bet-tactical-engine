@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1.6-ledger"
+SCHEMA_VERSION = "1.7-ledger"
 
 _COLUMNS = (
     "fixture_id", "selection_id", "bwin_event_id", "league_id", "kickoff_utc", "market_family",
@@ -23,7 +23,7 @@ _COLUMNS = (
     "llm_decision", "llm_stake_pct", "llm_ratifies", "source_cierre_sha256", "result",
     "settlement_status", "settled_utc",
     "tier", "source_stage", "blocking_reasons", "raw_sample_n", "effective_sample_n",
-    "calibration_level", "packet_id", "plausibility_flag",
+    "calibration_level", "packet_id", "plausibility_flag", "hours_to_kickoff_open",
 )
 
 # Columnas que una actualización sí puede tocar (nunca odd_open*, p_market_fair_open).
@@ -49,7 +49,7 @@ _LOTE_REFRESH_COLUMNS = (
 # (regla de no pisar del Paso 2: una fila liquidada por `ingest_cierre_doc` no se degrada).
 _CIERRE_OWNED_COLUMNS = (
     "llm_decision", "llm_stake_pct", "llm_ratifies", "result", "settlement_status", "settled_utc",
-    "odd_open", "odd_open_utc", "p_market_fair_open",
+    "odd_open", "odd_open_utc", "p_market_fair_open", "hours_to_kickoff_open",
 )
 
 _OBS_COLUMN_TYPES = (
@@ -90,6 +90,9 @@ _OBS_COLUMN_TYPES = (
     ("calibration_level", "TEXT"),
     ("packet_id", "TEXT"),
     ("plausibility_flag", "TEXT"),
+    # Esquema 1.7 (Paso 2, docs/PLAN_FLUJO_ANTICIPADO.md): horas entre la primera cuota registrada
+    # (odd_open_utc) y el kickoff, para medir si apostar temprano rinde más. Solo se fija al insertar.
+    ("hours_to_kickoff_open", "REAL"),
 )
 
 _CANDIDATE_COLUMNS = (
