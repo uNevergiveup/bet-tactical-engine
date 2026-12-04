@@ -86,6 +86,24 @@ después. Apostar antes del XI no arriesga perder por suplencia; el riesgo es la
 de un titular. Entre el 36 % y el 49 % de los props desaparecen minutos antes del partido.
 Si ninguno cumple, no se apuesta: el lote queda igualmente registrado en el ledger.
 
+## E2. Si apuestas temprano: regístralo
+
+Cada vez que coloques una apuesta en Bwin antes del cierre, regístrala (el `selection_id` está en
+`prefinalistas_provisionales.json` o en `boleta_ejecucion.json`):
+
+```bash
+.venv/bin/python tools/ledger_cli.py place-bet --fixture-id <FIXTURE_ID> --selection-id <SELECTION_ID> --odd 2.10 --stake-pct 1.0
+```
+
+A T-75 la boleta la muestra como `📌 YA COLOCADA`: se mantiene siempre, no se reevalúa por precio. Si la
+cuota bajó, anota el CLV a favor. El consejo es solo sobre dinero nuevo: `NO_AÑADIR` (a la cuota actual ya
+no hay valor), `PUEDES_COMPLETAR` (hasta el stake del motor) o `YA_COMPLETA`. Ver lo registrado y el CLV
+acumulado (para saber si apostar temprano compensa):
+
+```bash
+.venv/bin/python tools/ledger_cli.py placed-bets
+```
+
 ## F. Recapturas (solo Bwin, sin API-Football) a T-24 h, T-12 h y T-3 h
 
 ```bash

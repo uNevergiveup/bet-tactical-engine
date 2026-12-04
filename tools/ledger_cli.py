@@ -9,6 +9,8 @@ Uso:
   .venv/bin/python tools/ledger_cli.py ingest-shortlist --lote-json RUTA/lote.json --shortlist RUTA/prefinalistas.json [--cierre-json RUTA] [--db RUTA]
   .venv/bin/python tools/ledger_cli.py query [--sql "SELECT ..."] [--view v_resultados_completos] [--limit 25] [--format table|json] [--db RUTA]
   .venv/bin/python tools/ledger_cli.py report [--db RUTA] [--min-n 30] [--tier A|B|C] [--since YYYY-MM-DD] [--only-settled]
+  .venv/bin/python tools/ledger_cli.py place-bet --fixture-id ID --selection-id SEL --odd 2.10 --stake-pct 1.0 [--amount 10] [--note TEXTO]
+  .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import cache_sync, lifecycle, metrics, paper_settlement, store, sync  # noqa: E402
+from bet_engine.ledger import cache_sync, lifecycle, metrics, paper_settlement, placed_bets, store, sync  # noqa: E402
 
 _QUERY_VIEWS = (
     "v_resultados_completos",
@@ -42,6 +44,7 @@ _QUERY_VIEWS = (
     "api_cache_index",
     "api_fixture_stats",
     "api_player_stats",
+    "placed_bets",
 )
 
 
@@ -219,6 +222,21 @@ def build_parser() -> argparse.ArgumentParser:
     lc.add_argument("--since", default=None, help="Fecha ISO: capturas con captured_at_utc >= este valor")
     lc.add_argument("--format", choices=("table", "json"), default="table")
 
+    pb = sub.add_parser("place-bet", help="Registra una apuesta que ya colocaste en Bwin (el cierre la respeta)")
+    pb.add_argument("--fixture-id", type=int, required=True)
+    pb.add_argument("--selection-id", required=True, help="Como aparece en prefinalistas*.json o boleta_ejecucion.json")
+    pb.add_argument("--odd", type=float, required=True, help="Cuota a la que apostaste")
+    pb.add_argument("--stake-pct", type=float, required=True, help="Stake en %% del bank (p. ej. 1.0)")
+    pb.add_argument("--amount", type=float, default=None, help="Importe en tu moneda (opcional)")
+    pb.add_argument("--placed-at-utc", default=None, help="Por defecto ahora")
+    pb.add_argument("--note", default=None)
+    pb.add_argument("--db", type=Path, default=None)
+
+    pl = sub.add_parser("placed-bets", help="Lista las apuestas colocadas con su CLV")
+    pl.add_argument("--fixture-id", type=int, default=None)
+    pl.add_argument("--format", choices=("table", "json"), default="table")
+    pl.add_argument("--db", type=Path, default=None)
+
     r = sub.add_parser("report", help="Informe modelo vs mercado, CLV y ROI")
     r.add_argument("--db", type=Path, default=None)
     r.add_argument("--min-n", type=int, default=30)
@@ -285,6 +303,37 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
         else:
             print(_format_table(cols, rows))
+        return 0
+    if args.command == "place-bet":
+        try:
+            row = placed_bets.record_placed_bet(
+                db, fixture_id=args.fixture_id, selection_id=args.selection_id, odd=args.odd,
+                stake_pct=args.stake_pct, stake_amount=args.amount, placed_at_utc=args.placed_at_utc, note=args.note)
+        except ValueError as exc:
+            print(f"✗ No se registró: {exc}")
+            return 1
+        market = f"{row['market_header_literal']} → {row['selection_literal']}" if row["market_header_literal"] else "(mercado desconocido)"
+        print(f"✓ Apuesta #{row['id']} registrada: fixture {row['fixture_id']} · {market} @ {row['odd_taken']:.2f} · "
+              f"{row['stake_pct']:.2f} % del bank")
+        for warning in row["warnings"]:
+            print(f"  ⚠ {warning}")
+        print("  El cierre a T-75 la mantendrá y solo te dirá si conviene añadir más.")
+        return 0
+    if args.command == "placed-bets":
+        rows = placed_bets.placed_bets(db, fixture_id=args.fixture_id)
+        if args.format == "json":
+            print(json.dumps({"bets": rows, "clv": placed_bets.clv_summary(db)}, ensure_ascii=False, indent=2))
+            return 0
+        if not rows:
+            print("No hay apuestas colocadas registradas.")
+            return 0
+        cols = ["id", "fixture_id", "market_header_literal", "selection_literal", "odd_taken", "stake_pct",
+                "odd_last_seen", "clv_pct", "status", "placed_at_utc"]
+        print(_format_table(cols, rows))
+        summary = placed_bets.clv_summary(db)
+        if summary["bets_with_clv"]:
+            print(f"\nCLV: {summary['bets_with_clv']} apuestas · mediana {summary['clv_median']:+.1%} · "
+                  f"{summary['positive_pct']:.0f} % entraron a mejor cuota que la posterior")
         return 0
     if args.command == "report":
         report = build_report(

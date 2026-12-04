@@ -1713,7 +1713,46 @@ def _refresh_output_dir(refresh_root: Path, now_utc: datetime, lineup_mode: str,
     raise RuntimeError(f"REFRESH_DIR_COLLISION:{base}")
 
 
-def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by_fixture, published, *, bankroll, currency):
+def _attach_placed_bets(portfolio, fixture_id, *, db_path=None, now_utc=None):
+    """Apuestas que el usuario ya colocó (tools/ledger_cli.py place-bet). Se mantienen siempre: el
+    cierre no las reevalúa por precio, solo anota movimiento de cuota/CLV y aconseja sobre dinero
+    NUEVO. No cambia `stake_pct_bank` ni la decisión del ticket. Nunca aborta el cierre."""
+    try:
+        from bet_engine.ledger import placed_bets, store
+
+        db = db_path or store.default_db_path()
+        if not Path(db).is_file():
+            return []
+        bets = placed_bets.placed_bets(db, fixture_id=fixture_id, status="ABIERTA")
+        if not bets:
+            return []
+        by_sel = defaultdict(list)
+        for bet in bets:
+            by_sel[bet["selection_id"]].append(bet)
+        allocations = {a["selection_id"]: a for a in portfolio.get("allocations") or []}
+        reviews = []
+        for sel_id, sel_bets in sorted(by_sel.items()):
+            alloc = allocations.get(sel_id) or {}
+            review = placed_bets.review_placed(
+                sel_bets, odd_now=alloc.get("odd"), engine_authorized=alloc.get("decision") == "BET",
+                engine_stake_pct=float(alloc.get("stake_pct_bank") or 0.0))
+            review.update(selection_id=sel_id, in_ticket=bool(alloc),
+                          market_header_literal=alloc.get("market_header_literal") or sel_bets[0].get("market_header_literal"),
+                          selection_literal=alloc.get("selection_literal") or sel_bets[0].get("selection_literal"))
+            if alloc:
+                alloc["already_placed"] = review
+            for bet in sel_bets:
+                placed_bets.update_last_seen(db, bet["id"], alloc.get("odd"),
+                                             at_utc=now_utc.isoformat() if now_utc else None)
+            reviews.append(review)
+        return reviews
+    except Exception as exc:  # noqa: BLE001 - el registro manual nunca bloquea el cierre
+        print(f"[apuestas-colocadas] Aviso: no se pudieron revisar ({exc})")
+        return []
+
+
+def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by_fixture, published, *, bankroll, currency,
+                                       placed_db_path=None):
     """Evalúa cada candidato refrescado con las reglas anti-fugas, piso de cuota,
     desduplicación por correlación intra-partido y Kelly Fraccional, generando
     `boleta_ejecucion.json` y `boleta_ejecucion.md` al instante (<2s).
@@ -1830,6 +1869,9 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
             bankroll=bankroll,
             currency=currency,
         )
+        placed_reviews = _attach_placed_bets(portfolio, fid, db_path=placed_db_path, now_utc=published)
+        if placed_reviews:
+            portfolio["placed_bets"] = placed_reviews
         row["execution_ticket"] = portfolio
         row["financial_decision"] = portfolio["match_decision"]
         total_batch_bets += portfolio["authorized_picks_count"]
@@ -1872,6 +1914,11 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
         md.append(f"- Inicio: `{fx['kickoff_madrid']}` | Modo XI: `{fx['effective_lineup_mode']}` | Decisión partido: **`{fx['match_decision']}`** (`{fx['total_match_stake_pct']:.2f}%` = `{fx['total_match_amount']:.2f} {currency}`)")
         if not fx["allocations"]:
             md.append("- Sin candidatos elegibles en esta modalidad.")
+        for review in fx.get("placed_bets") or []:
+            taken = f"{review['odd_taken_avg']:.2f}" if review.get("odd_taken_avg") else "N/D"
+            now_txt = f"{review['odd_now']:.2f}" if review.get("odd_now") else "N/D"
+            md.append(f"- 📌 **YA COLOCADA** · `{review['market_header_literal']} → {review['selection_literal']}` "
+                      f"@ `{taken}` ({review['stake_pct_placed']:.2f}%) · cuota ahora `{now_txt}` → {review['text']}")
         for alloc in fx["allocations"]:
             odd_txt = f"{alloc['odd']:.2f}" if alloc.get("odd") else "N/D"
             ev_txt = f"{alloc['ev_model']:+.1%}" if alloc.get("ev_model") is not None else "N/D"

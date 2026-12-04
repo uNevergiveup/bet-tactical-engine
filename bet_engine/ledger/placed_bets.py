@@ -1,0 +1,190 @@
+"""Apuestas que el usuario ya colocó en Bwin (registro manual, sin red).
+
+Por qué existe: el cierre a T-75 reevalúa cada pick con la cuota de ese momento. Si el usuario
+apostó días antes a 2,10 y la cuota bajó a 1,80, el cierre diría "NO BET" como si fuera a entrar
+ahora. Con este registro el cierre sabe que la apuesta ya está hecha y:
+
+- no la reevalúa por precio: se mantiene (una apuesta colocada no se puede deshacer);
+- anota el movimiento de cuota y el CLV (`odd_taken / odd_now − 1`): positivo = entró a mejor
+  precio que el mercado posterior, la mejor señal de que el pick tenía valor;
+- solo aconseja sobre dinero NUEVO: si a la cuota actual el motor ya no autoriza, "no añadas más";
+  si autoriza, cuánto queda hasta el stake del motor (nunca más, regla de monotonía).
+
+Tabla aditiva `placed_bets` (CREATE TABLE IF NOT EXISTS); no toca otras tablas.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from bet_engine.ledger import store
+
+MAX_STAKE_PCT = 3.0  # tope por partido del motor; un registro por encima es casi seguro un error
+FLAT_MOVE = 0.005  # |movimiento| < 0,5 % se considera sin cambio
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS placed_bets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fixture_id INTEGER NOT NULL,
+    selection_id TEXT NOT NULL,
+    odd_taken REAL NOT NULL,
+    stake_pct REAL NOT NULL,
+    stake_amount REAL,
+    placed_at_utc TEXT NOT NULL,
+    market_header_literal TEXT,
+    selection_literal TEXT,
+    note TEXT,
+    odd_last_seen REAL,
+    odd_last_seen_at_utc TEXT,
+    clv_pct REAL,
+    status TEXT NOT NULL DEFAULT 'ABIERTA',
+    created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_placed_fixture ON placed_bets(fixture_id, selection_id);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def ensure_table(db_path: Path | str) -> None:
+    store.init_db(db_path)
+    with closing(store._connect(db_path)) as conn:
+        conn.executescript(_SCHEMA)
+        conn.commit()
+
+
+def _literals(conn, fixture_id: int, selection_id: str) -> tuple[str | None, str | None, float | None]:
+    """Mercado, selección y última cuota conocida en `bwin_quotes` (para confirmar qué se registra)."""
+    row = conn.execute(
+        """SELECT q.market_header_literal, q.selection_literal, q.odd FROM bwin_quotes q
+           LEFT JOIN bwin_snapshots s ON s.txt_sha256 = q.snapshot_sha256 AND s.fixture_id = q.fixture_id
+           WHERE q.fixture_id = ? AND q.selection_id = ?
+           ORDER BY s.captured_at_utc DESC LIMIT 1""",
+        (fixture_id, selection_id),
+    ).fetchone()
+    return (row[0], row[1], row[2]) if row else (None, None, None)
+
+
+def record_placed_bet(db_path: Path | str, *, fixture_id: int, selection_id: str, odd: float, stake_pct: float,
+                      stake_amount: float | None = None, placed_at_utc: str | None = None,
+                      note: str | None = None) -> dict[str, Any]:
+    """Registra una apuesta colocada. Devuelve la fila con los literales encontrados (o avisos)."""
+    if not odd or float(odd) <= 1.0:
+        raise ValueError("CUOTA_INVALIDA: la cuota debe ser mayor que 1")
+    if not stake_pct or not 0.0 < float(stake_pct) <= MAX_STAKE_PCT:
+        raise ValueError(f"STAKE_INVALIDO: el stake debe estar entre 0 y {MAX_STAKE_PCT} % del bank")
+    ensure_table(db_path)
+    with closing(store._connect(db_path)) as conn:
+        header, selection, odd_seen = _literals(conn, int(fixture_id), str(selection_id))
+        row = {
+            "fixture_id": int(fixture_id), "selection_id": str(selection_id), "odd_taken": float(odd),
+            "stake_pct": float(stake_pct), "stake_amount": stake_amount, "placed_at_utc": placed_at_utc or _now(),
+            "market_header_literal": header, "selection_literal": selection, "note": note,
+            "status": "ABIERTA", "created_at_utc": _now(),
+        }
+        cur = conn.execute(f"INSERT INTO placed_bets ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                           tuple(row.values()))
+        conn.commit()
+    warnings = []
+    if header is None:
+        warnings.append("SELECCION_NO_ENCONTRADA_EN_EL_LEDGER: revisa fixture_id y selection_id")
+    elif odd_seen and abs(float(odd) / float(odd_seen) - 1.0) > 0.10:
+        warnings.append(f"CUOTA_MUY_DISTINTA_A_LA_CAPTURADA({odd_seen})")
+    return {**row, "id": cur.lastrowid, "warnings": warnings}
+
+
+def _table_exists(db_path: Path | str) -> bool:
+    if not Path(db_path).is_file():
+        return False
+    with closing(store._connect(db_path)) as conn:
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='placed_bets'").fetchone() is not None
+
+
+def placed_bets(db_path: Path | str, *, fixture_id: int | None = None, status: str | None = None) -> list[dict[str, Any]]:
+    """Solo lectura: si la tabla aún no existe (nadie registró apuestas) devuelve [] sin crear nada."""
+    if not _table_exists(db_path):
+        return []
+    where, params = [], []
+    if fixture_id is not None:
+        where.append("fixture_id = ?")
+        params.append(int(fixture_id))
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    sql = "SELECT * FROM placed_bets" + (f" WHERE {' AND '.join(where)}" if where else "") + " ORDER BY placed_at_utc, id"
+    with closing(store._connect(db_path)) as conn:
+        return [dict(r) for r in conn.execute(sql, tuple(params))]
+
+
+def update_last_seen(db_path: Path | str, bet_id: int, odd_now: float | None, *, at_utc: str | None = None) -> None:
+    """Guarda la última cuota vista (la del cierre más cercano al kickoff ≈ cuota de cierre) y el CLV."""
+    if odd_now is None or not _table_exists(db_path):
+        return
+    with closing(store._connect(db_path)) as conn:
+        row = conn.execute("SELECT odd_taken FROM placed_bets WHERE id = ?", (bet_id,)).fetchone()
+        if row is None:
+            return
+        conn.execute("UPDATE placed_bets SET odd_last_seen = ?, odd_last_seen_at_utc = ?, clv_pct = ? WHERE id = ?",
+                     (float(odd_now), at_utc or _now(), clv_pct(row[0], odd_now), bet_id))
+        conn.commit()
+
+
+def clv_pct(odd_taken: float | None, odd_now: float | None) -> float | None:
+    if not odd_taken or not odd_now:
+        return None
+    return round(float(odd_taken) / float(odd_now) - 1.0, 4)
+
+
+def review_placed(bets: list[dict[str, Any]], *, odd_now: float | None, engine_authorized: bool,
+                  engine_stake_pct: float) -> dict[str, Any]:
+    """Revisión pura de las apuestas ya colocadas de UNA selección frente a la cuota actual.
+
+    La apuesta colocada siempre se mantiene; el consejo es solo sobre dinero nuevo.
+    """
+    placed_pct = round(sum(float(b["stake_pct"]) for b in bets), 4)
+    weighted = sum(float(b["odd_taken"]) * float(b["stake_pct"]) for b in bets)
+    odd_taken = round(weighted / placed_pct, 4) if placed_pct else None
+    clv = clv_pct(odd_taken, odd_now)
+    if clv is None:
+        movement = "SIN_CUOTA_ACTUAL"
+    elif clv > FLAT_MOVE:
+        movement = "CUOTA_BAJO"
+    elif clv < -FLAT_MOVE:
+        movement = "CUOTA_SUBIO"
+    else:
+        movement = "SIN_CAMBIO"
+    remaining = round(max(0.0, float(engine_stake_pct or 0.0) - placed_pct), 4) if engine_authorized else 0.0
+    if not engine_authorized:
+        advice = "NO_AÑADIR"
+        text = ("Mantén la apuesta colocada. A la cuota actual el motor ya no ve valor: no añadas más dinero. "
+                "Eso no invalida tu entrada anterior.")
+    elif remaining > 0:
+        advice = "PUEDES_COMPLETAR"
+        text = f"Mantén la apuesta colocada. Puedes añadir como máximo {remaining:.2f} % del bank a la cuota actual."
+    else:
+        advice = "YA_COMPLETA"
+        text = "Mantén la apuesta colocada. Ya cubre el stake del motor: no añadas más."
+    if movement == "CUOTA_BAJO":
+        text += f" La cuota bajó desde tu entrada (CLV {clv:+.1%}): entraste a mejor precio que el mercado."
+    elif movement == "CUOTA_SUBIO":
+        text += f" La cuota subió desde tu entrada (CLV {clv:+.1%}): hoy se paga mejor que cuando entraste."
+    return {"placed_count": len(bets), "stake_pct_placed": placed_pct, "odd_taken_avg": odd_taken,
+            "odd_now": odd_now, "clv_pct": clv, "movement": movement, "keep": True,
+            "advice": advice, "stake_pct_remaining": remaining, "text": text,
+            "bet_ids": [b["id"] for b in bets]}
+
+
+def clv_summary(db_path: Path | str) -> dict[str, Any]:
+    """Resumen para decidir con datos si apostar temprano compensa."""
+    rows = [r for r in placed_bets(db_path) if r.get("clv_pct") is not None]
+    if not rows:
+        return {"bets_with_clv": 0}
+    values = sorted(float(r["clv_pct"]) for r in rows)
+    return {"bets_with_clv": len(values), "clv_median": values[len(values) // 2],
+            "clv_mean": round(sum(values) / len(values), 4),
+            "positive_pct": round(100.0 * sum(1 for v in values if v > FLAT_MOVE) / len(values), 1)}
