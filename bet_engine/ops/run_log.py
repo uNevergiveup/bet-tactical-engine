@@ -47,6 +47,12 @@ STATUS_HELP: dict[str, tuple[str, str, str]] = {
                           "Mira el motivo en estado.json del partido; normalmente se resuelve recapturando."),
     "CIERRE_OPERATIVO": ("PENDIENTE", "Ya es demasiado tarde para este partido (cerca del inicio o empezado).",
                          "Nada que hacer: queda registrado en el ledger."),
+    "DATOS_INSUFICIENTES": ("PENDIENTE", "La ficha profunda del partido no tiene datos suficientes (eventos, alineaciones o estadísticas).",
+                            "Descartado del lote: no admite prefinalistas. Mira ficha_partido.md del evento para ver qué falta."),
+    "NO_DISPONIBLE_BWIN": ("PENDIENTE", "Bwin retiró el evento («este evento no está disponible»): aplazado, "
+                                        "cancelado o sin oferta.",
+                           "Descartado del lote; no hace falta repetir. Si crees que vuelve a estar en Bwin, "
+                           "repite el prepare de esa hora."),
     "ERROR_REINTENTABLE": ("ERROR", "Falló algo transitorio (red, página, API).",
                            "Repite el mismo comando; si vuelve a fallar, abre el log completo."),
 }
@@ -54,6 +60,7 @@ OK_KIND, PENDING_KIND, ERROR_KIND = "OK", "PENDIENTE", "ERROR"
 
 # fragmento de error -> qué hacer
 ERROR_HELP: dict[str, str] = {
+    "BWIN_EVENT_UNAVAILABLE": "Bwin retiró ese evento (aplazado, cancelado o sin oferta): queda descartado, no hace falta repetir.",
     "NO_VERIFIED_FIXTURES_IN_HOUR": "No hay partidos verificados en esa hora: normal en la rejilla de 2 h. Prueba otra --hour.",
     "LIVE_ODDS_CAPTURE_REQUIRES_REAL_CLOCK": "Quita --asof: una captura en vivo usa la hora real.",
     "NO_SHORTLIST_CANDIDATES_FOR_REQUESTED_FIXTURE": "Ese fixture no está en el shortlist: revisa --fixture-id o el --shortlist.",
@@ -154,10 +161,11 @@ class RunSummary:
         return None
 
     def overall(self, exit_code: int) -> str:
-        if exit_code != 0 or self.errors:
+        if exit_code != 0 or (self.errors and not self.fixtures):
             return "FALLÓ"
         kinds = {STATUS_HELP.get(f["status"], (PENDING_KIND,))[0] for f in self.fixtures.values()}
-        if ERROR_KIND in kinds:
+        # Un ERROR de un solo partido (p. ej. el scraper de Bwin) con el comando terminado no tumba el lote.
+        if ERROR_KIND in kinds or self.errors:
             return "CON_ERRORES_PARCIALES"
         if PENDING_KIND in kinds:
             return "CON_PENDIENTES"

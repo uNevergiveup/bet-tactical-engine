@@ -171,6 +171,8 @@ Más de 4,5 : 2.00
             offers = {entry["market_family"]: entry for entry in cat["entries"]}
             self.assertEqual((offers["SHOTS_COLLECTIVE"]["target_scope"], offers["SHOTS_COLLECTIVE"]["direction"],
                               offers["SHOTS_COLLECTIVE"]["line"]), ("HOME", "at_least", "18"))
+            # Remates de equipo (2026-12-06): clave para el modelo ("18+" = más de 17,5), sin contrato verificado.
+            self.assertEqual(offers["SHOTS_COLLECTIVE"]["canonical_key"], "home_over_17_5_shots")
             self.assertEqual(offers["ON_TARGET_COLLECTIVE"]["target_scope"], "MATCH")
             self.assertEqual(offers["ON_TARGET_COLLECTIVE"]["canonical_key"], "over_9_5_on_target")
             self.assertEqual(offers["ON_TARGET_COLLECTIVE"]["contract_id"], "over_9_5_on_target")

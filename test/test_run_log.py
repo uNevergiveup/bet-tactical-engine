@@ -62,6 +62,18 @@ class RunSummaryTests(unittest.TestCase):
         text = run_log.render_summary(result, label="x", seconds=1, log_path=None)
         self.assertIn("rejilla de 2 h", text)
 
+    def test_error_de_un_partido_no_tumba_el_lote(self) -> None:
+        # 2026-12-05: el scraper de un partido escribió "ERROR: Locator.wait_for: Timeout" y el lote
+        # (exit 0, 12 partidos REVISABLE) se resumía como FALLÓ.
+        summary = run_log.RunSummary("hour-batch-prepare")
+        for line in ("[hour-batch-prepare] 1001 REVISABLE", "ERROR: Locator.wait_for: Timeout 45000ms exceeded.",
+                     "[hour-batch-prepare] 1002 NO_DISPONIBLE_BWIN | BWIN_EVENT_UNAVAILABLE:/x/scraper"):
+            summary.feed(line)
+        result = summary.as_dict(0)
+        self.assertEqual(result["overall"], "CON_ERRORES_PARCIALES")
+        text = run_log.render_summary(result, label="x", seconds=1, log_path=None)
+        self.assertIn("Bwin retiró el evento", text)
+
     def test_modo(self) -> None:
         with mock.patch.dict("os.environ", {}, clear=False):
             self.assertEqual(run_log.resolve_mode(["hour-batch-prepare", "--verbose"], _FakeTTY())[0], "raw")

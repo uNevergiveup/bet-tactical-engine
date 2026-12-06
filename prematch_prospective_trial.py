@@ -793,7 +793,7 @@ def main(argv=None):
     p.add_argument('--max-odds-age',type=int,default=120)
     p.add_argument('--history',type=int,default=20)
     p.add_argument('--coverage-rules',type=Path)
-    p.add_argument('--details',type=int,default=8)
+    p.add_argument('--details',type=int,default=20)
     p.add_argument('--min-lead',type=int,default=60)
     p.add_argument('--confirm-external',action='store_true')
     args=p.parse_args(argv)

@@ -450,6 +450,11 @@ CREATE VIEW v_resultados_completos AS
 SELECT
     sc.id AS candidate_row_id,
     sc.packet_id,
+    -- P6 (auditoría 2026-12-06): repetir prepare en la misma hora crea otro paquete con los mismos
+    -- candidatos; para medir acierto o ROI filtra es_ultimo_paquete = 1 y no cuentes dos veces.
+    CASE WHEN sc.id = (SELECT MAX(sc2.id) FROM shortlist_candidates sc2
+                       WHERE sc2.origin = sc.origin AND sc2.fixture_id = sc.fixture_id
+                         AND sc2.selection_id = sc.selection_id) THEN 1 ELSE 0 END AS es_ultimo_paquete,
     sc.origin,
     sc.role,
     sc.kickoff_madrid,
@@ -518,8 +523,8 @@ SELECT
     (SELECT COUNT(*) FROM bwin_snapshots bs WHERE bs.fixture_id = f.fixture_id) AS bwin_snapshots_count,
     (SELECT MAX(bs.total_selections) FROM bwin_snapshots bs WHERE bs.fixture_id = f.fixture_id) AS max_bwin_selections,
     (SELECT COUNT(*) FROM research_reports rr WHERE rr.fixture_id = f.fixture_id AND rr.audit_status = 'ACCEPTED') AS gemini_reports_accepted,
-    (SELECT COUNT(*) FROM shortlist_candidates sc WHERE sc.fixture_id = f.fixture_id AND sc.origin = 'PYTHON') AS python_candidates,
-    (SELECT COUNT(*) FROM shortlist_candidates sc WHERE sc.fixture_id = f.fixture_id AND sc.origin = 'LLM') AS llm_candidates,
+    (SELECT COUNT(DISTINCT sc.selection_id) FROM shortlist_candidates sc WHERE sc.fixture_id = f.fixture_id AND sc.origin = 'PYTHON') AS python_candidates,
+    (SELECT COUNT(DISTINCT sc.selection_id) FROM shortlist_candidates sc WHERE sc.fixture_id = f.fixture_id AND sc.origin = 'LLM') AS llm_candidates,
     (SELECT ld.decision FROM llm_decisions ld WHERE ld.fixture_id = f.fixture_id ORDER BY ld.id DESC LIMIT 1) AS latest_llm_decision,
     (SELECT ld.stake_pct FROM llm_decisions ld WHERE ld.fixture_id = f.fixture_id ORDER BY ld.id DESC LIMIT 1) AS latest_llm_stake_pct,
     (SELECT ld.final_hg FROM llm_decisions ld WHERE ld.fixture_id = f.fixture_id ORDER BY ld.id DESC LIMIT 1) AS final_hg,

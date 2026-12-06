@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Genera el artefacto de acreditación LIMITADA para GOALS_FT/DOMESTIC_LEAGUE a partir del
+"""Genera el artefacto de acreditación LIMITADA para GOALS_FT/DOMESTIC_LEAGUE.
+
+Desde 2026-12-05 acredita el modelo con λ de goles recalibrada (MODEL_VERSION
+CoherentMatchModeler_2.2_goal_rate_recal) usando la evaluación OOS de
+`tools/evaluate_goal_rate_recalibration.py` (ejecútalo antes). Historia: nació a partir del
 backtest ya reproducido y comprometido en el repositorio (hallazgo 1 de la auditoría
 hour_batches 2026-12-02, corrección del hallazgo 4: "Carril 1 está 100% apagado hoy").
 
-NO ejecuta ningún backtest nuevo ni inventa métricas: toma `aggregate.oos_n/ece/brier/
-log_loss` del split CLUB/L20/2248 de `audit/iteracion_2_1a/BASELINE_REPRODUCIBLE.json`
-(generado por `tools/reproduce_baseline_backtest.py`, comando y semilla documentados ahí
-mismo). Los únicos valores que este script CALCULA (no toma del backtest) son
+NO ejecuta ningún backtest nuevo ni inventa métricas: toma `oos_n/ece/brier/log_loss` de
+over 2.5 de `audit/iteracion_2_2_goal_rate/RECALIBRACION_LAMBDA.json` (mitad temporal de test
+de las predicciones CLUB/L20 de `audit/iteracion_2_1a/PREDICCIONES_OOS.csv`, con la λ
+recalibrada). Los únicos valores que este script CALCULA son
 `baseline_brier`/`baseline_log_loss`: el Brier/log-loss de un pronóstico constante que
 siempre predice la tasa observada (`obs_rate`), el baseline de referencia estándar en
 verificación de pronósticos (Brier Skill Score) -- fórmulas cerradas, no un backtest nuevo.
@@ -30,36 +34,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BACKTEST_JSON = ROOT / "audit/iteracion_2_1a/BASELINE_REPRODUCIBLE.json"
 PREDICTIONS_CSV = ROOT / "audit/iteracion_2_1a/PREDICCIONES_OOS.csv"
 DISTRIBUTIONS_PY = ROOT / "bet_engine/modeling/distributions.py"
 OUT_PATH = ROOT / "config/calibration/goals_ft_domestic_league.json"
+RECAL_JSON = ROOT / "audit/iteracion_2_2_goal_rate/RECALIBRACION_LAMBDA.json"
+RECAL_CSV = ROOT / "audit/iteracion_2_2_goal_rate/PREDICCIONES_OOS_RECALIBRADAS.csv"
 
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _oos_window_from_csv() -> tuple[str, str]:
-    """Rango real de kickoff de las filas CLUB/L20 usadas en el split de 2248 (no inventado:
-    leído directamente de PREDICCIONES_OOS.csv)."""
-    kickoffs = []
-    with PREDICTIONS_CSV.open(newline="", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            if row["window"] == "L20" and row["in_split_2248_test"] == "True" and row["stratum"] != "NATIONAL_TEAM":
-                kickoffs.append(row["kickoff_utc"])
-    if not kickoffs:
-        raise RuntimeError("NO_CLUB_L20_ROWS_FOUND_IN_PREDICTIONS_CSV")
-    return min(kickoffs), max(kickoffs)
-
-
-def _club_l20_rows() -> list[dict[str, str]]:
-    """Filas CLUB/L20 del split de test del CSV de predicciones OOS."""
-    with PREDICTIONS_CSV.open(newline="", encoding="utf-8") as fh:
-        return [
-            row for row in csv.DictReader(fh)
-            if row["window"] == "L20" and row["in_split_2248_test"] == "True" and row["stratum"] != "NATIONAL_TEAM"
-        ]
 
 
 def paired_bootstrap_mean_ci(values: list[float], reps: int = 2000, seed: int = 42) -> tuple[float, float]:
@@ -87,39 +70,51 @@ def brier_improvement_stats(rows: list[dict[str, str]]) -> dict[str, float]:
     }
 
 
-def main() -> None:
-    backtest = json.loads(BACKTEST_JSON.read_text(encoding="utf-8"))
-    club_l20 = backtest["split_2248_deterministic"]["L20"]["CLUB"]
-    over25 = club_l20["binary_markets"]["over_2_5"]
-    oos_n = club_l20["n_fixtures"]
-    obs_rate = over25["obs_rate"]
+def _recal_rows() -> list[dict[str, str]]:
+    """Predicciones OOS del modelo vigente (λ recalibrada) en la mitad temporal de test."""
+    with RECAL_CSV.open(newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
 
-    # Baseline de referencia estándar (pronóstico constante = tasa observada), NO un backtest.
+
+def main() -> None:
+    """Acredita (LIMITADA) el modelo vigente con la evaluación OOS de la recalibración de λ
+    (2026-12-05). Las métricas salen de `audit/iteracion_2_2_goal_rate/`, que
+    `tools/evaluate_goal_rate_recalibration.py` genera desde PREDICCIONES_OOS.csv del baseline;
+    aquí solo se recalculan el baseline constante (tasa observada) y el IC bootstrap."""
+    recal = json.loads(RECAL_JSON.read_text(encoding="utf-8"))
+    if not recal.get("configured_matches_fit"):
+        raise SystemExit("RECALIBRACION_NO_COINCIDE: vuelve a ejecutar tools/evaluate_goal_rate_recalibration.py")
+    from bet_engine.modeling.distributions import MODEL_VERSION
+
+    rows = _recal_rows()
+    over25 = recal["test_recalibrated"]["over_2_5"]
+    oos_n = len(rows)
+    obs_rate = over25["obs_rate"]
     baseline_brier = round(obs_rate * (1.0 - obs_rate), 6)
     eps = 1e-4
     p = max(eps, min(1.0 - eps, obs_rate))
     baseline_log_loss = round(-(p * math.log(p) + (1.0 - p) * math.log(1.0 - p)), 6)
-
-    start_utc, end_utc = _oos_window_from_csv()
-    improvement = brier_improvement_stats(_club_l20_rows())
+    improvement = brier_improvement_stats(rows)
+    kickoffs = sorted(r["kickoff_utc"] for r in rows)
 
     doc = {
         "schema_version": "1.0-calibration-accreditation",
         "family": "GOALS_FT",
         "competition_type": "DOMESTIC_LEAGUE",
-        "model_version": backtest["model_version"],
+        "model_version": MODEL_VERSION,
         "generated_utc": datetime.now(timezone.utc).isoformat(),
         "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_calibration_artifact.py",
         "code_hashes": {
             "bet_engine/modeling/distributions.py": _sha256(DISTRIBUTIONS_PY),
         },
         "corpus_sources": [
-            {"path": "audit/iteracion_2_1a/BASELINE_REPRODUCIBLE.json", "sha256": _sha256(BACKTEST_JSON)},
             {"path": "audit/iteracion_2_1a/PREDICCIONES_OOS.csv", "sha256": _sha256(PREDICTIONS_CSV)},
+            {"path": "audit/iteracion_2_2_goal_rate/RECALIBRACION_LAMBDA.json", "sha256": _sha256(RECAL_JSON)},
+            {"path": "audit/iteracion_2_2_goal_rate/PREDICCIONES_OOS_RECALIBRADAS.csv", "sha256": _sha256(RECAL_CSV)},
         ],
-        "oos_window": {"start_utc": start_utc, "end_utc": end_utc},
-        # boundary_audit.split_2248_disjoint_fids=true en BASELINE_REPRODUCIBLE.json: train y
-        # test no comparten fixture_id. No se detectó ninguna otra violación de fuga temporal.
+        "oos_window": {"start_utc": kickoffs[0], "end_utc": kickoffs[-1]},
+        # Ajuste de (stretch, level) solo con la primera mitad temporal; test = segunda mitad
+        # (split.train_end_utc < split.test_start_utc en RECALIBRACION_LAMBDA.json).
         "leakage_violations": 0,
         "aggregate": {
             "oos_n": oos_n,
@@ -134,10 +129,15 @@ def main() -> None:
         # evidencia por liga para ninguna -- nunca queda en ACREDITADA, solo LIMITADA.
         "by_league": {},
     }
+    # El contraste con el mercado (P5) lo mantiene tools/update_market_benchmark.py: se conserva.
+    if OUT_PATH.is_file():
+        previous = json.loads(OUT_PATH.read_text(encoding="utf-8"))
+        if isinstance(previous.get("market_comparison"), dict):
+            doc["market_comparison"] = previous["market_comparison"]
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Escrito: {OUT_PATH}")
-    print(f"  oos_n={oos_n} ece={over25['ece_5bins']} brier={over25['brier']}<baseline={baseline_brier}")
+    print(f"  modelo={MODEL_VERSION} oos_n={oos_n} ece={over25['ece_5bins']} brier={over25['brier']}<baseline={baseline_brier}")
     print(f"  mejora Brier={improvement['brier_improvement_mean']} IC95=[{improvement['brier_improvement_ci95_low']}, {improvement['brier_improvement_ci95_high']}]")
 
 

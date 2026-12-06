@@ -12,6 +12,7 @@ Uso:
   .venv/bin/python tools/ledger_cli.py place-bet --fixture-id ID --selection-id SEL --odd 2.10 --stake-pct 1.0 [--amount 10] [--note TEXTO]
   .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
   .venv/bin/python tools/ledger_cli.py runs [--limit 20]
+  .venv/bin/python tools/ledger_cli.py pivots-report [--format table|json]
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import cache_sync, lifecycle, metrics, paper_settlement, placed_bets, store, sync  # noqa: E402
+from bet_engine.ledger import cache_sync, lifecycle, llm_pivots, metrics, paper_settlement, placed_bets, store, sync  # noqa: E402
+from bet_engine.ledger.match_facts import FactsLookup  # noqa: E402
 
 _QUERY_VIEWS = (
     "v_resultados_completos",
@@ -46,6 +48,7 @@ _QUERY_VIEWS = (
     "api_fixture_stats",
     "api_player_stats",
     "placed_bets",
+    "llm_pivots",
     "command_runs",
 )
 
@@ -70,8 +73,36 @@ def ingest_lote_observations(lote_path: Path | str, db_path: Path | str) -> dict
 
 def settle_paper(db_path: Path | str, *, now_utc: str | None = None) -> dict[str, int]:
     """Liquida (solo lectura, sin red) las observaciones pendientes con marcador ya conocido
-    localmente (Paso 3, docs/PLAN_CORRECCION_FLUJO.md)."""
-    return paper_settlement.settle_paper_observations(db_path, now_utc=now_utc)
+    localmente (Paso 3, docs/PLAN_CORRECCION_FLUJO.md). Liquida también los pivotes en papel del
+    LLM (`llm_pivots`) con el mismo marcador y les añade el CLV."""
+    out: dict[str, Any] = dict(paper_settlement.settle_paper_observations(db_path, now_utc=now_utc))
+    root = paper_settlement._default_outputs_root()
+    piv = llm_pivots.pivots(db_path, "settlement_status IS NULL OR settlement_status = 'NOT_SUPPORTED'")
+    fids = {r["fixture_id"] for r in piv}
+    observations: dict[int, list[dict]] = {}
+    if fids:
+        marks = ", ".join("?" for _ in fids)
+        for row in store.fetch_rows(db_path, f"fixture_id IN ({marks})", tuple(sorted(fids))):
+            observations.setdefault(row["fixture_id"], []).append(row)
+    facts = FactsLookup(root, db_path, fids, observations)
+    out["pivots"] = llm_pivots.settle_pivots(
+        db_path, lambda fid: paper_settlement._find_final_score(root, fid), now_utc=now_utc, facts_lookup=facts)
+    return out
+
+
+def fetch_scores(db_path: Path | str, *, max_api_calls: int = 10, now_utc: str | None = None) -> dict[str, Any]:
+    """Pide a API-Football (con --confirm-external) el marcador final de los fixtures ya jugados
+    que tienen observaciones sin liquidar, para que `settle-paper` pueda cerrarlas."""
+    from bet_engine.acquisition.deep_api import api_client
+
+    pending = paper_settlement.pending_fixture_ids(db_path, now_utc=now_utc, outputs_root=_ROOT / "outputs")
+    pending = sorted(set(pending) | {
+        r["fixture_id"] for r in llm_pivots.pivots(db_path, "settlement_status IS NULL")
+        if paper_settlement._find_final_score(_ROOT / "outputs", r["fixture_id"]) is None})
+    if not pending:
+        return {"requested": 0, "written": 0}
+    with api_client(_ROOT, confirm_external=True, max_calls=max_api_calls) as client:
+        return paper_settlement.fetch_final_scores(client, pending, outputs_root=_ROOT / "outputs")
 
 
 def ingest_shortlist(
@@ -202,6 +233,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Liquida (solo lectura, sin red) observaciones con marcador local ya conocido (Paso 3)")
     sp.add_argument("--now-utc", default=None)
     sp.add_argument("--db", type=Path, default=None)
+    sp.add_argument("--fetch-scores", action="store_true",
+                    help="Antes de liquidar, pide a API-Football el marcador final de los partidos ya jugados "
+                         "sin marcador local (lotes de 20 por llamada; exige --confirm-external)")
+    sp.add_argument("--confirm-external", action="store_true", help="Autoriza la consulta a API-Football")
+    sp.add_argument("--max-api-calls", type=int, default=10)
 
     s = sub.add_parser("ingest-shortlist", help="Ingiere prefinalistas*.json en shortlist_candidates")
     s.add_argument("--lote-json", type=Path, required=True)
@@ -238,6 +274,11 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--fixture-id", type=int, default=None)
     pl.add_argument("--format", choices=("table", "json"), default="table")
     pl.add_argument("--db", type=Path, default=None)
+
+    pv = sub.add_parser("pivots-report",
+                        help="Picks propios del LLM (PICK_LLM), pivotes en papel y ajustes de contexto: acierto, ROI, CLV, Brier")
+    pv.add_argument("--format", choices=("table", "json"), default="table")
+    pv.add_argument("--db", type=Path, default=None)
 
     rn = sub.add_parser("runs", help="Últimas ejecuciones de prematch_steps.py con su estado y su log")
     rn.add_argument("--limit", type=int, default=20)
@@ -294,7 +335,37 @@ def main(argv: list[str] | None = None) -> int:
             print(_format_table(cols, report["groups"]))
         return 0
     if args.command == "settle-paper":
+        if args.fetch_scores:
+            if not args.confirm_external:
+                raise SystemExit("settle-paper --fetch-scores exige --confirm-external")
+            print(json.dumps(fetch_scores(db, max_api_calls=args.max_api_calls, now_utc=args.now_utc),
+                             ensure_ascii=False))
         print(json.dumps(settle_paper(db, now_utc=args.now_utc), ensure_ascii=False))
+        return 0
+    if args.command == "pivots-report":
+        reports = {kind: llm_pivots.pivots_report(db, kind=kind) for kind in ("PICK_LLM", "PIVOT")}
+        adjustments = llm_pivots.adjustment_report(db)
+        if args.format == "json":
+            print(json.dumps({**reports, llm_pivots.KIND_ADJUSTMENT: adjustments}, ensure_ascii=False, indent=2))
+        else:
+            titles = {"PICK_LLM": "Picks propios del LLM (PICK_LLM, unidad fija)", "PIVOT": "Pivotes en papel"}
+            for kind, report in reports.items():
+                print(f"== {titles[kind]} ==")
+                print(f"Registrados: {report['registered']} · liquidados: {report['settled']} · "
+                      f"nulos: {report['void']} · pendientes: {report['pending']}")
+                print(f"Acierto: {report['hit_rate']} · cuota media: {report['avg_odd']} · "
+                      f"ROI plano: {report['roi_flat']} · CLV medio: {report['clv_mean']} (n={report['clv_n']})")
+                for fam, val in sorted(report["by_family"].items()):
+                    print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+                print(f"Estado: {report['gate']}\n")
+            adj = adjustments
+            print("== Ajustes de contexto del LLM sobre el ancla (AJUSTE_LLM y PICK_LLM, sin stake) ==")
+            print(f"Registrados (AJUSTE_LLM): {adj['registered']} · liquidados: {adj['settled']} · "
+                  f"con pp distinto de 0: {adj['settled_with_pp']}")
+            print(f"Ajuste medio: {adj['mean_pp']} pp · |ajuste| medio: {adj['mean_abs_pp']} pp · "
+                  f"acierto de dirección: {adj['direction_hit_rate']}")
+            print(f"Brier ancla: {adj['brier_anchor']} · Brier ancla ajustada: {adj['brier_adjusted']}")
+            print(f"Estado: {adj['gate']}\n")
         return 0
     if args.command == "ingest-shortlist":
         print(json.dumps(

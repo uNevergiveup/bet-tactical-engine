@@ -180,8 +180,11 @@ def _write_temp_event_dir(root: Path, payload: dict, *, event_id: str, include_v
 
 class TestFase2B4ProspectiveIntegration(unittest.TestCase):
     def test_1_baseline_production_parity_and_untouched_priors(self) -> None:
+        # 2026-12-05: producción pasa a CoherentMatchModeler_2.2_goal_rate_recal (λ de goles
+        # recalibrada, OK explícito del usuario). Los priors siguen intactos y el baseline 2.1A se
+        # reproduce exactamente con GOAL_RATE_RECALIBRATION neutro (test_goal_rate_recalibration).
         self.assertEqual(DEFAULT_PRIORS["goals"], (1.56, 1.26))
-        self.assertEqual(MODEL_VERSION, "CoherentMatchModeler_baseline_2.0_2.1A")
+        self.assertEqual(MODEL_VERSION, "CoherentMatchModeler_2.2_goal_rate_recal")
 
         payload, _, cut_dt = _load_future_payload()
         bundle = ObservationStore.from_match_engine_json(payload, cutoff_utc=cut_dt)
@@ -189,7 +192,7 @@ class TestFase2B4ProspectiveIntegration(unittest.TestCase):
         par = evaluate_parallel_bundle_2b3b(bundle, history_limit=20)
 
         b0_rec = par[BASELINE_2B3B_KEY]
-        self.assertEqual(par["baseline_version"], "CoherentMatchModeler_baseline_2.0_2.1A")
+        self.assertEqual(par["baseline_version"], MODEL_VERSION)
         self.assertAlmostEqual(b0_rec["lambda_home"], float(b0_direct.families["GOALS_FT"].lambda_home), places=9)
         self.assertAlmostEqual(b0_rec["lambda_away"], float(b0_direct.families["GOALS_FT"].lambda_away), places=9)
         self.assertAlmostEqual(b0_rec["lambda_total"], float(b0_direct.families["GOALS_FT"].lambda_total), places=9)

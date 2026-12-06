@@ -24,11 +24,27 @@ import json
 import re
 from typing import Any
 
-DECISION_VALUES = frozenset({"PICK", "PICK_TACTICO_PROP", "SOLO_CANDIDATO_EXPLORATORIO", "NO_BET"})
+from bet_engine.context.engine_numbers import validate_context_factors
+
+DECISION_VALUES = frozenset({"PICK", "PICK_TACTICO_PROP", "PICK_LLM", "SOLO_CANDIDATO_EXPLORATORIO", "NO_BET"})
 ZERO_STAKE_DECISIONS = frozenset({"SOLO_CANDIDATO_EXPLORATORIO", "NO_BET"})
+# PICK_LLM (decisión del usuario, 2026-12-05): pick propio del cierre sobre cualquier selección del
+# catálogo, aunque el motor le asigne stake 0 (p. ej. ambos marcan sin calibración). No lleva % de
+# banca del motor (`stake_pct` = 0: se mide a unidad fija y el importe real lo decide el usuario)
+# y queda fuera de la regla de monotonía. Desde 2026-12-06 el LLM no escribe su probabilidad: exige
+# `context_factors` (ajustes de entrenador en puntos porcentuales sobre el ancla del motor, ver
+# bet_engine/context/engine_numbers.py) y `check-cierre-decision` calcula p = ancla + ajustes, exige
+# EV >= +3 %, que un prop sea de un titular confirmado y lo registra en el ledger (`llm_pivots`,
+# kind = PICK_LLM) para medir con CLV si el criterio del LLM gana dinero. `p_llm`, si llega, se ignora.
+LLM_PICK_DECISIONS = frozenset({"PICK_LLM"})
 # Mismo tope que MAX_SINGLE_STAKE_PCT en bet_engine/markets/staking_and_policy.py.
 MAX_STAKE_PCT = 2.00
 REQUIRED_KEYS = frozenset({"decision", "selection_id", "stake_pct", "veto_reasons", "ratifies_quant_decision"})
+# Clave opcional (2026-12-05): mercados alternativos que el cierre prefiere, solo en papel. Nunca
+# llevan stake ni cuentan para la regla de monotonía; se registran en `llm_pivots` para medir si
+# los pivotes del LLM ganan dinero y baten a la cuota de cierre (bet_engine/ledger/llm_pivots.py).
+OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors"})
+MAX_PAPER_PIVOTS = 3
 
 _JSON_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.IGNORECASE | re.DOTALL)
 
@@ -93,8 +109,13 @@ def validate_decision_block(
     stake_pct = block.get("stake_pct")
     if not _is_number(stake_pct) or stake_pct < 0.0 or stake_pct > MAX_STAKE_PCT:
         return False, f"DECISION_BLOCK_INVALID_STAKE_PCT({stake_pct!r})", None
-    if decision in ZERO_STAKE_DECISIONS and float(stake_pct) != 0.0:
+    if decision in ZERO_STAKE_DECISIONS | LLM_PICK_DECISIONS and float(stake_pct) != 0.0:
         return False, f"DECISION_BLOCK_NONZERO_STAKE_FOR({decision})", None
+    factors, factors_reason = validate_context_factors(block.get("context_factors"),
+                                                       required=decision in LLM_PICK_DECISIONS)
+    if factors_reason:
+        prefix = "DECISION_BLOCK_PICK_LLM_REQUIRES_" if decision in LLM_PICK_DECISIONS else "DECISION_BLOCK_"
+        return False, prefix + factors_reason, None
 
     veto_reasons = block.get("veto_reasons")
     if not isinstance(veto_reasons, list) or any(not isinstance(v, str) for v in veto_reasons):
@@ -104,13 +125,46 @@ def validate_decision_block(
     if not isinstance(ratifies, bool):
         return False, "DECISION_BLOCK_INVALID_RATIFIES_QUANT_DECISION", None
 
-    return True, None, {
+    normalized = {
         "decision": decision,
         "selection_id": selection_id,
         "stake_pct": float(stake_pct),
         "veto_reasons": list(veto_reasons),
         "ratifies_quant_decision": ratifies,
     }
+    if factors:
+        normalized["context_factors"] = factors
+        # Solo cuentan los factores que el precio no recoge (`en_precio: false`): los demás valen 0.
+        normalized["context_pp_total"] = round(sum(f["pp"] for f in factors), 2)
+        ignored = [f["factor"] for f in factors if f.get("pp_declarado") is not None]
+        if ignored:
+            normalized["context_factors_en_precio_ignorados"] = ignored
+        if any(f.get("en_precio_declarado") is False for f in factors):
+            normalized["context_factors_sin_en_precio"] = True
+    if "paper_pivots" in block:
+        pivots, reason = _validate_paper_pivots(block["paper_pivots"], selection_id)
+        if reason:
+            return False, reason, None
+        normalized["paper_pivots"] = pivots
+    return True, None, normalized
+
+
+def _validate_paper_pivots(raw: Any, selection_id: str | None) -> tuple[list[dict[str, str]], str | None]:
+    """`[{"selection_id": "...", "reason": "..."}]`, a lo sumo MAX_PAPER_PIVOTS, sin repetir ni
+    coincidir con la selección decidida (un pivote es por definición OTRO mercado)."""
+    if not isinstance(raw, list) or len(raw) > MAX_PAPER_PIVOTS:
+        return [], f"DECISION_BLOCK_INVALID_PAPER_PIVOTS(lista de 0 a {MAX_PAPER_PIVOTS})"
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return [], "DECISION_BLOCK_INVALID_PAPER_PIVOTS(cada pivote es un objeto)"
+        sid, reason = item.get("selection_id"), item.get("reason")
+        if not isinstance(sid, str) or not sid.strip() or not isinstance(reason, str) or not reason.strip():
+            return [], "DECISION_BLOCK_INVALID_PAPER_PIVOTS(selection_id y reason no vacíos)"
+        if sid == selection_id or any(p["selection_id"] == sid for p in out):
+            return [], f"DECISION_BLOCK_INVALID_PAPER_PIVOTS(repetido o igual a la selección decidida: {sid})"
+        out.append({"selection_id": sid.strip(), "reason": reason.strip()})
+    return out, None
 
 
 # Carril de evaluación que exige cada decisión que apuesta (CLAUDE.md §2).
@@ -126,6 +180,8 @@ def check_monotonic_against_quant(block: dict[str, Any], allocations: list[dict[
     decision = block.get("decision")
     if decision in ZERO_STAKE_DECISIONS:
         return True, None  # vetar siempre se permite
+    if decision in LLM_PICK_DECISIONS:
+        return True, None  # sin stake del motor: su control es (ancla + ajustes) × cuota y el registro en el ledger
     selection_id = block.get("selection_id")
     alloc = alloc_by_id.get(selection_id)
     if alloc is None:

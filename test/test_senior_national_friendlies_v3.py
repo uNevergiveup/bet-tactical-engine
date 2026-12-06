@@ -237,7 +237,7 @@ class TestSeniorNationalFriendliesV3(unittest.TestCase):
                             "schema_version": "1.3-preselection",
                             "generated_at_utc": "2026-11-17T14:40:00+00:00",
                             "source_filter_sha256": trial.sha(in_path),
-                            "methodology": {"sample_history_cap": 20, "sample_details_cap": 8},
+                            "methodology": {"sample_history_cap": 20, "sample_details_cap": 20},
                             "counts": {"input_filter": 1},
                             "api_request_ledger": [],
                             "matches": [enriched_fixture],

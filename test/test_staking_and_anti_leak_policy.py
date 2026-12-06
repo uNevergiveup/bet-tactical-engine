@@ -100,6 +100,18 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
         self.assertFalse(dnb_uefa["bet_authorized"])
         self.assertTrue(dnb_uefa["leak_guard_blocked"])
 
+    def test_catalog_family_names_keep_1x2_guards_and_axis(self) -> None:
+        # El refresh evalúa con los nombres del catálogo Bwin ("1X2", "DNB"), no con los del modelo:
+        # el freno inter-liga y el eje de correlación tienen que reconocerlos igual.
+        for fam in ("1X2", "DNB", "1X2_H1"):
+            qd = evaluate_collective_quant_policy(
+                market_family=fam, direction=None, temporal_scope="FT", odd=1.93, p_model=0.62,
+                p_low=0.34, p_high=0.85, raw_sample_n=17, is_cross_league=True,
+                calibration={"level": "ACREDITADA", "calibration_status": "CALIBRATED_OUT_OF_SAMPLE"})
+            self.assertTrue(qd["leak_guard_blocked"], fam)
+            self.assertIn("FUGA_1X2_INTERLIGA_SIN_AJUSTE_ELO", qd["blocking_reasons"], fam)
+            self.assertEqual(qd["correlation_axis"], "GOALS_AXIS", fam)
+
     def test_goals_ft_and_min_odd_floor_work_as_expected(self) -> None:
         # Goles FT en liga doméstica con n=16 y EV=+12% -> BET autorizado con Stake Kelly
         goals_ok = evaluate_collective_quant_policy(

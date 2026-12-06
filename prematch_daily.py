@@ -977,7 +977,7 @@ def main(argv=None):
     parser.add_argument('--max-matches', type=int, default=5,help='Tamaño del lote de evaluación API; todos los candidatos del horizonte se evalúan')
     parser.add_argument('--history', type=int, default=20, help='Históricos por equipo (4..50; default 20)')
     parser.add_argument('--coverage-rules',type=Path,help='Reglas JSON de prioridad estadística y planificación')
-    parser.add_argument('--details', type=int, default=8, help='Detalles por equipo (1..history; default 8)')
+    parser.add_argument('--details', type=int, default=20, help='Detalles por equipo (1..history; default 20)')
     parser.add_argument('--max-scrapes', type=int, default=0, help='Presupuesto de capturas verificadas; 0 = todos los candidatos del horizonte')
     parser.add_argument('--refresh-existing-odds',action='store_true',help='Autoriza recaptura con archivo SHA de snapshots caducados del mismo evento')
     parser.add_argument('--predictive-engine', action='store_true',

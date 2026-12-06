@@ -31,6 +31,13 @@ class HourBatchTests(TestCase):
         fetch_fixture = patch.object(batch, "_fetch_fixture", side_effect=self._fake_fixture_api)
         fetch_fixture.start()
         self.addCleanup(fetch_fixture.stop)
+        # La ficha profunda y los marcadores finales del ledger usan API-Football con
+        # --confirm-external: en tests nunca hay red (se cubren en test_match_dossier).
+        for name, value in (("_match_dossier", {"status": "NO_DISPONIBLE", "reason": "TEST_SIN_RED"}),
+                            ("_fetch_pending_final_scores", None)):
+            stub = patch.object(batch, name, return_value=value)
+            stub.start()
+            self.addCleanup(stub.stop)
         self.fixtures = [
             self.fixture(self.fid, 14, 0, "Barcelona", "Villarreal", 529, 533),
             self.fixture(202, 14, 35, "Betis", "Getafe", 543, 546),
@@ -284,6 +291,18 @@ class HourBatchTests(TestCase):
         self.assertIn(f"archivo_instruccion_analista_cuotas: {instruction_file}", final_stdout)
         self.assertIn(f"instruccion_analista_cuotas: {instruction}", final_stdout)
         self.assertIn(f"## Instrucción para enviar al agente local\n\n```text\n{instruction}", instructions)
+
+    def test_prepare_discards_event_withdrawn_by_bwin_without_retry_status(self):
+        def capture(_, root, run, target):
+            if target["fixture_id"] == self.fid:
+                raise steps.StepError("BWIN_EVENT_UNAVAILABLE:/tmp/scraper")
+            return self.local_capture(target)
+
+        with patch.object(batch, "_capture", side_effect=capture):
+            self.cli("hour-batch-prepare", "--confirm-external")
+        _, packet = self.packet()
+        self.assertEqual({r["fixture_id"]: r["status"] for r in packet["fixtures"]},
+                         {self.fid: "NO_DISPONIBLE_BWIN", 202: "REVISABLE", 303: "REVISABLE"})
 
     def test_refresh_waits_for_lineups_then_compares_the_same_selection(self):
         directory, shortlist = self.initial_shortlist()
@@ -620,8 +639,12 @@ class HourBatchTests(TestCase):
         self.assertFalse(report["lineup_gate"]["confirmed_complete_22"])
         self.assertEqual(report["lineup_gate"]["lineup_independent_selection_keys"], [comparison["canonical_key"]])
         self.assertFalse(any(reason.startswith("LINEUPS_NOT_CONFIRMED") for reason in report["no_bet_reasons"]))
-        self.assertEqual({o["selection_key"] for o in report["market_comparisons"] if o["odd"] is not None},
-                         {comparison["canonical_key"]})
+        priced = {o["selection_key"]: o for o in report["market_comparisons"] if o["odd"] is not None}
+        self.assertIn(comparison["canonical_key"], priced)
+        # Las demás líneas conservan su cuota (antes salían NO_ODDS en sin-xi), pero sin XI nunca son accionables.
+        self.assertGreater(len(priced), 1)
+        self.assertFalse(any(o["decision_category"] == "PICK_ACCIONABLE"
+                             for key, o in priced.items() if key != comparison["canonical_key"]))
         audit = steps._read_json(Path(row["research"]["audit_path"]))
         self.assertEqual({(r["source"], r["path"]) for r in audit["accepted"]}, {("gemini", str(response))})
         self.assertEqual(len(audit["ignored"]), 1)

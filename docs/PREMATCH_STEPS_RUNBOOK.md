@@ -98,6 +98,311 @@ Esta acción toma una captura por fixture con margen suficiente, conserva los
 manifiestos y continúa si un evento falla. Una nueva ejecución reutiliza las
 capturas válidas y vuelve a intentar los pendientes. `--confirm-external`
 autoriza la adquisición Bwin. Si se omite, la pasada usa las capturas existentes.
+
+#### Horario de refresh y pivotes en papel del LLM (2026-12-05)
+
+**Cuándo lanzar el refresh.** Tras escribir `prefinalistas.json`:
+
+```bash
+"$PY" prematch_steps.py hour-batch-schedule --eval-dir "$RUN" --hour 00:00 --shortlist "$PREFINALISTAS"
+```
+
+Imprime por partido, en hora de Madrid, el modo y la hora (también al final de `hour-batch-research`):
+
+- `requires_confirmed_xi: false` → `sin-xi` cuando quieras; ideal antes de T-45, **límite duro T-30**
+  (pasado ese margen el refresh devuelve `CIERRE_OPERATIVO | MODEL_LEAD_BELOW_30`).
+- `requires_confirmed_xi: true` → `xi-confirmado` desde T-75 (consulta el XI a API-Football), ideal
+  hacia T-45. El código admite hasta T-5, pero si a T-20 API-Football aún no publica el XI, descártalo:
+  no queda tiempo para el cierre y la apuesta. SofaScore suele publicar antes que API-Football.
+
+**Sin XI, el motor ya ve todas las cuotas.** Antes, en `sin-xi`, el pipeline recortaba el mapa de
+cuotas a las claves del candidato y el resto del informe salía `NO_ODDS` (y sin devig, por faltar
+la cuota contraria). Ahora todas conservan su cuota; solo las claves independientes del XI pueden
+acabar `PICK_ACCIONABLE`.
+
+**Pivotes en papel.** Si el cierre lee mejor otro mercado del catálogo que el candidato del motor,
+lo declara en el bloque JSON como `"paper_pivots": [{"selection_id": "...", "reason": "..."}]`
+(máx. 3). Nunca lleva stake ni altera la regla de monotonía.
+
+1. `check-cierre-decision --cierre-json ...` los cruza con `catalogo_cierre.json` y los guarda en la
+   tabla `llm_pivots` con la cuota de ese momento y la `p_model` del motor.
+2. `tools/ledger_cli.py settle-paper [--fetch-scores --confirm-external]` los liquida y calcula el CLV
+   contra la última captura posterior al pivote.
+3. `tools/ledger_cli.py pivots-report` resume acierto, ROI plano y CLV. Con ≥ 50 liquidados, ≥ 30 con
+   cuota de cierre y ROI y CLV medios positivos marca `LISTO_PARA_REVISION`; habilitar un carril con
+   stake es decisión del usuario, nunca automática.
+
+#### Alcance en la preselección, ajuste del LLM siempre medido y `en_precio` (2026-12-06)
+
+Auditoría del lote 2026-12-06 16:00 (cuatro NO BET, todos correctos): los prefinalistas eran
+exploratorios, tres sin stake posible del motor y pidiendo 4,7–5,6 pp de contexto para un PICK_LLM,
+cifra que nadie veía hasta el cierre; el contexto del LLM salía equilibrado (neto −1 a +1 pp), con
+hechos que la cuota ya recogía, y en un NO_BET no se guardaba, así que no había forma de medirlo.
+
+- **P2 · Alcance en `hour-batch-prepare`.** Cada opción de `lote.json` lleva `numeros_preseleccion`
+  (`ancla`, `fuente`, `ev_ancla`, `pp_para_pick_llm`, `puede_tener_stake_motor`,
+  `stake_motor_autorizado`), con la misma regla de ancla que `numeros_motor.json` en el cierre
+  (`engine_numbers.preselection_numbers`). `lote_evidencia.json` (Fase 1) no lo incluye. El encargo,
+  en la Fase 2, lista por partido las opciones más cercanas a un PICK_LLM y fija la regla: un
+  prefinalista sin stake autorizado por el motor debe pedir ≤ `PRESELECTION_MAX_PP` (+4 pp) y su
+  `exploratory_reason` dice qué hecho no recogido por la cuota los cubriría. Que la familia esté
+  calibrada no basta (el motor autorizó 2 de 668 GOALS_FT). `hour-batch-research`/`refresh` avisan
+  (sin bloquear) de los prefinalistas fuera de alcance.
+- **P1 · `AJUSTE_LLM`.** Con `selection_id` y `context_factors`, `check-cierre-decision
+  --cierre-json` registra el ajuste también en NO_BET/SOLO_CANDIDATO_EXPLORATORIO en `llm_pivots`
+  (`kind = AJUSTE_LLM`, `p_anchor`, `context_pp`, `p_llm` = ancla + ajuste; sin stake). Repetir el
+  check actualiza el ajuste y conserva la cuota del primer registro. `settle-paper` lo liquida y
+  `pivots-report` añade la sección de ajustes: Brier del ancla frente al ancla ajustada y acierto
+  de dirección sobre los liquidados con pp ≠ 0; con ≥ 50 dice si el contexto mejora al ancla (bajar
+  o no el umbral del PICK_LLM es decisión del usuario). Los ajustes no entran en ROI/CLV de picks.
+- **P3 · `en_precio`.** Cada factor: `{"factor", "pp", "evidence", "en_precio": true|false}`. Con
+  `true` cuenta 0 pp (se guarda `pp_declarado`) y el check lo avisa. Obligatorio en PICK_LLM; en
+  NO_BET, si falta, se toma como `false` con aviso (las respuestas antiguas siguen validando).
+
+#### Liquidación de córners, tarjetas y mitades (2026-12-06, P7)
+
+Hasta P7 solo se liquidaban goles a tiempo completo: córners, tarjetas y 1.ª/2.ª parte quedaban
+`NOT_SUPPORTED`, nunca se podían calibrar y un PICK_LLM o un pivote sobre ellos no se medía.
+`settle-paper` ahora también liquida (`bet_engine/markets/stats_settlement.py`):
+
+- **Mitades** (GOALS_H1/H2, GOALS_TEAM_H1/H2, 1X2_H1/H2, DOUBLE_CHANCE_H1/H2, BTTS_H1/H2, DNB_H1)
+  con el marcador al descanso; la 2.ª parte es final − descanso.
+- **Córners FT** (total, por equipo, ambos equipos N+, equipo con más) y **tarjetas FT** (total, por
+  equipo, ambos equipos N+, más tarjetas) con amarilla = 1 y roja = 2. Solo partidos en FT (con
+  prórroga no: las estadísticas la incluyen). Si hay rojas, la segunda amarilla puede estar contada
+  o no por API-Football: se liquida solo si las dos lecturas dan lo mismo; si no, `NOT_SUPPORTED`.
+- Los datos salen sin red de `bet_engine/ledger/match_facts.py`: el `liquidacion.json` de
+  `final_scores` (desde P7 `fetch-scores` guarda `match_summary` con descanso y córners/tarjetas
+  por equipo), la caché `outputs/.api_football_history_cache/fixtures/` o `api_fixture_stats`. Si
+  el marcador de la fuente no coincide con el final usado, no se liquida.
+- Las filas antiguas `NOT_SUPPORTED` de estas familias se reintentan en cada `settle-paper`
+  (`resettled`); los pivotes y PICK_LLM de `llm_pivots` también.
+
+Siguen sin liquidar: córners y tarjetas por mitades (no hay estadística por mitad), tarjeta roja
+sí/no, hándicaps, resultado exacto y props de jugador.
+
+Para ver cuándo una familia nueva tiene datos frente a Bwin (solo lectura):
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/update_market_benchmark.py --all-families --dry-run
+```
+
+Primera pasada (2026-12-06, copia previa en `outputs/ledger/backups/ledger_pre_p7_2026-12-06.sqlite`):
+2.483 observaciones reliquidadas. Córners totales 24 partidos (modelo ≈ mercado, sin veredicto),
+GOALS_H1 y BTTS_H1 sin ventaja; tarjetas sin p del modelo hasta el 2026-12-06 (`card_model`).
+
+#### Cierre tras el research, calibración contra el mercado e higiene de datos (2026-12-06, P4–P6)
+
+- **P4 · Decidir tras el research; T-75 solo veta.** El refresh `sin-xi` va **ya**, en cuanto se
+  pega el research (límite duro T-30). Si un refresh posterior (`auto`/`xi-confirmado`) encuentra
+  en el mismo paquete un `resultado_cierre_llm.md` válido de ese partido, el encargo empieza con
+  "## 0. Cierre anticipado ya hecho: modo solo-veto": ratificar la misma decisión y `selection_id`
+  o vetar por XI/precio; no buscar mercado nuevo (`prematch_hour_batch._previous_close`).
+- **P5 · Calibración contra el precio de Bwin.** `bet_engine/markets/market_benchmark.py` compara,
+  sobre observaciones liquidadas del ledger (solo ligas), el Brier del modelo con el de la cuota de
+  apertura sin margen, por pares de dos vías, con IC 95 % por bootstrap por partido. Se guarda en el
+  bloque `market_comparison` del artefacto con:
+
+  ```bash
+  python tools/update_market_benchmark.py
+  ```
+
+  `calibration_accreditation` solo baja niveles: con ≥ 30 partidos y SIN_VENTAJA → NO_ACREDITADA
+  (`SIN_VENTAJA_VS_MERCADO`); ACREDITADA exige VENTAJA_SIGNIFICATIVA. A 2026-12-06 GOALS_FT queda
+  NO_ACREDITADA (Brier modelo 0,1681 frente a mercado 0,1671, 38 partidos): su ancla pasa a ser
+  MERCADO_SIN_MARGEN+DATOS y no hay vía de stake del motor. Reejecuta el comando tras cada
+  `settle-paper` grande; `generate_calibration_artifact.py` conserva el bloque.
+- **P6 · Higiene.** (a) Un informe cuya cabecera declara un `generated_at_utc` posterior a la hora
+  en que se guardó el archivo (+5 min) sigue aceptado, pero queda datado por la recepción
+  (`timestamp_status = RECEIPT_BOUND_PREMATCH`, aviso `PROVIDER_TIMESTAMP_AFTER_RECEIPT`); un
+  `analysis_cutoff` igual al kickoff no cuenta. (b) La ficha marca `XG_ATIPICO` (xG ≥ 4 de un equipo)
+  y lo deja fuera de las medias de xG. (c) `v_resultados_completos.es_ultimo_paquete = 1` marca el
+  último paquete de cada candidato: filtra por él al medir acierto o ROI si repetiste prepare.
+
+#### PICK_LLM y XI manual desde SofaScore/Flashscore (2026-12-05)
+
+**PICK_LLM.** El cierre puede dar un pick propio sobre cualquier selección de
+`catalogo_cierre.json` aunque el motor le ponga stake 0 (p. ej. ambos marcan sin
+calibración). Bloque: `"decision": "PICK_LLM"`, `"stake_pct": 0.0`,
+`"context_factors": [{"factor": "...", "pp": +2.0, "evidence": "...", "en_precio": false}]`.
+
+Desde 2026-12-06 el analista no escribe probabilidades: el refresh deja
+`refresh/<REFRESH_ID>/<FIXTURE_ID>/numeros_motor.json` con, por selección con precio
+verificado, cuota, equilibrio, mercado sin margen, p del motor (banda, calibración),
+estado de la política, `puede_tener_stake_motor`, **ancla** y `pp_para_pick_llm`.
+
+**Regla del ancla (2026-12-06, "que las estadísticas cuenten").** Familia calibrada
+(ACREDITADA/LIMITADA): la p con la que decide la política, ya acercada al mercado (antes se
+mostraba la p cruda del modelo y un más de 2,5 a 1,85 aparentaba +8,6 % cuando el motor
+calculaba +0,3 %). Familia sin calibrar: el precio sin margen (par de dos vías; si no hay
+apuesta contraria, la cuota menos el mayor margen de dos vías del partido) movido hacia los
+datos de API-Football con peso 50 % × min(1, n/20), cero si n < 10, y empuje máximo ±6 pp;
+la fuente lleva el sufijo `+DATOS` cuando los datos pesan. Antes el ancla era el precio puro,
+así que las estadísticas no contaban y todo salía NO BET por construcción. Con muestra corta
+(ligas pequeñas, pocos partidos con estadísticas detalladas) el ancla vuelve sola al precio:
+el sistema se ajusta a lo que haya sin inventar ventaja. El encargo de cierre incrusta
+esas cifras para los candidatos. `check-cierre-decision --cierre-json` calcula
+p = ancla + Σ pp (cada factor ±5, total ±10), exige EV ≥ +3 % y, en props, que el
+jugador sea TITULAR en el XI confirmado; lo registra en `llm_pivots` con `kind = PICK_LLM`
+y guarda `p_anchor`, `anchor_source` y `context_pp`. Los props de jugador no tienen
+apuesta contraria: su precio de partida es la cuota menos el mayor margen de los mercados
+de dos vías del partido (`PRECIO_PROP_SIN_MARGEN_MAX_2VIAS`), movido por la estimación del
+motor para el jugador con la misma regla de muestra (titularidades) y el mismo tope de ±6 pp. No hay PICK_LLM
+con ancla < 20 % (cuota ~5 o más): sumar puntos a una probabilidad del 1 % no es una
+lectura de entrenador. Por eso la tabla solo lista los props candidatos o con ancla ≥ 20 %. El encargo de preselección avisa de qué familias pueden recibir
+stake del motor (las que tienen artefacto en `config/calibration/`).
+Se mide a unidad fija; el importe real lo decide el usuario. `ledger_cli.py pivots-report`
+muestra por separado los PICK_LLM y los pivotes en papel. `PICK` y `PICK_TACTICO_PROP`
+siguen sujetos a la monotonía.
+
+**Tarjetas (2026-12-06).** Las líneas over/under de "Número de tarjetas" (partido y equipo, 90')
+se valoran con la familia `CARDS` (`bet_engine/modeling/card_model.py`): amarillas + 2 × rojas de
+API-Football, como liquida Bwin según `CARDS_COMMERCIAL_SETTLEMENT_POLICY`, sin descartar los
+partidos con roja. Entran al modelo en la preselección y en el refresh, y salen en
+`numeros_motor.json` con ancla del mercado sin margen, así que admiten PICK_LLM y papel. No
+reciben stake del motor: la política añade `LIQUIDACION_COMERCIAL_NO_VERIFICADA` y no hay
+calibración de la familia. Siguen sin modelo "Más tarjetas" (3 vías), "ambos equipos reciben
+tarjeta" y las tarjetas de jugador.
+
+**Remates y faltas de equipo (2026-12-06).** Bwin solo los ofrece en competiciones grandes
+(Premier, LaLiga, Champions, Mundial...); en ligas menores o de Sudamérica casi no hay. Los
+"N+ tiros" / "N+ faltas" de equipo y de partido (y sus over/under) reciben clave canónica
+(`home_over_17_5_shots` = "18+ tiros" del local) y se valoran con las familias `SHOTS` y
+`FOULS` del modelo, sin contrato verificado (Opta frente a API-Football sin reconciliar): como
+las tarjetas, salen en `numeros_motor.json` y admiten PICK_LLM y papel, sin stake del motor.
+Los tiros a portería ya tenían contrato verificado. Cuando el partido no trae estos mercados,
+simplemente no aparecen: nada del flujo depende de que existan.
+
+**Estadísticas por partido de la temporada anterior (2026-12-06).** Con la temporada avanzada,
+los 20 partidos más recientes de un equipo grande son todos de esta campaña (liga + copas) y la
+misma liga no llenaba el cupo de estadísticas detalladas: remates, faltas, córners y tarjetas se
+modelaban con 8–12 partidos. `preselect_matches.py` completa ahora el cupo (`--detail-limit`, 20)
+con partidos de la MISMA liga de la temporada anterior: una consulta `/fixtures` extra por
+equipo y temporada (si no se pidió ya) y los detalles van en los mismos lotes de 20. Solo en
+ligas con `statistics_fixtures` disponible y nunca en copas (ahí sigue el complemento de liga
+doméstica). Esos partidos entran solo en `statistical_observations`, no en el histórico básico:
+son más antiguos que los 20 recientes, así que la muestra de goles del modelo no cambia.
+`detail_selection` lo registra (`policy = SAME_LEAGUE_WITH_PRIOR_SEASON_SUPPLEMENT`,
+`prior_season_supplement_n`). El estimador ya marca la mezcla de temporadas
+(`COMPETITION_MIX_FALLBACK`) y reduce un 15 % la confianza. Afecta a las preselecciones nuevas;
+las existentes se reutilizan tal cual.
+
+Filtro de régimen (decisión del usuario, 2026-12-06: "no es obtener data por obtener"). El
+complemento solo entra si el equipo sigue siendo el mismo, según las alineaciones de API-Football:
+- mismo entrenador: solo partidos del año pasado dirigidos por el entrenador de la alineación más
+  reciente de esta temporada;
+- misma plantilla: de los 11 titulares habituales de hoy (más titularidades en los últimos 10
+  partidos con alineación), al menos el 60 % fue titular en >= 30 % de esos partidos del año pasado.
+Si no se cumple, o no se puede verificar (sin alineaciones), no entra ninguno y el equipo se
+queda con su temporada actual. `detail_selection.<lado>.prior_season_filter` registra la decisión
+(`ACEPTADO_MISMO_REGIMEN`, `DESCARTADO_CAMBIO_DE_ENTRENADOR`, `DESCARTADO_PLANTILLA_RENOVADA`,
+`DESCARTADO_CONTINUIDAD_NO_VERIFICABLE`, `DESCARTADO_ENTRENADOR_ACTUAL_DESCONOCIDO`), el entrenador y
+la continuidad. Pendiente y aparte: descontar en el modelo base los partidos de ESTA temporada
+anteriores a un cambio de entrenador (exige recalibrar goles) y un detector explícito de tendencia. El modelo vive fuera de `distributions.py` y
+`observation_store.py` porque esos archivos están fijados por hash en la calibración de goles
+y en los manifiestos congelados: editarlos invalida la única calibración del motor.
+
+**Fuerza del rival (2026-12-06).** Una media cruda mezcla contextos: 20 remates contra el
+colista no valen lo mismo que 13 contra un buen equipo. `preselect_matches.py` guarda en cada
+partido `opponent_strength`: la clasificación de API-Football de TODA la liga (goles a favor y en
+contra y puntos por partido), sin coste extra porque ya se pedía. `bet_engine/modeling/opponent_strength.py`:
+- **Modelo:** remates, tiros a puerta y córners se estiman con cada partido del historial llevado
+  a "rival medio" (lo producido / permisividad defensiva del rival^0,5; lo concedido / fuerza
+  ofensiva del rival^0,5; fuerza contraída hacia la media con 6 partidos ficticios, límites
+  0,6–1,7). El rival de hoy entra por su propia tasa concedida, también normalizada. Aviso
+  `OPPONENT_STRENGTH_ADJUSTED_<n>` en la familia. Goles no se tocan (calibración fijada); faltas y
+  tarjetas tampoco (su relación con la fuerza del rival no es monótona). Sin tabla, nada cambia.
+- **Ficha del partido:** sección "Forma ajustada por rival": últimos 6 frente a la temporada, en
+  crudo y ajustado, con la lectura MEJORA/EMPEORA/ESTABLE (±15 % en remates y tiros a puerta,
+  ±30 % en goles) y si el calendario reciente fue de rivales flojos, normales o fuertes.
+Limitación: es la clasificación actual, no la del día de cada partido (válido para prepartido,
+no para backtests), y solo ajusta partidos de la temporada de la tabla.
+
+**XI manual** (cuando API-Football aún no tiene el XI y SofaScore/Flashscore sí, ~T−45):
+
+1. `hour-batch-research` y `hour-batch-schedule` crean `events/<FIXTURE_ID>/xi/` (con un
+   LEEME) para cada prefinalista e imprimen la ruta. También avisan si algún `watch_players` es
+   un rol genérico («Portero titular de X») en vez de un jugador: el refresh no puede comprobarlo.
+2. Cuando salga el XI, el usuario suelta ahí las capturas (png/jpg) o pega el texto de la
+   alineación en `xi/pegado.txt`. Sirven también capturas de suplentes: todo lo que va después
+   de «Sustituciones/Suplentes/Banquillo» se descarta.
+3. Lanza el refresh de ese partido con `--lineup-mode xi-confirmado --fixture-id <FID>` (sin
+   `--manual-lineups-json`). Si hay capturas en `xi/`, el refresh llama a `tools/xi_manual.py`:
+   OCR local con Vision de macOS (`tools/ocr_vision.swift`, compilado una vez en
+   `outputs/.cache/ocr_vision`), solo acepta nombres que casan con la plantilla vista en la ficha
+   (`squad`) o con los props del lote, lee las dos formaciones y exige 11 + 11 exactos. Si cuadra,
+   escribe `xi_manual.txt` y `xi_manual.json` y sigue como `LINEUPS_EXTERNAL_CONFIRMED`, con
+   formación. Si no cuadra, se detiene con `XI_MANUAL_NO_CUADRA`, lista lo encontrado y el texto
+   no reconocido (¿debutante?) y deja `xi_manual_borrador.txt`: corrígelo, guárdalo como
+   `xi_manual.txt` y repite. Un `xi_manual.txt` existente manda; `tools/xi_manual.py --rehacer`
+   vuelve a leer las capturas.
+
+Para mercados colectivos no hace falta: basta el refresh `sin-xi` antes de T−30 y pegar la
+captura en el chat del cierre para que compruebe la condición de alineación.
+
+**Posibles sanciones.** La API de bajas no siempre recoge sanciones (Braga–Arouca 2026-12-05:
+Travassos, expulsado el 30-11). La ficha marca `<LADO>_POSIBLE_SANCION` cuando un jugador del
+equipo vio roja en su último partido o en el último de la misma competición y no figura en la API
+de bajas; si la roja fue en otra competición lo dice, porque puede no sancionar hoy.
+
+**Bajas en la ficha.** Cada baja lleva su certeza: `CASI_SEGURA` (sanción o cesión),
+`PROBABLE` (lesión `Missing Fixture`) o `DUDA` (`Questionable`). Por cada baja habitual, la ficha
+compara al equipo con y sin él de titular (goles, xG, tiros, córners) y los props de sus
+compañeros con y sin él (media por partido, solo titularidades; hasta 12 líneas en el `.md`, todas
+en el `.json`). Con menos de 3 partidos sin él marca `MUESTRA_INSUFICIENTE`. `prepare` le pasa
+los props del lote; al regenerar con `tools/ficha_partido.py`, añade `--packet <paquete>`. El
+analista debe decir quién hereda el puesto y, si la tesis depende de él, pedir el XI.
+
+La ficha marca `SEDE_HOY_RARA` cuando la sede que da API-Football no es la habitual del local
+(Zúrich–Lugano en Cornaredo, 2026-12-05). Casa/fuera se calcula por lado, no por ciudad.
+
+#### Ficha profunda del partido y liquidación automática (2026-12-04)
+
+Para cada fixture `REVISABLE`, `hour-batch-prepare` genera además
+`events/<FID>/ficha_partido.md` y `ficha_partido.json`
+(`bet_engine/context/match_dossier.py`). Usa el recolector de `prematch_phase1.py`:
+20 partidos por equipo con eventos, alineaciones, estadísticas y jugadores
+embebidos en `fixtures?ids=`, más clasificación, bajas del partido y cruces
+directos. Son unas 9 llamadas a API-Football por partido sin caché.
+
+- Por partido del historial: rival y su puesto actual, sede y altitud,
+  entrenador y sistemas de ambos, marcador al descanso y al 60', minuto de cada
+  gol y roja, xG, tiros, posesión, córners y etiquetas de guion.
+- Agregados por ventana (5/10/20), misma sede que hoy, solo liga, solo
+  entrenador actual, fuerza del rival y rivales de perfil parecido al de hoy.
+  También qué hace cada equipo tras marcar o encajar primero, goles por tramo,
+  descanso y congestión, y bajas cruzadas con los habituales.
+- Señales de contexto: altitud, cambio de entrenador, descanso corto,
+  congestión, bajas de habituales y cruces seguidos (posible eliminatoria).
+- Suficiencia de datos: con `INSUFICIENTE`, el fixture pasa a
+  `DATOS_INSUFICIENTES` y no admite prefinalistas. Si la ficha no se pudo
+  recolectar (`NO_DISPONIBLE`), el fixture sigue `REVISABLE` con ese aviso.
+- El lote se ordena por `analysis_interest`: suficiencia de la ficha, señales
+  de contexto, margen bajo de la casa y opción ya autorizada por el motor. Es
+  un orden de interés, no una probabilidad ni una autorización.
+- El encargo exige una «lectura de entrenador» con referencias a la ficha,
+  `evidence_refs` en cada candidato y un «Por qué no» con motivo futbolístico o
+  de precio para cada fixture descartado.
+
+Opciones: `--deep-api-calls N` (presupuesto API de la ficha; por defecto 12
+por partido del lote, solo con `--confirm-external`; 0 = solo caché),
+`--dossier-history N` (partidos por equipo, 20) y `--skip-settle-scores`. Si
+la ficha de un partido sale `RECOLECCION_INCOMPLETA` (presupuesto o red),
+regenérala sin repetir el lote:
+
+```bash
+.venv/bin/python tools/ficha_partido.py --eval-dir "$RUN" --fixture-id "$FID" --confirm-external \
+  --output-dir "<paquete>/events/$FID"
+```
+
+Si Bwin retiró un evento («este evento no está disponible»: aplazado,
+cancelado o sin oferta), el scraper lo detecta sin reintentar y el partido
+queda `NO_DISPONIBLE_BWIN` (descartado); el resto del lote sigue válido.
+
+Con `--confirm-external`, el prepare también pide los marcadores finales de
+los partidos ya jugados con opciones del ledger sin liquidar (20 por llamada) y
+liquida las filas paper. Sin esto el ledger no puede medir aciertos. A mano:
+`tools/ledger_cli.py settle-paper --fetch-scores --confirm-external`.
 El directorio `hour_batches/<fecha_hora>/packets/<id>/` guarda el inventario de
 cada evento, el cruce comercial y el Markdown `encargo_analista_codex_argon.md`. El
 ranking estadístico de fase 1 sigue disponible por separado.
@@ -425,6 +730,30 @@ Los márgenes son inclusivos en los límites positivos y el kickoff cierra todas
 ```
 
 El inventario por evento entrega archivos sueltos con rutas, SHA-256 en JSON, faltantes y alertas. En una auditoría, el corte queda acotado al kickoff. El inventario no reejecuta el modelo y se escribe como archivo nuevo. Para acreditar disponibilidad propia antes del inicio, ejecuta `audit-event` con reloj real cuando el análisis exista. La auditoría posterior coteja su huella con el registro. Los replays y las revisiones designadas como auditoría se marcan como reconstrucción o revisión retrospectiva. Un archivo preexistente sin registro verificable conserva esa incertidumbre.
+
+### Recalibración de la λ de goles (modelo `CoherentMatchModeler_2.2_goal_rate_recal`, 2026-12-05)
+
+El baseline 2.0_2.1A comprimía la tasa de goles por equipo hacia la media: infravaloraba al favorito que marca mucho y sobrevaloraba al débil que marca poco. Además infra-predecía el nivel medio en un ~5 %. En las predicciones OOS, la pendiente de goles reales sobre λ era 1,5 (lo correcto es 1). El monitor `sesgo_direccional.json` lo veía como sesgo hacia UNDER por encima de 0,02.
+
+Desde esta versión, `distributions.py` aplica `λ' = 1,04·prior + 1,25·(λ − prior)`, con el prior de sede del estrato. Detalles:
+
+- Se aplica solo a la métrica `goals`: GOALS_FT y todo lo que sale de su rejilla (1X2, ambos marcan, goles por equipo y hándicaps).
+- GOALS_H1, córners y tarjetas no cambian.
+- Los parámetros vienen de un ajuste sobre la primera mitad temporal. La evaluación se hace en la segunda mitad, con un corte estricto y 1.140 partidos de club.
+- Resultados en test: el log-likelihood mejora (IC 95 % > 0) y la ECE de over 2,5 baja de 0,049 a 0,021.
+- Reproducción con el lote de las 20:00 del 5-12:
+  - el sesgo direccional baja de 0,024/0,026 a 0,015/0,015 en goles por equipo y totales;
+  - deja de autorizarse «Barcelona menos de 1,5» a 3,9;
+  - «Le Mans más de 1,5» queda en `REVISION_DIVERGENCIA_EXTREMA`.
+
+Si se toca `distributions.py`, el hash cambia y GOALS_FT pasa a NO_ACREDITADA, porque falla cerrado. Después de cualquier cambio en el modelo, regenera la evidencia y el artefacto en este orden:
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/evaluate_goal_rate_recalibration.py
+PYTHONPATH=. .venv/bin/python tools/generate_calibration_artifact.py
+```
+
+Los manifiestos congelados de los experimentos (2B.2A y 2B3B) conservan el hash del baseline 2.1A. Su verificación de código detecta el cambio a propósito, así que el registro prospectivo 2B3B se omite sin bloquear el flujo. Con `GOAL_RATE_RECALIBRATION = {"stretch": 1.0, "level": 1.0}` se reproduce el baseline exacto.
 
 ## 6. Diagnóstico reproducido del 21–22 de noviembre de 2026
 

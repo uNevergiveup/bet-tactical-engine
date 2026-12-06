@@ -19,6 +19,7 @@ CAPTURE_MIN_LEAD = 45
 FINAL_CAPTURE_MIN_LEAD = 30
 CONFIRMED_XI_MIN_LEAD = 5
 LINEUP_CHECK_LEAD = 75
+DEEP_API_CALLS_PER_FIXTURE = 12  # ficha profunda: ~9 llamadas sin caché + margen
 SCREEN_PRICE_AGE = 180
 FINAL_PRICE_AGE = 20
 # PROVISIONAL (auditoría 2026-12-02, hallazgo 5): tolerancia para considerar iguales dos kickoffs
@@ -27,6 +28,10 @@ FINAL_PRICE_AGE = 20
 KICKOFF_MATCH_TOLERANCE_MINUTES = 5
 BWIN_START_OBSERVATION_MAX_AGE_MINUTES = 180
 MAX_PREFINALISTS = 4
+OUTSIDE_ENGINE_SHORTLIST_REASON = (
+    "FUERA_DEL_SHORTLIST_DEL_MOTOR: elegido por el LLM entre las opciones del bloque; "
+    "el motor no lo preseleccionó: solo recibe stake si su familia está calibrada y el refresh lo autoriza."
+)
 # Bloqueos "blandos" (Paso 4, docs/PLAN_CORRECCION_FLUJO.md): calibración todavía no
 # acreditada o margen conservador insuficiente. Verificado contra el inventario real de los
 # dos lotes del 3-dic-2026 (Paso 0.e) y contra bet_engine/markets/staking_and_policy.py
@@ -144,6 +149,36 @@ def _verified_catalog_prices(entries):
     return {key: float(next(iter(values))) for key, values in prices.items() if len(values) == 1}, conflicts
 
 
+# Tarjetas (2026-12-06): Bwin las liquida como amarilla 1 + roja 2 (CARDS_COMMERCIAL_SETTLEMENT_POLICY).
+# El modelo ya las estima con la métrica "cards" (bet_engine/modeling/distributions.py), así que sus
+# líneas over/under de partido y de equipo a 90' entran al modelo aunque la liquidación siga sin
+# verificar empíricamente: la política añade LIQUIDACION_COMERCIAL_NO_VERIFICADA y nunca autoriza
+# stake del motor, pero dan probabilidad, ancla y PICK_LLM.
+# Familias con regla comercial documentada pero sin reconciliar API-Football ↔ Opta/Bwin: el motor
+# las valora (números para el analista, PICK_LLM) y la política las deja sin stake del motor.
+MODELABLE_UNVERIFIED_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY",
+                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE"})
+
+
+def _is_modelable_unverified(entry):
+    return (entry.get("market_family") in MODELABLE_UNVERIFIED_FAMILIES and entry.get("canonical_key")
+            and entry.get("temporal_scope") == "FT" and entry.get("settlement_status") == "SETTLEMENT_UNVERIFIED")
+
+
+def _modelable_catalog_prices(entries):
+    """Precios que el modelo puede valorar: los de contrato verificado y los de familias con
+    regla comercial documentada pero sin reconciliar (tarjetas, remates y faltas de equipo). Un precio en conflicto no entra."""
+    prices = defaultdict(set)
+    for entry in entries:
+        key = entry.get("canonical_key")
+        if not key or not _usable_offer(entry):
+            continue
+        if (entry.get("contract_id") and entry["settlement_status"] == "VERIFIED_STANDARD") or _is_modelable_unverified(entry):
+            prices[key].add(Decimal(entry["odd"]))
+    conflicts = {key: [str(value) for value in sorted(values)] for key, values in prices.items() if len(values) > 1}
+    return {key: float(next(iter(values))) for key, values in prices.items() if len(values) == 1}, conflicts
+
+
 def _card_review(entry, pre_match):
     """Use paired yellows as context, with the Bwin contract kept separate."""
     family = entry["market_family"]
@@ -187,7 +222,8 @@ def _market_options(allowed, target, pre_match, tactical, now, price_status, pla
     from prematch_tactical_signal_engine import classify_market
 
     bundle = ObservationStore.from_preselection_match(pre_match, cutoff_utc=now)
-    model = enhance_match_model(bundle, CoherentMatchModeler.build_model(bundle))
+    model = enhance_match_model(bundle, CoherentMatchModeler.build_model(bundle),
+                                opponent_strength=pre_match.get("opponent_strength"))
     cross_league = is_cross_league_club_competition(
         pre_match.get("league") or target.get("league"),
         target.get("country"),
@@ -196,7 +232,7 @@ def _market_options(allowed, target, pre_match, tactical, now, price_status, pla
     calibration, accredited_fams = _calibration_assessments(target, now, league=pre_match.get("league"))
     # Use the exact catalogued price and rule. Conflicting quotes for the same
     # canonical key stay exploratory rather than selecting the favourable price.
-    odds, _ = _verified_catalog_prices(allowed)
+    odds, _ = _modelable_catalog_prices(allowed)
     devig_map = compute_market_devig_map(odds)
     evaluated = {
         opt.selection_key: opt
@@ -247,8 +283,9 @@ def _market_options(allowed, target, pre_match, tactical, now, price_status, pla
                 for signal in signals if signal["metric"] == metric and side in (None, signal["team_side"])
             ]
         option = evaluated.get(entry.get("canonical_key"))
-        if option and (not entry.get("contract_id") or option.odd != float(entry["odd"])
-                       or entry["settlement_status"] != "VERIFIED_STANDARD"):
+        if option and (option.odd != float(entry["odd"]) or not (
+                (entry.get("contract_id") and entry["settlement_status"] == "VERIFIED_STANDARD")
+                or _is_modelable_unverified(entry))):
             option = None
         card_review = _card_review(entry, pre_match)
         if not (linked or option or card_review):
@@ -303,7 +340,9 @@ def _market_options(allowed, target, pre_match, tactical, now, price_status, pla
             is_cross_league=cross_league,
             tactical_warnings=option.tactical_warnings if option else (),
             settlement_verified=(entry.get("settlement_status") == "VERIFIED_STANDARD"),
-            calibration=calibration_lookup(calibration, option.market_family if option else entry["market_family"]),
+            # Familia del catálogo, igual que la boleta del refresh: el modelo etiqueta GOALS_FT también a
+            # los totales de equipo, pero el artefacto de calibración solo cubre el total del partido.
+            calibration=calibration_lookup(calibration, entry["market_family"]),
         )
         options.append(row)
     return sorted(options, key=_option_order)
@@ -513,9 +552,17 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
         reason = "NO_STATISTICAL_LINKS_FOR_CAPTURED_MARKETS"
     elif price_status["status"] != "VALID_PREMATCH":
         reason = price_status["status"]
+    status = "REVISABLE" if options and price_status["status"] == "VALID_PREMATCH" and not needs_todo else "COBERTURA_LIMITADA"
+    dossier = None
+    if status == "REVISABLE":
+        dossier = _match_dossier(steps, args, event_dir, target, pre, now, options)
+        if dossier.get("sufficiency") == "INSUFICIENTE":
+            status = "DATOS_INSUFICIENTES"
+            reason = "FICHA_INSUFICIENTE: " + "; ".join(dossier.get("reasons") or [])
     return {
-        "status": "REVISABLE" if options and price_status["status"] == "VALID_PREMATCH" and not needs_todo else "COBERTURA_LIMITADA",
+        "status": status,
         "reason": reason,
+        "match_dossier": dossier,
         "all_markets_view_status": todo.get("status", "TODO_VIEW_NOT_RECORDED"),
         "statistical_position": position, "snapshot": snapshot, "catalog": str(path),
         "statistical_sources": {
@@ -539,6 +586,141 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
     }
 
 
+def _late_dossier(event_dir):
+    """Ficha regenerada después del prepare (p. ej. con tools/ficha_partido.py tras agotar el
+    presupuesto API): el lote no la cita, pero el cierre debe leerla igual."""
+    md_path, json_path = event_dir / "ficha_partido.md", event_dir / "ficha_partido.json"
+    if not md_path.is_file() or not json_path.is_file():
+        return {}
+    try:
+        doc = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {"path_md": str(md_path), "sufficiency": (doc.get("sufficiency") or {}).get("status"),
+            "context_flags": doc.get("context_flags") or [], "late": True}
+
+
+def _adjusted_form(pre):
+    """Forma reciente vs temporada ajustada por la fuerza de los rivales (para la ficha)."""
+    from bet_engine.modeling.opponent_strength import team_adjusted_form
+
+    table = pre.get("opponent_strength")
+    obs = pre.get("statistical_observations") or {}
+    return {side: team_adjusted_form(obs.get(side) or [], table) for side in ("home", "away")}
+
+
+def _match_dossier(steps, args, event_dir, target, pre, now, options=None):
+    """Ficha profunda del partido (bet_engine/context/match_dossier.py): historial con eventos,
+    alineaciones, estadísticas y jugadores, más clasificación, bajas y cruces directos.
+    Con --confirm-external usa la API (presupuesto --deep-api-calls compartido por el lote);
+    sin él, solo caché. Nunca aborta prepare: si falla, la ficha queda NO_DISPONIBLE y el
+    partido sigue REVISABLE con ese aviso (no se descarta por un fallo de recolección)."""
+    from bet_engine.context.match_dossier import build_dossier, collect_inputs, render_markdown
+
+    client = getattr(args, "_dossier_client", None)
+    if client is None:
+        return {"status": "NO_DISPONIBLE", "reason": "SIN_CLIENTE_API"}
+    ident = {
+        "fixture_id": target["fixture_id"], "kickoff_utc": _kickoff(steps, target).isoformat(),
+        "home": target.get("home"), "away": target.get("away"),
+        "home_id": pre.get("home_id"), "away_id": pre.get("away_id"),
+        "league_id": pre.get("league_id"), "season": pre.get("season"), "league": pre.get("league"),
+        "bwin_event_id": target.get("bwin_event_id"),
+    }
+    if not ident["home_id"] or not ident["away_id"]:
+        return {"status": "NO_DISPONIBLE", "reason": "SIN_IDS_DE_EQUIPO_EN_PRESELECCION"}
+    try:
+        inputs = collect_inputs(client, ident, history=getattr(args, "dossier_history", 20),
+                                cutoff=now, live=not client.offline)
+        if not inputs["rows_by_id"] or not any(inputs["history_ids"].values()):
+            statuses = inputs.get("request_statuses") or {}
+            failed = any(statuses.get(k) for k in ("BUDGET_EXHAUSTED", "CACHE_MISS_OFFLINE", "ERROR"))
+            return {"status": "RECOLECCION_INCOMPLETA" if failed else "NO_DISPONIBLE",
+                    "reason": ("PRESUPUESTO_O_RED: repite la ficha con tools/ficha_partido.py --confirm-external"
+                               if failed else "SIN_HISTORIAL_RECUPERADO"),
+                    "request_statuses": statuses}
+        dossier = build_dossier(ident, inputs["rows_by_id"], inputs["history_ids"],
+                                standings=inputs["standings"], injuries=inputs["injuries"],
+                                h2h_rows=inputs["h2h_rows"], target_row=inputs["target_row"],
+                                history_cap=getattr(args, "dossier_history", 20), now_utc=now.isoformat(),
+                                prop_options=options)
+        dossier["forma_ajustada_por_rival"] = _adjusted_form(pre)
+    except Exception as exc:  # noqa: BLE001 - regla 9: nunca aborta prepare
+        print(f"  [WARN] ficha del partido {target['fixture_id']} no generada: {exc}")
+        return {"status": "NO_DISPONIBLE", "reason": f"ERROR: {type(exc).__name__}: {exc}"}
+    json_path = event_dir / "ficha_partido.json"
+    md_path = event_dir / "ficha_partido.md"
+    event_dir.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps(dossier, ensure_ascii=False, indent=1), encoding="utf-8")
+    md_path.write_text(render_markdown(dossier), encoding="utf-8")
+    suff = dossier["sufficiency"]
+    sufficiency = suff["status"]
+    statuses = inputs.get("request_statuses") or {}
+    incomplete = any(statuses.get(k) for k in ("CACHE_MISS_OFFLINE", "BUDGET_EXHAUSTED", "ERROR"))
+    if sufficiency == "INSUFICIENTE" and incomplete:
+        # Datos escasos por culpa de la recolección (sin caché, presupuesto o error), no del partido:
+        # no se descarta; se avisa para repetir con --confirm-external o más --deep-api-calls.
+        sufficiency = "RECOLECCION_INCOMPLETA"
+    return {"status": "GENERADA", "path_md": str(md_path), "path_json": str(json_path),
+            "sha256_md": hashlib.sha256(md_path.read_bytes()).hexdigest(),
+            "sufficiency": sufficiency, "reasons": suff["reasons"], "counts": suff["counts"],
+            "context_flags": dossier["context_flags"],
+            "collector_status": inputs.get("collector_status"),
+            "pending_historical_detail": inputs.get("pending_historical_detail")}
+
+
+def _main_goals_overround(row):
+    """Margen de la casa en la línea principal de goles FT (2,5): menor margen, precio más afinable."""
+    odds = {}
+    for opt in row.get("priced_and_linked_options") or []:
+        if opt.get("market_family") == "GOALS_FT" and opt.get("canonical_key") in ("over_2_5_goals", "under_2_5_goals"):
+            try:
+                odds[opt["canonical_key"]] = float(opt["odd"])
+            except (TypeError, ValueError, KeyError):
+                pass
+    if len(odds) == 2:
+        return round(sum(1 / o for o in odds.values()) - 1, 4)
+    return None
+
+
+def _analysis_interest(row):
+    """Interés analítico del partido (orden del lote y del encargo): NO es predecibilidad. Premia
+    poder razonar (suficiencia de la ficha), señales de contexto que el precio puede no recoger
+    (altitud, cambio de técnico, bajas de habituales, descanso), margen bajo de la casa y que el
+    motor ya vea alguna opción autorizada. Transparente y aditivo; nunca autoriza nada."""
+    dossier = row.get("match_dossier") or {}
+    suff = {"SUFICIENTE": 3.0, "LIMITADA": 1.5}.get(dossier.get("sufficiency"), 0.0)
+    flags = dossier.get("context_flags") or []
+    info = min(3, sum(1 for f in flags if any(k in f for k in (
+        "ALTITUD", "CAMBIO_DE_ENTRENADOR", "BAJAS_DE_HABITUALES", "DESCANSO_CORTO", "CONGESTION", "CRUCES_SEGUIDOS"))))
+    overround = _main_goals_overround(row)
+    margin = 0.0 if overround is None else max(0.0, min(2.0, (0.10 - overround) * 40))
+    options = row.get("priced_and_linked_options") or []
+    authorized = any((o.get("quant_policy") or {}).get("bet_authorized") for o in options)
+    components = {"suficiencia": suff, "senales_contexto": float(info), "margen_casa": round(margin, 2),
+                  "opcion_autorizada_motor": 1.0 if authorized else 0.0}
+    return {"score": round(sum(components.values()), 2), "components": components,
+            "main_goals_overround": overround,
+            "note": "Orden de interés para analizar, no probabilidad de acierto ni autorización de stake."}
+
+
+def _fetch_pending_final_scores(root, client):
+    """Marcadores finales de partidos ya jugados con observaciones del ledger sin liquidar
+    (lotes de 20 por llamada). Sin esto el ledger nunca mide si el sistema acierta."""
+    try:
+        from bet_engine.ledger import paper_settlement, store
+
+        db_path = store.default_db_path(root)
+        pending = paper_settlement.pending_fixture_ids(db_path, outputs_root=root / "outputs")
+        if pending:
+            res = paper_settlement.fetch_final_scores(client, pending, outputs_root=root / "outputs")
+            settled = paper_settlement.settle_paper_observations(db_path, outputs_root=root / "outputs")
+            print(f"  [ledger] marcadores finales: {res.get('written', 0)} nuevos de {len(pending)} pendientes · "
+                  f"liquidadas {settled.get('settled', 0)} opciones paper")
+    except Exception as exc:  # noqa: BLE001 - nunca aborta prepare
+        print(f"  [WARN] liquidación paper no ejecutada: {exc}")
+
+
 def _market_review_rules():
     return [
         "Inventaría todas las familias de los catálogos. Usa priced_and_linked_options como cruce estadístico, "
@@ -549,7 +731,9 @@ def _market_review_rules():
         "pendiente de liquidación o respaldada por un modelo acreditado. Registra qué dato falta en cada caso.",
         "Para cada candidato, empieza por la mejor explicación futbolística a favor y busca evidencia fechada que la refuerce.",
         "Cuando el histórico lo permita, contrasta forma reciente con muestras de 10 y 20 partidos. Separa liga, localía, "
-        "periodo y etapa del entrenador. Usa 30 solo si están disponibles y siguen siendo comparables. Indica n válido y datos ausentes.",
+        "periodo y etapa del entrenador. Usa 30 solo si están disponibles y siguen siendo comparables. Indica n válido y datos ausentes. "
+        "Usa las agregaciones ya calculadas en `ficha_partido.md` (misma sede, solo liga, solo entrenador actual, por fuerza del "
+        "rival, contra rivales de perfil parecido) en lugar de recalcular medias globales.",
         "Indica qué cambio concreto de XI, rol o precio cambiaría el análisis. Un vínculo indirecto equipo→total requiere justificar la contribución del rival.",
         "En cada candidato escribe requires_confirmed_xi como booleano. Usa false solo si es un mercado colectivo y "
         "la tesis se sostiene con las variantes plausibles de XI. Explica esas variantes en lineup_condition. "
@@ -567,11 +751,104 @@ def _market_review_rules():
         "Los props enlazados solo se pueden incluir como prefinalistas exploratorios mientras falte acreditar "
         "la liquidación o la estimación probabilística.",
         "Selecciona hasta tres prefinalistas y un suplente del cruce cuando proceda. Usa solo fixture_id y selection_id de priced_and_linked_options "
-        "en fixtures REVISABLE. Las demás cuotas quedan en el inventario. Reserva PICK, NO BET y stake para el cierre.",
+        "en fixtures REVISABLE (un fixture DATOS_INSUFICIENTES nunca aporta prefinalistas). Las demás cuotas quedan en el inventario. "
+        "Reserva PICK, NO BET y stake para el cierre.",
+        "En cada candidato añade `evidence_refs`: lista de textos que identifiquen los partidos o señales de la ficha que "
+        "sostienen la tesis (p. ej. \"2026-11-22 vs Sport Huancayo (A, 3259 m) 1-4\" o \"CAMBIO_DE_ENTRENADOR\"). Una "
+        "afirmación sin referencia verificable en la ficha, el catálogo o el TXT no cuenta como argumento.",
+        "No te limites a `prefinalistas_quant_auto.json`: puedes elegir cualquier opción del cruce (goles, córners, 1ª/2ª parte, "
+        "hándicap, resultado, props…). Las que el motor no preseleccionó entran como exploratorias (marca `exploratory: true` y "
+        "explica el motivo en `exploratory_reason`): se investigan y refrescan. " + _stake_reach_note(),
+        "En `revision_mercados.md` incluye una tabla 'Mejor opción por familia' (goles FT, goles 1ª parte/2ª parte, goles de equipo, "
+        "resultado/hándicap, córners, tarjetas, props de jugador): para cada familia, la mejor selección del cruce con su tesis en una "
+        "línea y por qué gana o pierde frente a tus prefinalistas. Si eliges solo props o solo una familia, justifica por qué ninguna "
+        "otra familia ofrecía una tesis mejor.",
     ]
 
 
-_QUANT_OPTION_FIELDS = ("accredited_p_model", "model_evidence", "quant_policy")
+def _attach_preselection_numbers(row):
+    """Ancla y pp para PICK_LLM de cada opción, con la regla del cierre (P2, auditoría del lote
+    2026-12-06 16:00). Solo va en lote.json (Fase 2): lote_evidencia.json lo omite."""
+    from bet_engine.context.engine_numbers import preselection_numbers
+
+    options = row.get("priced_and_linked_options") or []
+    try:
+        numbers = preselection_numbers(options)
+    except Exception as exc:  # noqa: BLE001 - informativo, nunca aborta prepare
+        print(f"  [WARN] {row.get('fixture_id')}: números de preselección no calculados: {exc}")
+        return
+    for option in options:
+        if option.get("selection_id") in numbers:
+            option["numeros_preseleccion"] = numbers[option["selection_id"]]
+
+
+def _preselection_reach_lines(results, per_fixture=5):
+    """Encargo, Fase 2: qué puede llegar a apuesta en el cierre y las opciones más cercanas a un
+    PICK_LLM por partido. Sin esto se elegían prefinalistas que pedían 5-6 pp y acababan en NO_BET."""
+    from bet_engine.context.engine_numbers import (ANCHOR_BLEND_SUFFIX, PRESELECTION_LIST_MIN_ANCHOR,
+                                                   PRESELECTION_MAX_PP, preselection_reach)
+
+    lines = [
+        "### Alcance en el cierre (`numeros_preseleccion` en cada opción de lote.json)",
+        "Cada opción trae la misma **ancla** que verá el cierre y `pp_para_pick_llm`: los puntos de contexto que el "
+        "analista de cierre tendría que justificar con hechos que la cuota no recoge para un PICK_LLM (EV >= +3 %). "
+        "Que la familia esté calibrada no basta: el motor casi nunca autoriza stake (`stake_motor_autorizado`).",
+        f"Regla: un prefinalista sin stake autorizado por el motor debe pedir como mucho {PRESELECTION_MAX_PP:+.1f} pp. "
+        "En `exploratory_reason` di cuántos pp pide y qué hecho concreto, todavía no recogido por la cuota (baja "
+        "reciente, rol nuevo, incentivo, descanso, clima, árbitro), podría cubrirlos. Si ningún mercado del partido "
+        "queda a tiro, no lo elijas: un NO_BET seguro no merece research ni cierre. `hour-batch-research` y "
+        "`hour-batch-refresh` avisan de los prefinalistas fuera de alcance.",
+        f"La lista solo muestra anclas >= {PRESELECTION_LIST_MIN_ANCHOR:.0%}: con cuotas altas bastan pocos pp en "
+        "términos absolutos, pero un hecho de entrenador no mueve una cola con esa precisión. Si faltan 0 pp o "
+        "menos con una fuente `+DATOS`, la ventaja sale solo del empuje de datos de una familia sin calibrar: "
+        "no está probada y necesita una tesis futbolística propia igual que las demás.",
+    ]
+    for row in results:
+        if row.get("status") != "REVISABLE":
+            continue
+        ranked = []
+        for option in row.get("priced_and_linked_options") or []:
+            nums = option.get("numeros_preseleccion") or {}
+            if nums.get("pp_para_pick_llm") is None and not nums.get("stake_motor_autorizado"):
+                continue
+            if (option.get("quant_policy") or {}).get("leak_guard_blocked"):
+                continue
+            if (nums.get("ancla") or 0.0) < PRESELECTION_LIST_MIN_ANCHOR and not nums.get("stake_motor_autorizado"):
+                continue
+            ranked.append((not nums.get("stake_motor_autorizado"), nums.get("pp_para_pick_llm") or 0.0, option, nums))
+        ranked.sort(key=lambda t: (t[0], t[1]))
+        if not ranked:
+            lines.append(f"- {row['fixture_id']} {row['home']} – {row['away']}: ninguna opción con PICK_LLM posible "
+                         f"y ancla >= {PRESELECTION_LIST_MIN_ANCHOR:.0%}.")
+            continue
+        within = sum(1 for _, pp, _, nums in ranked if preselection_reach(nums) is None)
+        lines.append(f"- {row['fixture_id']} {row['home']} – {row['away']}: {within} opciones a tiro con ancla "
+                     f">= {PRESELECTION_LIST_MIN_ANCHOR:.0%} (<= {PRESELECTION_MAX_PP:+.1f} pp o con stake del motor). "
+                     "Las más cercanas:")
+        for _, pp, option, nums in ranked[:per_fixture]:
+            stake = " · stake del motor AUTORIZADO" if nums.get("stake_motor_autorizado") else ""
+            if pp <= 0 and str(nums.get("fuente") or "").endswith(ANCHOR_BLEND_SUFFIX):
+                stake += " · ventaja solo por datos sin calibrar"
+            lines.append(f"  - `{option['selection_id']}` {option.get('market_header_literal')} → "
+                         f"{option.get('selection_literal')} @ {option.get('odd')}: ancla {nums['ancla'] * 100:.1f} % "
+                         f"({nums['fuente']}) · faltan {pp:+.1f} pp{stake}")
+    return lines
+
+
+def _stake_reach_note():
+    """Qué familias pueden recibir stake del motor hoy (las que tienen artefacto de calibración).
+    Evita prometer en el encargo que "el stake lo decide el motor" a candidatos que saldrán con 0."""
+    from bet_engine.markets.calibration_accreditation import artifact_scopes
+
+    scopes = artifact_scopes()
+    reach = ", ".join(f"{fam} ({ctype})" for fam, ctype in scopes) or "ninguna"
+    return (f"Solo pueden recibir stake del motor las familias con calibración: {reach}, y aun así solo si "
+            "superan el EV mínimo. Cualquier otro candidato saldrá del refresh con stake 0: el analista de cierre "
+            "solo podrá descartarlo, dejarlo en papel o hacer un PICK_LLM a unidad fija si el contexto de "
+            "entrenador justifica los puntos que el motor no ve. Elígelo solo si tu tesis aporta ese contexto.")
+
+
+_QUANT_OPTION_FIELDS = ("accredited_p_model", "model_evidence", "quant_policy", "numeros_preseleccion")
 
 
 def _evidence_only_option(option):
@@ -900,20 +1177,46 @@ def prepare(args, steps):
     packet_id = uuid4().hex
     output = folder / "packets" / packet_id
     results = []
-    for target in sorted(members, key=lambda r: _kickoff(steps, r)):
-        reason = None
-        try:
-            result = _prepare_event(steps, args, root, run, output, target, positions.get(target["fixture_id"]), player_history)
-        except (steps.StepError, OSError, ValueError, RuntimeError) as exc:
-            reason = str(exc)
-            result = {"status": "ERROR_REINTENTABLE", "reason": reason}
-        record = {**_target_row(target), **result}
-        results.append(record)
-        steps._atomic_json(output / "events" / str(target["fixture_id"]) / "estado.json", record)
-        print(f"[hour-batch-prepare] {target['fixture_id']} {record['status']}" + (f" | {reason}" if reason else ""))
+    from bet_engine.acquisition.deep_api import api_client
 
+    requested_calls = getattr(args, "deep_api_calls", None)
+    # Sin valor explícito, el presupuesto escala con el lote (~9 llamadas por ficha sin caché): con
+    # un tope fijo de 40, un lote de 13 partidos dejaba sin ficha a los últimos (2026-12-05).
+    deep_calls = (DEEP_API_CALLS_PER_FIXTURE * len(members) if requested_calls is None
+                  else max(0, int(requested_calls)))
+    with api_client(root, confirm_external=bool(args.confirm_external), max_calls=deep_calls,
+                    journal_path=output / "api_ficha_partido.jsonl") as dossier_client:
+        args._dossier_client = dossier_client
+        for target in sorted(members, key=lambda r: _kickoff(steps, r)):
+            reason = None
+            try:
+                result = _prepare_event(steps, args, root, run, output, target, positions.get(target["fixture_id"]), player_history)
+            except (steps.StepError, OSError, ValueError, RuntimeError) as exc:
+                reason = str(exc)
+                # Bwin retiró el evento (aplazado, cancelado o sin oferta): descartado, no reintentable.
+                status = "NO_DISPONIBLE_BWIN" if "BWIN_EVENT_UNAVAILABLE" in reason else "ERROR_REINTENTABLE"
+                result = {"status": status, "reason": reason}
+            record = {**_target_row(target), **result}
+            results.append(record)
+            steps._atomic_json(output / "events" / str(target["fixture_id"]) / "estado.json", record)
+            dossier = record.get("match_dossier") or {}
+            suffix = (f" | ficha {dossier.get('sufficiency') or dossier.get('status')}" if dossier else "")
+            print(f"[hour-batch-prepare] {target['fixture_id']} {record['status']}" + (f" | {reason}" if reason else "") + suffix)
+        api_stats = dossier_client.statistics()
+        print(f"  [ficha_partido] API: {api_stats.get('new_http_calls', 0)} llamadas nuevas, "
+              f"{api_stats.get('cache_hits', 0)} desde caché (presupuesto {deep_calls}, "
+              f"{'en línea' if not dossier_client.offline else 'solo caché'})")
+        if args.confirm_external and not getattr(args, "skip_settle_scores", False):
+            _fetch_pending_final_scores(root, dossier_client)
+        args._dossier_client = None
+
+    for row in results:
+        if row.get("status") == "REVISABLE":
+            row["analysis_interest"] = _analysis_interest(row)
+            _attach_preselection_numbers(row)
     results.sort(key=lambda row: (
         row["status"] != "REVISABLE",
+        -((row.get("analysis_interest") or {}).get("score") or 0.0),
         _option_order(row["priced_and_linked_options"][0])[:4] if row.get("priced_and_linked_options") else (True, 0, True, 0),
         row.get("statistical_position") or float("inf"),
     ))
@@ -964,6 +1267,33 @@ def prepare(args, steps):
         "Lee los catálogos y contrasta los finalistas con los TXT de cuotas y las fuentes estadísticas locales indicadas abajo. "
         "Coteja identidad, corte, línea, selección y precio en los archivos del partido.",
         "Usa el lote y los snapshots guardados en esta corrida como evidencia. Acota las lecturas al lote y a las filas pertinentes de cada archivo compartido.",
+        "",
+        "### Lectura de entrenador (antes de mirar mercados)",
+        "Para cada fixture REVISABLE abre primero su `ficha_partido.md` (ruta abajo). Es el historial partido a partido "
+        "ya cruzado: rival y su puesto actual, sede y altitud, entrenador y sistema de ambos, marcador al descanso y al 60', "
+        "minuto de cada gol y roja, xG, tiros, posesión, córners y etiquetas de guion. Razona como el analista de esos "
+        "dos equipos, no como un lector de promedios:",
+        "1. Cómo juega cada uno HOY: sistema y posesión habituales con el entrenador actual (descarta datos de una etapa "
+        "anterior si hubo cambio), qué hace cuando marca primero y cuando encaja primero, en qué tramos marca y encaja.",
+        "2. Qué explica cada resultado reciente que uses: un 0-0 con rojas o un 1-4 en altitud no se trasladan tal cual a "
+        "otro contexto. Separa el guion (`VENTAJA_TEMPRANA_Y_REPLIEGUE`, `DOMINIO_SIN_PREMIO`, `ROJA_TEMPRANA_*`, `ALTITUD`) "
+        "del nivel real (xG, tiros).",
+        "3. El cruce de hoy: cómo le fue a cada uno contra rivales de perfil parecido al de hoy, sede, descanso, bajas de "
+        "habituales y necesidad (tabla, eliminatoria). Di qué equipo propone y cuál espera, y qué guion es el más probable.",
+        "4. Solo entonces, qué mercado expresa mejor ese guion y si el precio ya lo recoge. Una tesis obvia que cualquiera "
+        "ve en la tabla no es ventaja: explica qué sabes que la cuota puede no reflejar.",
+        "4b. Bajas de habituales: mira su certeza (CASI_SEGURA sanción/cesión, PROBABLE lesión, DUDA) y los bloques "
+        "'Sin <jugador>' de la ficha (equipo con y sin él de titular, y props de sus compañeros con y sin él). Con "
+        "MUESTRA_INSUFICIENTE no inventes el efecto: dilo. Pregúntate quién hereda su papel (misma posición o banda) y "
+        "qué mercados de segundo orden cambian (tiros o goles/asistencias del heredero, córners por esa banda, goles del "
+        "equipo); el mercado principal suele descontar ya una baja conocida. Si la tesis depende del heredero, marca "
+        "`requires_confirmed_xi: true` y nombra al heredero en `watch_players`: se confirma con el XI (API o XI manual).",
+        "5. Descartar es un resultado válido, pero con motivo futbolístico o de precio (\"la cuota es justa porque…\", "
+        "\"el guion probable no favorece ningún mercado ofrecido\"), nunca solo \"falta evidencia\". Si de verdad faltan "
+        "datos, la ficha lo dirá en `Suficiencia`.",
+        "En `revision_mercados.md` escribe, por fixture REVISABLE, un apartado 'Lectura de entrenador' (4-8 líneas con "
+        "referencias a la ficha) y, para cada fixture sin prefinalista, 'Por qué no' en 1-3 líneas.",
+        "",
         *_market_review_rules(),
         "",
         "## Fase 2 · Contraste cuantitativo (después de formular la tesis)",
@@ -975,18 +1305,34 @@ def prepare(args, steps):
         + (", ".join(valued_families) or "ninguna")
         + ". Sin estimación propia (solo exploratorias; no gastes contexto en candidatos exclusivos de ellas): "
         + (", ".join(exploratory_only_families) or "ninguna") + ".",
+        *_preselection_reach_lines(results),
         f"Escribe el resumen de cobertura en `{output / 'revision_mercados.md'}`.",
         f"Escribe directamente `{response}` como JSON sin Markdown. Selecciona de cero a tres prefinalistas "
         "y, si aporta valor, un suplente. Usa los fixture_id y selection_id de lote.json.",
-        "Incluye en cada objeto fixture_id, selection_id, role (prefinalist o reserve), case_for, lineup_condition, requires_confirmed_xi y watch_players (opcional, lista de nombres o IDs en texto).",
+        "Incluye en cada objeto fixture_id, selection_id, role (prefinalist o reserve), case_for, lineup_condition, requires_confirmed_xi, "
+        "evidence_refs (lista de textos) y watch_players (opcional, lista de nombres o IDs en texto: **nombres propios de "
+        "jugadores tal como salen en la ficha o en el catálogo, p. ej. \"Ricardo Horta\", nunca roles genéricos como "
+        "\"Portero titular de X\" o \"Centrales de X\"**, que el refresh no puede comprobar contra el XI). Opcionales: min_odd (número), "
+        "exploratory (booleano) y exploratory_reason (texto). No añadas ninguna otra clave: el validador rechaza el archivo entero.",
         f'Formato raíz {json.dumps({"packet_id": packet_id, "candidates": []})}',
         "", "Los mercados ampliados y el inventario completo de cada captura quedan en el catálogo por evento.",
     ]
     for row in results:
+        interest = row.get("analysis_interest") or {}
         lines.extend(["", f"## {row['fixture_id']} · {row['home']} – {row['away']}",
-                      f"Inicio {row['kickoff_madrid']} · estado {row['status']} · puesto estadístico {row.get('statistical_position') or 'N/D'}"])
+                      f"Inicio {row['kickoff_madrid']} · estado {row['status']} · puesto estadístico {row.get('statistical_position') or 'N/D'}"
+                      + (f" · interés analítico {interest['score']} {interest['components']}" if interest else "")])
         if row.get("reason"):
             lines.append(f"- {row['reason']}")
+        dossier = row.get("match_dossier") or {}
+        if dossier.get("path_md"):
+            lines.append(f"- **Ficha del partido** `{dossier['path_md']}` · suficiencia {dossier.get('sufficiency')} · "
+                         f"SHA-256 `{dossier.get('sha256_md')}`.")
+            for flag in dossier.get("context_flags") or []:
+                lines.append(f"  - Señal: {flag}")
+        elif dossier:
+            lines.append(f"- Ficha del partido NO DISPONIBLE ({dossier.get('reason')}): razona solo con lote_evidencia y "
+                         "decláralo como limitación.")
         if row.get("catalog"):
             lines.append(f"- Catálogo íntegro `{row['catalog']}`.")
         if row.get("snapshot"):
@@ -1018,7 +1364,8 @@ def prepare(args, steps):
 
 def _read_shortlist(steps, run, slot, folder, path):
     """Lee el shortlist de `--shortlist` (Paso 5, docs/PLAN_CORRECCION_FLUJO.md: el motor es el
-    selector por defecto, el LLM de Fase 1 solo puede filtrar, nunca añadir).
+    selector por defecto; desde 2026-12-04 el LLM de Fase 1 puede elegir cualquier opción del bloque y
+    las que el motor no preseleccionó entran como exploratorias, con el stake decidido en el refresh).
 
     Si `prefinalistas.json` no existe o no tiene candidatos y el paquete tiene un
     `prefinalistas_quant_auto.json` con candidatos, se usa ese (del motor) en su lugar, avisando
@@ -1078,18 +1425,25 @@ def _read_shortlist(steps, run, slot, folder, path):
     if not isinstance(candidates, list) or len(candidates) > MAX_PREFINALISTS:
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
     if auto_keys and resolved != auto_path:
-        filtered = []
+        # El LLM puede elegir cualquier selección del bloque (priced_and_linked_options de una
+        # fixture REVISABLE; se valida más abajo), no solo las del shortlist del motor. Las que el
+        # motor no preseleccionó entran marcadas como exploratorias: se investigan, refrescan y
+        # registran en el ledger con su justificación, pero el stake lo sigue decidiendo el motor en
+        # el refresh (`execution_ticket`), y el cierre solo puede vetar o reducir (monotonía).
+        marked = []
         for item in candidates:
             if (isinstance(item, dict) and isinstance(item.get("fixture_id"), int)
                     and isinstance(item.get("selection_id"), str)):
                 key = (item["fixture_id"], item["selection_id"])
                 if key not in auto_keys:
-                    print(f"[hour-batch] candidato descartado del shortlist LLM: {key} no está "
-                          "en el shortlist del motor (Paso 5, el motor nunca deja que el LLM "
-                          "añada selecciones que no ofreció).")
-                    continue
-            filtered.append(item)
-        candidates = filtered
+                    print(f"[hour-batch] candidato LLM fuera del shortlist del motor: {key}; "
+                          "entra como exploratorio (solo recibe stake del motor si su familia está calibrada; si no, NO_BET, PICK_LLM o papel).")
+                    item = {**item, "exploratory": True}
+                    if not (isinstance(item.get("exploratory_reason"), str)
+                            and item["exploratory_reason"].strip()):
+                        item["exploratory_reason"] = OUTSIDE_ENGINE_SHORTLIST_REASON
+            marked.append(item)
+        candidates = marked
     offered = {(row["fixture_id"], option["selection_id"]): (row, option)
                for row in packet["fixtures"] if row["status"] == "REVISABLE"
                for option in row["priced_and_linked_options"]}
@@ -1107,7 +1461,10 @@ def _read_shortlist(steps, run, slot, folder, path):
             or (isinstance(exploratory_reason_val, str) and bool(exploratory_reason_val.strip()))
         )
         if (not isinstance(item, dict) or not keys <= item.keys()
-                or item.keys() - keys - {"watch_players", "requires_confirmed_xi", "min_odd", "exploratory", "exploratory_reason"}
+                or item.keys() - keys - {"watch_players", "requires_confirmed_xi", "min_odd", "exploratory", "exploratory_reason",
+                                         "evidence_refs"}
+                or not isinstance(item.get("evidence_refs", []), list)
+                or any(not isinstance(r, str) or not r.strip() for r in item.get("evidence_refs", []))
                 or not valid_min_odd
                 or not valid_exploratory_reason
                 or type(item.get("requires_confirmed_xi", True)) is not bool
@@ -1125,7 +1482,24 @@ def _read_shortlist(steps, run, slot, folder, path):
     roles = [item[0]["role"] for item in selected.values()]
     if roles.count("prefinalist") > 3 or roles.count("reserve") > 1:
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
+    _warn_out_of_reach(selected.values())
     return packet_id, list(selected.values()), hashlib.sha256(raw).hexdigest()
+
+
+def _warn_out_of_reach(selected):
+    """Aviso (no bloquea) de prefinalistas que en la preselección ya no tenían salida en el cierre:
+    sin stake autorizado por el motor y pidiendo más pp de los que el contexto suele justificar.
+    Los paquetes anteriores a este cambio no traen `numeros_preseleccion` y no se avisan."""
+    from bet_engine.context.engine_numbers import preselection_reach
+
+    for item, row, option in selected:
+        if "numeros_preseleccion" not in option:
+            continue
+        reason = preselection_reach(option.get("numeros_preseleccion"))
+        if reason:
+            print(f"[hour-batch] AVISO prefinalista fuera de alcance {row['fixture_id']} {option['selection_id']} "
+                  f"({option.get('market_header_literal')} → {option.get('selection_literal')}): {reason}. "
+                  "Lo más probable es que el cierre acabe en NO_BET.")
 
 
 def _research_questions(row, candidates, mode="focused"):
@@ -1133,6 +1507,21 @@ def _research_questions(row, candidates, mode="focused"):
     questions = [
         "Prioriza bajas, sanciones y alineaciones (publicadas o probables) que cambien el rol, la exposición o el planteamiento de un candidato."
     ]
+    questions.append(
+        "Contexto de necesidad: posición en la tabla, qué se juega cada equipo hoy (título, descenso, plaza "
+        "internacional, eliminatoria ida/vuelta y resultado global, nada en juego) y si eso empuja a uno a atacar "
+        "o a especular. Cita la fuente y la fecha."
+    )
+    questions.append(
+        "Entrenadores: continuidad o cambio reciente, declaraciones de la previa sobre planteamiento o rotaciones, "
+        "y si el partido de hoy viene entre compromisos de copa o internacionales que fuercen rotar."
+    )
+    flags = ((row.get("match_dossier") or {}).get("context_flags")) or []
+    if flags:
+        questions.append(
+            "Confirma o desmiente estas señales automáticas de la ficha del partido: " + "; ".join(flags)
+            + ". Para cada una, di si sigue vigente hoy y si cambia el planteamiento."
+        )
     if row.get("contradictions"):
         questions.append("De las contradicciones del JSON, comprueba solo la que pueda cambiar más una tesis. Distingue evidencia y rumor.")
     if any(family.startswith("CARDS_") for family in families):
@@ -1183,6 +1572,131 @@ def _research_reports(packet_root, root, row):
                     "request_generated_at_utc": req_ts,
                 })
     return reports
+
+
+REFRESH_XI_TARGET_LEAD = 45  # objetivo con XI: suele estar en API-Football hacia T-60/T-45
+REFRESH_XI_PRACTICAL_LIMIT = 20  # el código admite hasta T-5, pero el cierre y la apuesta necesitan tiempo
+
+
+def refresh_schedule(kickoff_utc, requires_confirmed_xi):
+    """Horario de refresh de un candidato, en Madrid (texto para el usuario).
+
+    `sin-xi` (candidato que no depende del XI): el refresh corta a T-ANALYSIS_MIN_LEAD (30).
+    `xi-confirmado`: busca el XI desde T-LINEUP_CHECK_LEAD (75) y el código admite hasta
+    T-CONFIRMED_XI_MIN_LEAD (5), pero en la práctica no conviene pasar de T-20.
+    """
+    from zoneinfo import ZoneInfo
+
+    kickoff = datetime.fromisoformat(str(kickoff_utc).replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/Madrid"))
+
+    def at(minutes):
+        return (kickoff - timedelta(minutes=minutes)).strftime("%H:%M")
+
+    if not requires_confirmed_xi:
+        # P4 (auditoría del lote 2026-12-06 16:00): el cierre sin XI se hacía a T-20/T-80 y no ganaba
+        # nada esperando (3 de 4 partidos seguían sin XI) mientras la cuota se movía en contra (Rio Ave
+        # de 1.52 a 1.46). Ahora el cierre anticipado va justo tras el research y el de T-75 solo veta.
+        return {"mode": "sin-xi", "kickoff_madrid": kickoff.strftime("%d-%m %H:%M"), "opens": "ya",
+                "target": "ya", "hard_limit": at(30),
+                "text": f"sin-xi YA, en cuanto pegues el research (decides con la cuota de ahora); límite duro "
+                        f"{at(30)} (T-30). Desde las {at(LINEUP_CHECK_LEAD)} (T-75) un refresh auto/xi-confirmado "
+                        "solo revisa el XI para vetar lo ya decidido"}
+    return {"mode": "xi-confirmado", "kickoff_madrid": kickoff.strftime("%d-%m %H:%M"), "opens": at(LINEUP_CHECK_LEAD),
+            "target": at(REFRESH_XI_TARGET_LEAD), "hard_limit": at(REFRESH_XI_PRACTICAL_LIMIT),
+            "text": f"xi-confirmado desde las {at(LINEUP_CHECK_LEAD)} (T-75), ideal hacia las "
+                    f"{at(REFRESH_XI_TARGET_LEAD)}; si a las {at(REFRESH_XI_PRACTICAL_LIMIT)} (T-20) API-Football "
+                    f"aún no tiene el XI, descártalo"}
+
+
+XI_FOLDER_README = """Carpeta para el XI de este partido (SofaScore, Flashscore, web del club...).
+
+1. Cuando salgan las alineaciones (~T-45), deja aquí una o más capturas (png/jpg) donde se lean
+   los 11 titulares de cada equipo. No hace falta escribir nada.
+   También vale copiar el texto de la alineación de la web y guardarlo aquí como pegado.txt.
+2. Lanza el refresh xi-confirmado de este partido (--fixture-id {fid}). Transcribe solo las
+   capturas (OCR local de macOS), las valida contra la plantilla (11 + 11 exactos) y usa ese XI.
+   Si no cuadra, deja ../xi_manual_borrador.txt: corrígelo, guárdalo como ../xi_manual.txt y repite.
+"""
+
+
+def ensure_xi_folders(packet_root, fixture_ids) -> dict:
+    """Crea `events/<FID>/xi/` (con un LEEME) para cada prefinalista: ahí el usuario suelta las
+    capturas de la alineación y el analista las transcribe con tools/xi_manual.py."""
+    folders = {}
+    for fid in sorted(set(fixture_ids)):
+        folder = Path(packet_root) / "events" / str(fid) / "xi"
+        folder.mkdir(parents=True, exist_ok=True)
+        readme = folder / "LEEME.txt"
+        if not readme.exists():
+            readme.write_text(XI_FOLDER_README.format(fid=fid), encoding="utf-8")
+        folders[fid] = folder
+    return folders
+
+
+GENERIC_WATCH_WORDS = ("titular", "titulares", "portero de", "centrales", "delantero de", "laterales", "extremos",
+                       "pivote de", "rotaciones", "once de", "defensa de", "referencia de")
+
+
+def _watch_player_warnings(selections, packet_root) -> list[str]:
+    """watch_players que no son un jugador concreto (Braga–Arouca 2026-12-05: «Portero titular de
+    SC Braga» quedó PLAYER_NOT_RESOLVED en el refresh). Comprueba contra ficha y props del lote."""
+    import unicodedata
+
+    def norm(text):
+        raw = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+        return re.findall(r"[a-z0-9]+", raw)
+
+    out = []
+    for item, row, _ in selections:
+        names = {o.get("target_entity") for o in row.get("priced_and_linked_options") or [] if o.get("target_entity")}
+        ficha = Path(packet_root) / "events" / str(item["fixture_id"]) / "ficha_partido.json"
+        if ficha.is_file():
+            try:
+                doc = json.loads(ficha.read_text(encoding="utf-8"))
+                for t in (doc.get("sides") or {}).values():
+                    names |= {p.get("name") for p in t.get("squad") or [] if p.get("name")}
+                    names |= {r.get("name") for r in (t.get("regulars") or {}).values() if r.get("name")}
+            except ValueError:
+                pass
+        surnames = {norm(n)[-1] for n in names if norm(n)}
+        for wp in item.get("watch_players") or []:
+            low = wp.lower()
+            if wp.strip().isdigit():
+                continue
+            if any(w in low for w in GENERIC_WATCH_WORDS) or not (set(norm(wp)) & surnames):
+                out.append(f"{item['fixture_id']}: «{wp}» no es un jugador reconocible; el refresh no podrá comprobarlo")
+    return out
+
+
+def _print_refresh_schedule(selections, rows, packet_root=None):
+    if packet_root is not None:
+        for warning in _watch_player_warnings(selections, packet_root):
+            print(f"[hour-batch] AVISO watch_players {warning}. Usa el nombre del jugador.")
+        folders = ensure_xi_folders(packet_root, [item["fixture_id"] for item, _, _ in selections])
+        print("[hour-batch] Carpetas para capturas del XI (suelta ahí las imágenes cuando salgan):")
+        for fid, folder in folders.items():
+            print(f"  {fid}: {folder}")
+    print("[hour-batch] Horario de refresh por partido (hora de Madrid):")
+    seen = {}
+    for item, _row, _option in selections:
+        fid = item["fixture_id"]
+        needs_xi = seen.get(fid, False) or item.get("requires_confirmed_xi", True) is not False
+        seen[fid] = needs_xi
+    for fid, needs_xi in sorted(seen.items(), key=lambda kv: rows[kv[0]]["kickoff_utc"]):
+        row = rows[fid]
+        plan = refresh_schedule(row["kickoff_utc"], needs_xi)
+        print(f"  {fid} {row.get('home')} – {row.get('away')} · inicio {plan['kickoff_madrid']} · {plan['text']}")
+
+
+def schedule(args, steps):
+    """Imprime cuándo lanzar el refresh de cada partido de la lista de prefinalistas."""
+    now = steps._now_utc()
+    _root, run, slot, folder = _scope(args, steps, now)
+    packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist)
+    packet = steps._read_json(folder / "packets" / packet_id / "lote.json")
+    _print_refresh_schedule(selections, {row["fixture_id"]: row for row in packet["fixtures"]},
+                            packet_root=folder / "packets" / packet_id)
+    return 0
 
 
 def research(args, steps):
@@ -1294,7 +1808,9 @@ def research(args, steps):
             "Si una conclusión depende del XI, indica la condición exacta y el mercado afectado.", "",
             "## Preguntas específicas", "", *[f"- {question}" for question in questions], "",
             "## Entrega", "",
-            "Conserva al inicio del informe las líneas de metadatos (`fixture_id`, `event_id`, `analysis_cutoff_utc`, `generated_at_utc`).",
+            "Conserva al inicio del informe las líneas de metadatos (`fixture_id`, `event_id`, `analysis_cutoff_utc`, `generated_at_utc`) "
+            "tal como están. No escribas otra cabecera de metadatos ni inventes horas: la hora válida del informe es la de su "
+            "recepción, y una hora de generación posterior se marca como inventada.",
             "Redacta un informe claro y estructurado con: hechos confirmados/probables, fuentes enlazadas con medio y fecha de publicación, "
             "contradicciones detectadas, impacto concreto en cada candidato evaluado, faltantes críticos y una conclusión cualitativa. "
             "No emitas la decisión financiera final (BET/NO BET/stake).",
@@ -1305,6 +1821,7 @@ def research(args, steps):
         print(f"  research_input: {inventory}")
         print(f"  research_response: {response}")
         generated += 1
+    _print_refresh_schedule(selections, rows, packet_root=packet_root)
     return 0 if generated else 2
 
 
@@ -1463,6 +1980,7 @@ def _refresh_lineup(steps, args, run, output, target, previous, now, lineup_path
             if not path.is_file() or screenshot.get("sha256") != steps._sha256_file(path):
                 raise ValueError(f"MANUAL_LINEUP_SCREENSHOT_HASH_MISMATCH:{path}")
         watch = {p for item, _, _ in previous for p in item.get("watch_players", [])}
+        watch.update(str(option["player_evidence"]["player_id"]) for _, _, option in previous if option.get("player_evidence"))
         refreshed = refresh_expedient_with_lineups(
             scout_report={}, fixture_id=target["fixture_id"], event_id=target["bwin_event_id"],
             home_id=target["home_id"], away_id=target["away_id"],
@@ -1594,6 +2112,7 @@ def _refresh_event(steps, args, root, run, output, target, previous):
     catalog_path = output / "catalogo_cierre.json"
     steps._atomic_json(catalog_path, catalog)
     verified_odds, canonical_conflicts = _verified_catalog_prices(catalog["entries"])
+    model_odds, model_conflicts = _modelable_catalog_prices(catalog["entries"])
     comparisons = [
         {**item, "initial_snapshot": row["snapshot"], "market_header_literal": option["market_header_literal"],
          "selection_literal": option["selection_literal"], "settlement_status": option["settlement_status"],
@@ -1607,6 +2126,9 @@ def _refresh_event(steps, args, root, run, output, target, previous):
         key = price.get("canonical_key_after")
         if price["status"] != "COMPARABLE":
             reason = price["status"]
+        elif (option.get("market_family") in MODELABLE_UNVERIFIED_FAMILIES and key in model_odds
+              and key not in model_conflicts):
+            reason = None  # tarjetas, remates, faltas: se modelan; sin stake por liquidación no verificada
         elif price.get("settlement_after") != "VERIFIED_STANDARD":
             reason = "SETTLEMENT_UNVERIFIED"
         elif key in canonical_conflicts:
@@ -1648,8 +2170,9 @@ def _refresh_event(steps, args, root, run, output, target, previous):
     stages = argparse.Namespace(
         command="model", root=root, eval_dir=run, asof=None, fixture_id=target["fixture_id"],
         event_id=eid, min_lead=minimum, odds_file=Path(snapshot["path"]), output_dir=model_dir,
-        lineup_independent_keys=eligible_keys if early else frozenset(), verified_catalog_odds=verified_odds,
+        lineup_independent_keys=eligible_keys if early else frozenset(), verified_catalog_odds=model_odds,
         calibration_accredited_families=accredited_fams, allow_central_ev_authorization=True,
+        kickoff_effective_utc=target.get("kickoff_effective_utc"),
     )
     model_path = model_dir / f"model_report_{eid}.json"
     try:
@@ -1695,6 +2218,62 @@ def _refresh_event(steps, args, root, run, output, target, previous):
             "model_reasons": report.get("no_bet_reasons"),
             "model_deadline_utc": (_kickoff(steps, target) - timedelta(minutes=minimum)).isoformat(),
             "price_deadline_utc": (steps._now_utc(snapshot["captured_at_utc"]) + timedelta(minutes=FINAL_PRICE_AGE)).isoformat()}
+
+
+def _previous_close(refresh_root: Path, current_output: Path, fixture_id: int) -> dict | None:
+    """Último cierre anterior válido de este partido en el mismo paquete (P4: cierre anticipado).
+
+    Si el analista ya decidió en un refresh sin-xi anterior, el de T-75 no vuelve a decidir desde
+    cero: ratifica o veta por el XI o el precio. Devuelve la decisión, su selección, la cuota de
+    entonces (catálogo de ese refresh) y la ruta; None si no hubo cierre previo con bloque válido."""
+    from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
+
+    candidates = sorted((d for d in refresh_root.iterdir() if d.is_dir() and d.resolve() != current_output.resolve()),
+                        key=lambda d: d.name, reverse=True) if refresh_root.is_dir() else []
+    for folder in candidates:
+        response = folder / str(fixture_id) / "resultado_cierre_llm.md"
+        if not response.is_file():
+            continue
+        verdict = validate_cierre_llm_markdown(response.read_text(encoding="utf-8"))
+        block = verdict.get("decision_block")
+        if verdict.get("status") != "OK" or not block:
+            continue
+        odd = None
+        catalog = folder / str(fixture_id) / "catalogo_cierre.json"
+        if block.get("selection_id") and catalog.is_file():
+            try:
+                entries = json.loads(catalog.read_text(encoding="utf-8")).get("entries") or []
+            except ValueError:
+                entries = []
+            entry = next((e for e in entries if e.get("selection_id") == block["selection_id"]), None)
+            odd = (entry or {}).get("odd")
+            label = f"{(entry or {}).get('market_header_literal')} → {(entry or {}).get('selection_literal')}"
+        else:
+            label = None
+        return {"refresh_id": folder.name, "response": str(response), "decision": block["decision"],
+                "selection_id": block.get("selection_id"), "selection_label": label, "odd": odd,
+                "context_pp_total": block.get("context_pp_total")}
+    return None
+
+
+def _previous_close_lines(previous: dict) -> list[str]:
+    """Bloque del encargo cuando ya hubo cierre anticipado: modo solo-veto."""
+    pick = f"`{previous['selection_id']}` {previous.get('selection_label') or ''} @ {previous.get('odd')}" \
+        if previous.get("selection_id") else "veto global"
+    return [
+        "## 0. Cierre anticipado ya hecho: modo solo-veto", "",
+        f"Este partido ya tuvo cierre en `{previous['refresh_id']}` (`{previous['response']}`): decisión "
+        f"**{previous['decision']}** sobre {pick}.",
+        "No vuelvas a decidir desde cero ni busques un mercado nuevo: tu trabajo aquí es comprobar si el XI "
+        "confirmado o el precio actual **rompen** esa decisión.",
+        "- Si era PICK_LLM o PICK: ratifícalo repitiendo la misma decisión y `selection_id` con sus mismos "
+        "`context_factors`, salvo que el XI desmonte el mecanismo (titular clave fuera, sistema distinto) o la "
+        "cuota actual quede por debajo de `min_odd`; en ese caso `NO_BET` con el motivo del veto. Una apuesta "
+        "ya colocada (`place-bet`) conserva su cuota: el veto solo afecta a lo no colocado.",
+        "- Si era NO_BET: sigue siendo NO_BET salvo que el XI aporte un hecho nuevo, fuerte y fechado que el "
+        "precio no recoja (`en_precio: false`); dilo explícitamente.",
+        "",
+    ]
 
 
 def _refresh_output_dir(refresh_root: Path, now_utc: datetime, lineup_mode: str, tz) -> Path:
@@ -1751,8 +2330,72 @@ def _attach_placed_bets(portfolio, fixture_id, *, db_path=None, now_utc=None):
         return []
 
 
+def _prop_estimates_from_packet(steps, lote_path):
+    """{fixture_id: {selection_id: quant_policy}} de los props del lote inicial: la estimación del
+    motor para cada jugador, que `numeros_motor.json` muestra como referencia junto al ancla."""
+    try:
+        lote = steps._read_json(lote_path)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for fixture in lote.get("fixtures") or []:
+        props = {o["selection_id"]: o.get("quant_policy") or {}
+                 for o in fixture.get("priced_and_linked_options") or []
+                 if o.get("player_evidence") is not None and o.get("selection_id")}
+        if props:
+            out[fixture.get("fixture_id")] = props
+    return out
+
+
+def _write_engine_numbers(steps, output, row, cat_entries, v_odds, devig_map, calibration, cross_league,
+                          candidate_decisions, prop_estimates=None):
+    """`numeros_motor.json` del fixture: probabilidades del motor y del mercado, ancla y estado de
+    cada selección con precio verificado (bet_engine/context/engine_numbers.py). Informativo:
+    si falla, el cierre sigue sin él y el encargo lo dice."""
+    from bet_engine.context.engine_numbers import build_engine_numbers
+    from bet_engine.markets.calibration_accreditation import lookup as calibration_lookup
+    from bet_engine.markets.staking_and_policy import evaluate_collective_quant_policy
+
+    if not cat_entries:
+        return
+    model_options = []
+    if row.get("model_json") and Path(row["model_json"]).is_file():
+        try:
+            model_options = steps._read_json(Path(row["model_json"])).get("market_comparisons") or []
+        except (OSError, ValueError):
+            model_options = []
+
+    def _policy(entry, option, dv):
+        if entry.get("target_scope") not in {"MATCH", "HOME", "AWAY"}:
+            return None
+        fam = entry["market_family"]  # misma familia que la boleta del refresh
+        return evaluate_collective_quant_policy(
+            market_family=fam, direction=entry.get("direction"), temporal_scope=entry.get("temporal_scope"),
+            odd=float(entry["odd"]), p_model=option.get("p_model"), p_low=option.get("p_low"),
+            p_high=option.get("p_high"), raw_sample_n=option.get("raw_sample_n"),
+            effective_sample_n=option.get("effective_sample_n"), devig_info=dv or None,
+            is_cross_league=cross_league, tactical_warnings=option.get("tactical_warnings") or (),
+            settlement_verified=entry.get("settlement_status") == "VERIFIED_STANDARD",
+            calibration=calibration_lookup(calibration, fam))
+
+    try:
+        numbers = build_engine_numbers(
+            fixture_id=row["fixture_id"], catalog_entries=cat_entries, verified_odds=v_odds,
+            model_options=model_options, devig_map=devig_map,
+            calibration_for=lambda fam: calibration_lookup(calibration, fam), quant_policy_for=_policy,
+            candidate_ids=candidate_decisions.keys(), candidate_decisions=candidate_decisions,
+            prop_estimates=prop_estimates)
+    except Exception as exc:  # noqa: BLE001 - informativo, nunca bloquea el cierre
+        print(f"[hour-batch-refresh] {row['fixture_id']} aviso: numeros_motor no generado ({exc})")
+        return
+    path = output / str(row["fixture_id"]) / "numeros_motor.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    steps._atomic_json(path, numbers)
+    row["engine_numbers"] = str(path)
+
+
 def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by_fixture, published, *, bankroll, currency,
-                                       placed_db_path=None):
+                                       placed_db_path=None, prop_estimates=None):
     """Evalúa cada candidato refrescado con las reglas anti-fugas, piso de cuota,
     desduplicación por correlación intra-partido y Kelly Fraccional, generando
     `boleta_ejecucion.json` y `boleta_ejecucion.md` al instante (<2s).
@@ -1780,13 +2423,15 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
         calibration, _ = _calibration_assessments(target, published)
 
         devig_map = {}
+        cat_entries, v_odds = [], {}
         if row.get("catalog") and Path(row["catalog"]).is_file():
             try:
                 cat_doc = steps._read_json(Path(row["catalog"]))
-                v_odds, _ = _verified_catalog_prices(cat_doc.get("entries") or [])
+                cat_entries = cat_doc.get("entries") or []
+                v_odds, _ = _modelable_catalog_prices(cat_entries)
                 devig_map = compute_market_devig_map(v_odds)
             except (OSError, ValueError, KeyError):
-                devig_map = {}
+                devig_map, cat_entries, v_odds = {}, [], {}
 
         lineup_ok = bool((row.get("lineup") or {}).get("confirmed_complete_22"))
         lead_ok = _lead(steps, target, published) >= (
@@ -1863,6 +2508,10 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
                 "odd": odd_after,
                 "quant_decision": qd,
             })
+
+        _write_engine_numbers(steps, output, row, cat_entries, v_odds, devig_map, calibration, cross_league,
+                              {c["selection_id"]: c["quant_decision"] for c in cand_inputs},
+                              (prop_estimates or {}).get(fid))
 
         portfolio = allocate_match_portfolio_stakes(
             cand_inputs,
@@ -1944,6 +2593,26 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
     return boleta_json, boleta_md, boleta_doc
 
 
+def _auto_manual_lineup(packet_root, fixture_id):
+    """Si el usuario dejó capturas (o pegado.txt) en events/<FID>/xi/, las transcribe con
+    tools/xi_manual.py y usa ese XI (LINEUPS_EXTERNAL_CONFIRMED) sin esperar a API-Football.
+    Si no hay capturas, devuelve None y el refresh consulta la API como siempre. Si hay capturas
+    pero no cuadran 11 + 11, se detiene con el aviso para no lanzar un XI incompleto."""
+    from tools import xi_manual
+
+    shots = Path(packet_root) / "events" / str(fixture_id) / "xi"
+    has_input = shots.is_dir() and any(
+        p.suffix.lower() in xi_manual.IMAGE_SUFFIXES or p.name in xi_manual.PASTE_NAMES for p in shots.iterdir())
+    if not has_input:
+        return None
+    print(f"[hour-batch-refresh] {fixture_id}: hay capturas del XI en {shots}; transcripción automática")
+    rc = xi_manual.main(["--packet", str(packet_root), "--fixture-id", str(fixture_id)])
+    out = shots.parent / "xi_manual.json"
+    if rc != 0 or not out.is_file():
+        raise ValueError(f"XI_MANUAL_NO_CUADRA:{fixture_id} (corrige xi_manual_borrador.txt -> xi_manual.txt y repite)")
+    return out
+
+
 def refresh(args, steps):
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
@@ -1954,6 +2623,9 @@ def refresh(args, steps):
         selections = [item for item in selections if item[0]["fixture_id"] in args.fixture_id]
         if not selections:
             raise ValueError("NO_SHORTLIST_CANDIDATES_FOR_REQUESTED_FIXTURE")
+    if (args.lineup_mode == "xi-confirmado" and not args.manual_lineups_json and args.fixture_id
+            and len(args.fixture_id) == 1):
+        args.manual_lineups_json = _auto_manual_lineup(folder / "packets" / packet_id, args.fixture_id[0])
     output = _refresh_output_dir(folder / "packets" / packet_id / "refresh", now, args.lineup_mode, steps.trial.TZ)
     _, major = steps._load_major_doc(run)
     rows = steps._bwin_reconcile_records(run, major, now, min_lead_minutes=0)["all"]
@@ -2074,6 +2746,7 @@ def refresh(args, steps):
     boleta_json, boleta_md, boleta_doc = _finalize_quant_tickets_and_boleta(
         steps, output, slot, results, targets, by_fixture, published,
         bankroll=bankroll_ref, currency=currency_ref,
+        prop_estimates=_prop_estimates_from_packet(steps, folder / "packets" / packet_id / "lote.json"),
     )
     for row in results:
         estado_row = {
@@ -2124,12 +2797,22 @@ def refresh(args, steps):
         now_utc=published.isoformat(),
     )
     generated_prompts = []
+    previous_by_fixture = {f.get("fixture_id"): f for f in (steps._read_json(original).get("fixtures") or [])}
     for row in results:
         event_output = output / str(row["fixture_id"])
         prompt = event_output / "revision_final_codex_argon.md"
         response = event_output / "resultado_cierre_llm.md"
+        previous_close = None
+        try:
+            previous_close = _previous_close(output.parent, output, row["fixture_id"])
+        except OSError as exc:  # informativo: nunca bloquea el cierre
+            print(f"  [WARN] {row['fixture_id']}: no se pudo leer el cierre anterior: {exc}")
+        if previous_close:
+            print(f"  [hour-batch-refresh] {row['fixture_id']}: cierre anticipado previo en "
+                  f"{previous_close['refresh_id']} ({previous_close['decision']}): este cierre es solo-veto.")
         lines = [
             f"# Revisión final · {row['fixture_id']} · {row['home']} – {row['away']}", "",
+            *(_previous_close_lines(previous_close) if previous_close else []),
             f"Analiza exclusivamente el fixture {row['fixture_id']} y el Event ID {row['bwin_event_id']}. "
             "No incorpores candidatos, datos ni conclusiones de otros partidos del lote.",
             f"Usa el lote inicial `{original}` solo para localizar los datos y candidatos de este evento. "
@@ -2143,6 +2826,11 @@ def refresh(args, steps):
             "políticas comerciales Bwin/Opta, señales tácticas del encuentro, muestra enriquecida por rival/marcador/formación, "
             "auditoría de club/banquillo del prefinalista y tablero post-XI de líneas colectivas y props de los 22 titulares) "
             "y formula la mejor tesis futbolística y su contraescenario.",
+            "**Tu papel es el de analista de entrenador, no el de modelo.** No calcules probabilidades, medias ni EV: "
+            "esos números ya los calculó el motor y los tienes en la sección 2. Lo que el motor no ve y tú sí: "
+            "quién juega y en qué rol, bajas y herederos, qué necesita cada equipo según el reglamento y la "
+            "clasificación, guion probable por marcador (0-0 al 60', gol temprano, prórroga), cansancio y rotaciones, "
+            "árbitro y clima. Redacta esa lectura antes de mirar los números.",
             "Verifica identidad, corte, periodo, alcance, línea, política de liquidación y precio literal del mismo contrato en el TXT. "
             "Distingue muestra y patrón descriptivo de estimación probabilística y precio. Una línea vecina o pivote post-XI requiere evaluación propia.",
             "En sin-xi, verifica la robustez de cada candidato a los escenarios plausibles de XI. Registra qué información sigue incierta. "
@@ -2158,6 +2846,15 @@ def refresh(args, steps):
             lines.append(f"- Informe cualitativo aceptado ({acc_rep['source']}): `{acc_rep['path']}` · SHA-256 `{acc_rep['sha256']}`.")
         if row.get("brief_cierre"):
             lines.append(f"- Dossier compacto de cierre (inicio rápido sin anclaje) `{row['brief_cierre']}`.")
+        initial_dossier = ((previous_by_fixture.get(row["fixture_id"]) or {}).get("match_dossier") or {})
+        if not initial_dossier.get("path_md"):
+            initial_dossier = _late_dossier(original.parent / "events" / str(row["fixture_id"]))
+        if initial_dossier.get("path_md"):
+            lines.append(
+                f"- Ficha profunda del partido `{initial_dossier['path_md']}` (suficiencia {initial_dossier.get('sufficiency')}): "
+                "historial partido a partido con entrenador, sistemas, minutos de goles y rojas, altitud, xG y guiones. "
+                "Contrasta el XI confirmado con los habituales y el sistema de la ficha, y razona el guion probable como "
+                "analista de estos dos equipos. Señales: " + ("; ".join(initial_dossier.get("context_flags") or []) or "ninguna") + ".")
         if row.get("snapshot"):
             lines.append(f"- Captura usada `{row['snapshot']['path']}` · {row['snapshot']['captured_at_utc']} UTC. "
                          f"Estado del precio: {row.get('price_status', 'PRECIO_PENDIENTE_DE_VERIFICACION')}.")
@@ -2172,8 +2869,29 @@ def refresh(args, steps):
                          "vigilados": lineup.get("player_exposure_roles"),
                          "titulares": [p for p in lineup.get("api_roster", []) if p["role"] == "TITULAR"]}
             lines.append("- XI " + json.dumps(published, ensure_ascii=False))
+        lines.extend(["", "## 2. Números del motor (no los recalcules)", ""])
+        numbers_doc = None
+        if row.get("engine_numbers") and Path(row["engine_numbers"]).is_file():
+            numbers_doc = steps._read_json(Path(row["engine_numbers"]))
+        if numbers_doc:
+            from bet_engine.context.engine_numbers import candidate_summary_lines
+
+            lines.append(
+                f"Tabla completa en `{row['engine_numbers']}`: para cada selección con precio verificado, cuota, "
+                "probabilidad de equilibrio, mercado sin margen, motor (con banda y calibración), estado de la "
+                "política, **ancla** y puntos de contexto que harían falta para un PICK_LLM. Es grande: busca las "
+                "filas por `selection_id` en vez de leerla entera. "
+                + numbers_doc.get("regla_ancla", ""))
+            lines.extend(candidate_summary_lines(numbers_doc)
+                         or ["- Ningún candidato tiene precio verificado con número del motor: consulta la tabla completa."])
+        else:
+            lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
+                         "posible; decide entre NO_BET y la ratificación de la boleta.")
         lines.extend([
-            "", "## 2. Contraste con Shadow, pre-boleta cuantitativa y cierre", "",
+            "Si un candidato dice **stake del motor posible: NO**, la boleta le dará stake 0 pase lo que pase: no "
+            "es un fallo del flujo ni hay que repetir el cálculo. Tus salidas son NO_BET, PICK_LLM (si el contexto "
+            "justifica los puntos que faltan) o papel.",
+            "", "## 3. Contraste con Shadow, pre-boleta cuantitativa y cierre", "",
             f"Después de la evaluación independiente, lee `{summary}` solo para este fixture y revisa `comparisons` y `execution_ticket`. "
             "Ten presente la arquitectura de **dos carriles** del sistema para no confundir coberturas distintas con contradicciones internas:",
             "- **Carril 1 (`QUANT_CALIBRATED` / Shadow `cmd_model`):** evalúa mercados colectivos con contrato estándar `VERIFIED_STANDARD` "
@@ -2196,12 +2914,42 @@ def refresh(args, steps):
             "emite únicamente auditoría retrospectiva sin recomendación ejecutable.",
             f"Escribe exclusivamente en `{response}` y presenta a lo sumo una selección final. Conserva resultados existentes y usa un sufijo si hace falta.",
             "Cierra el documento con un bloque ```json``` (el ÚLTIMO del archivo) con exactamente estas claves: "
-            '`{"decision": "PICK|PICK_TACTICO_PROP|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de comparisons>", '
+            '`{"decision": "PICK|PICK_TACTICO_PROP|PICK_LLM|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de comparisons>", '
             '"stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`. '
             "`stake_pct` debe ser 0.0 si decision es NO_BET o SOLO_CANDIDATO_EXPLORATORIO. `selection_id` puede ser "
             "null solo en esos dos casos si el veto es global al partido (varios candidatos, ninguno elegido); "
             "PICK y PICK_TACTICO_PROP siempre lo exigen. "
-            "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida.",
+            "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida. "
+            "Opcional: si tu lectura futbolística señala otro mercado del catálogo mejor que el candidato "
+            "(p. ej. vetas un over y el guion apunta al under), añade "
+            '`"paper_pivots": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
+            "(máximo 3). Es solo registro en papel: no lleva stake, no cambia la decisión ni la regla de monotonía; "
+            "sirve para medir si tus pivotes baten al mercado. Ejecuta `check-cierre-decision` con `--cierre-json` "
+            "para registrarlos en el ledger.",
+            "- **Bajas y herederos:** con el XI confirmado, di quién ocupa el puesto de cada baja habitual de la ficha "
+            "(bloques 'Sin <jugador>') y si eso abre o cierra algún prop o mercado de córners/goles; cita la muestra "
+            "'sin él' y su tamaño (MUESTRA_INSUFICIENTE no prueba nada).",
+            "- **PICK_LLM (pick propio, sin stake del motor):** que la boleta del motor tenga stake 0 **no decide por ti** "
+            "ni es motivo de NO_BET. Tú no escribes una probabilidad: partes del **ancla** de `numeros_motor.json` y la "
+            "ajustas con `\"context_factors\": [{\"factor\": \"...\", \"pp\": +2.0, \"evidence\": \"...\", "
+            "\"en_precio\": false}]` "
+            "(1 a 5 hechos de entrenador que el precio puede no recoger: bajas, rol real, incentivo de clasificación, "
+            "descanso, árbitro, clima; cada uno entre -5 y +5 puntos porcentuales, suma entre -10 y +10, con su fuente "
+            "en `evidence`). Ajusta en la dirección que diga el contexto, también hacia abajo. Usa "
+            "`\"decision\": \"PICK_LLM\"` con el `selection_id` de `catalogo_cierre.json` y `\"stake_pct\": 0.0` "
+            "solo si la suma alcanza los puntos que pide `pp_para_pick_llm` (EV >= +3 %). `check-cierre-decision "
+            "--cierre-json` calcula p = ancla + ajustes, rechaza el PICK_LLM sin ancla, sin esa ventaja o de un jugador "
+            "no titular, y lo registra en el ledger a unidad fija (el importe lo decide el usuario) para medir acierto, "
+            "ROI, CLV y si tus ajustes mejoran al ancla.",
+            "- **`context_factors` siempre, también en NO_BET y SOLO_CANDIDATO_EXPLORATORIO** (con el `selection_id` "
+            "del candidato): `check-cierre-decision --cierre-json` registra tu ajuste en el ledger (`AJUSTE_LLM`, sin "
+            "stake) y `tools/ledger_cli.py pivots-report` mide si el contexto mejora al ancla. Sin factores tu lectura "
+            "no se puede medir.",
+            "- **`en_precio` en cada factor:** `true` si la cuota ya lo recoge (baja anunciada en rueda de prensa días "
+            "antes, cuota que ya se movió tras el XI o la noticia); `false` solo si es un hecho que el precio "
+            "plausiblemente no refleja. Un factor `en_precio: true` cuenta 0 pp aunque escribas otro valor: déjalo "
+            "solo como constancia. No equilibres por inercia: si los hechos nuevos empujan todos hacia un lado, "
+            "el ajuste va hacia ese lado; si no hay hechos nuevos, el ajuste es 0 y eso también es un resultado.",
         ])
         if row.get("model_json"):
             lines.append(f"- Diagnóstico Shadow `{row['model_json']}`.")

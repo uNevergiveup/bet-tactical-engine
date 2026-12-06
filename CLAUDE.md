@@ -4,7 +4,7 @@
 
 En este repositorio operas en el flujo por lotes horarios documentado en `docs/PREMATCH_STEPS_RUNBOOK.md`:
 
-1. **Preselección comercial (`hour-batch-prepare`)**: lee `encargo_analista_codex_argon.md` y genera `prefinalistas.json` + `revision_mercados.md`.
+1. **Preselección comercial (`hour-batch-prepare`)**: lee `encargo_analista_codex_argon.md` y genera `prefinalistas.json` + `revision_mercados.md`. En la Fase 2, mira `numeros_preseleccion` de cada opción en `lote.json`: un prefinalista sin stake autorizado por el motor debe pedir ≤ +4 pp de contexto (`pp_para_pick_llm`); si no, en la práctica el cierre solo puede dar NO BET y no merece research.
 2. **Investigación cualitativa (`hour-batch-research`)**: encargos externos en `events/<FIXTURE_ID>/research/` y respuestas en `responses/<provider>_<EVENT_ID>_<mode>.md`.
 3. **Cierre prepartido (`hour-batch-refresh`)**: lee `refresh/<REFRESH_ID>/<FIXTURE_ID>/revision_final_codex_argon.md` y escribe el análisis final en `resultado_cierre_llm.md`.
 
@@ -21,9 +21,12 @@ Para que tu juicio futbolístico no quede contaminado por los números de la bol
 
 1. **Paso 1 — Evaluación independiente (sin ver veredictos financieros)**:
    - Empieza leyendo `revision_final_codex_argon.md` y el dossier compacto pre-verificado **`brief_cierre.json`** (~10 KB, libre de veredictos financieros; ya incluye hashes verificados, políticas de liquidación Bwin/Opta, señales tácticas del partido, entrenadores, muestra enriquecida por rival/marcador/formación/cuadrícula, auditoría automática de club/banquillo del prefinalista y tablero post-XI con líneas colectivas principales + cuotas/muestras de los **22 titulares confirmados**).
+   - Si el encargo cita la **ficha profunda del partido** (`events/<FIXTURE_ID>/ficha_partido.md` del paquete inicial), léela antes de los mercados: historial partido a partido con entrenador, sistemas, minutos de goles y rojas, altitud, xG y guiones, más señales de contexto. Razona el guion probable como analista de esos dos equipos y cita filas de la ficha en tus argumentos.
    - Lee todos los **informes cualitativos aceptados** (`accepted_reports`) y usa el TXT de cuotas / `catalogo_cierre.json` únicamente para verificar literalmente las filas de tus finalistas, sin gastar contexto escaneando megabytes en crudo.
    - **No abras `cierre.json` ni `boleta_ejecucion.json` hasta haber formulado tus hipótesis tácticas, revisado el XI real y auditado las ventanas muestrales.**
-2. **Paso 2 — Contraste con Shadow y pre-boleta cuantitativa**:
+   - **Eres analista de entrenador, no modelo (decisión del usuario, 2026-12-06)**: no calcules probabilidades, medias ni EV. Los números ya los da el motor en `numeros_motor.json` (sección 2 del encargo). Tu valor es lo que el motor no ve: rol real en el XI, bajas y herederos, incentivo según reglamento y clasificación, guion por marcador, cansancio, árbitro y clima.
+2. **Paso 2 — Números del motor, contraste con Shadow y pre-boleta cuantitativa**:
+   - Lee los números de los candidatos en el encargo (o `numeros_motor.json` del fixture): cuota, equilibrio, mercado sin margen, motor con banda y calibración, **ancla** y `pp_para_pick_llm`. Si dice **stake del motor posible: NO**, la boleta dará stake 0 por diseño (familia sin calibración): no lo trates como fallo ni rehagas el cálculo.
    - Abre `cierre.json` (solo la entrada del `fixture_id` actual) y contrasta tu evaluación independiente con `comparisons` (`shadow_evaluation` + `quant_decision`) y `execution_ticket`.
 
 ---
@@ -49,6 +52,12 @@ El motor Python evalúa los mercados en **dos carriles complementarios**. Entend
   - Cuando el mercado tenga ambigüedad crítica de liquidación sin base cuantitativa ni ventaja clara (ej. `Más tarjetas` 3-way sin modelo ni perfil arbitral).
 
 - **Regla de monotonía**: el stake del bloque de decisión no puede superar `stake_pct_bank` de la asignación de `execution_ticket` ni elegir una selección sin asignación. Solo puedes vetar o reducir. `check-cierre-decision` lo valida.
+- **Excepción `PICK_LLM` (decisiones del usuario, 2026-12-05 y 2026-12-06)**: que la boleta del motor tenga stake 0 **no es motivo de NO BET**. El LLM **no escribe una probabilidad**: parte del **ancla** de `numeros_motor.json` (familia calibrada ACREDITADA/LIMITADA: la p con la que decide el motor; sin calibrar: el precio sin margen —en props y mercados sin apuesta contraria, la cuota menos el mayor margen de dos vías del partido— movido hacia los datos de API-Football según la muestra, hasta 50 % de peso con n ≥ 20, nada con n < 10, empuje máximo ±6 pp, fuente `…+DATOS`) y la ajusta con `context_factors` = `[{"factor", "pp", "evidence", "en_precio"}]` (1–5 hechos de entrenador, cada uno ±5 pp, suma ±10 pp, también hacia abajo). Decide `PICK_LLM` con `stake_pct: 0.0` solo si la suma alcanza `pp_para_pick_llm` (EV ≥ +3 %). Va a unidad fija (el importe real lo decide el usuario), queda fuera de la monotonía y se registra en el ledger (`llm_pivots`, `kind = PICK_LLM`, con `p_anchor`, `anchor_source` y `context_pp`) para medir acierto, ROI, CLV y si los ajustes mejoran al ancla (`tools/ledger_cli.py pivots-report`). `check-cierre-decision --cierre-json` calcula p = ancla + ajustes y lo rechaza sin ancla del motor, con ancla < 20 % (cuotas altas: el ajuste en puntos no tiene sentido), con EV < +3 % o si es un prop de un jugador que no figura como TITULAR en el XI confirmado (API-Football o XI manual de `tools/xi_manual.py`). Un `p_llm` en el bloque se ignora.
+- **`context_factors` siempre y `en_precio` (auditoría del lote 2026-12-06 16:00, P1/P3)**: escribe `context_factors` también en `NO_BET` y `SOLO_CANDIDATO_EXPLORATORIO` cuando hay `selection_id`. `check-cierre-decision --cierre-json` registra ese ajuste en `llm_pivots` con `kind = AJUSTE_LLM` (sin stake, nunca es una apuesta) y `pivots-report` compara el Brier del ancla con el del ancla ajustada: es la única forma de saber si tu contexto aporta. Cada factor declara `en_precio`: `true` si la cuota ya lo recoge (baja anunciada días antes, cuota ya movida tras el XI o la noticia) y entonces cuenta **0 pp** aunque escribas otro valor; `false` solo para hechos que el precio plausiblemente no refleja. En `PICK_LLM` la clave es obligatoria. No equilibres por inercia: si no hay hechos nuevos, el ajuste es 0.
+- **Cierre anticipado y modo solo-veto (P4, 2026-12-06)**: el cierre se decide en el refresh `sin-xi`, en cuanto llega el research. Si el encargo empieza con "## 0. Cierre anticipado ya hecho: modo solo-veto", no decidas desde cero ni busques mercado nuevo: ratifica la misma decisión y `selection_id` (mismos `context_factors`) o veta con motivo si el XI desmonta el mecanismo o la cuota cae bajo `min_odd`.
+- **GOALS_FT sin ventaja frente a Bwin (P5, 2026-12-06)**: el contraste con el mercado (`market_comparison` del artefacto) deja GOALS_FT en NO_ACREDITADA; su ancla es el precio sin margen + datos y el motor no tiene vía de stake. No es un fallo: el modelo no acierta mejor que la cuota.
+- **Informes y ficha (P6)**: un informe con `timestamp_status = RECEIPT_BOUND_PREMATCH` es válido pero su hora de generación declarada es inventada; usa la de recepción. Las filas `XG_ATIPICO` de la ficha (xG ≥ 4) no cuentan como evidencia de dominio.
+- **Córners, tarjetas y mitades se liquidan (P7, 2026-12-06)**: `settle-paper` ya liquida córners y tarjetas FT y los mercados de 1.ª/2.ª parte, así que un `PICK_LLM`, un `AJUSTE_LLM` o un pivote en papel sobre ellos se mide como los de goles. No descartes estas familias por "no liquidables". Siguen sin liquidar: córners/tarjetas por mitades, roja sí/no, hándicaps, resultado exacto y props.
 - **Props en modo exploratorio**: los props de jugador están en modo exploratorio (`PROPS_EXPLORATORY_ONLY = True` en `staking_and_policy.py`): `PICK_TACTICO_PROP` solo procede si el usuario reactiva el flag. Tope 0.75 %.
 
 ---
@@ -74,7 +83,7 @@ No te limites a repetir medias globales ni a actuar como validador burocrático.
 ## 4. Estructura de salida en `resultado_cierre_llm.md`
 
 Escribe una única evaluación concisa, trazable y sin duplicados con:
-1. **`DECISIÓN`** al inicio: `PICK` (Carril 1), `PICK_TACTICO_PROP` (Carril 2, indicando stake acotado `0.25%–0.75%` y nota de liquidación comercial), `SOLO CANDIDATO EXPLORATORIO` (stake `0`) o `NO BET` (stake `0`), con los motivos determinantes en 2–4 puntos claros.
+1. **`DECISIÓN`** al inicio: `PICK` (Carril 1), `PICK_TACTICO_PROP` (Carril 2, indicando stake acotado `0.25%–0.75%` y nota de liquidación comercial), `PICK_LLM` (pick propio sin stake del motor: ancla del motor + `context_factors`), `SOLO CANDIDATO EXPLORATORIO` (stake `0`) o `NO BET` (stake `0`), con los motivos determinantes en 2–4 puntos claros.
 2. **Ficha, integridad y control temporal** (IDs, kickoff UTC/Madrid, vigencia de captura, informes aceptados/rechazados).
 3. **XI confirmado, roles reales y contexto de entrenadores/bajas/clima/árbitro**.
 4. **Riesgo estructural (1–5) e hipótesis tácticas enfrentadas** (mecanismo local, respuesta visitante, guiones de marcador 0–0 / gol temprano / cambios al 60').
@@ -84,7 +93,7 @@ Escribe una única evaluación concisa, trazable y sin duplicados con:
 8. **Doble conclusión final**: (a) mejor lectura futbolística del partido y (b) veredicto financiero ejecutable.
 9. **Bloque de decisión estructurado** (hallazgo 10, auditoría hour_batches 2026-12-02): cierra el documento con un
    bloque ```json``` — el ÚLTIMO del archivo — con exactamente estas claves:
-   `{"decision": "PICK|PICK_TACTICO_PROP|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de
+   `{"decision": "PICK|PICK_TACTICO_PROP|PICK_LLM|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de
    comparisons/cierre.json>", "stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`.
    `stake_pct` debe ser `0.0` si `decision` es `NO_BET` o `SOLO_CANDIDATO_EXPLORATORIO`. `selection_id` puede ser
    `null` solo en esos dos casos cuando el veto es global al partido (varios candidatos, ninguno elegido); `PICK`
@@ -93,6 +102,13 @@ Escribe una única evaluación concisa, trazable y sin duplicados con:
    <ruta> --cierre-json <ruta> --fixture-id <id>` antes de considerar la decisión ejecutable: un bloque ausente,
    mal formado o con un `selection_id` que no esté en el paquete se marca `INVALIDO_FORMATO` y no se audita como
    decisión válida.
+   **Pivotes en papel (opcional, 2026-12-05):** si la lectura futbolística apunta a otro mercado del
+   catálogo mejor que el candidato (p. ej. vetas `Más de 3,5` y el guion es de pocos goles), añade al
+   bloque `"paper_pivots": [{"selection_id": "<de catalogo_cierre.json>", "reason": "..."}]` (máx. 3).
+   Nunca llevan stake ni cambian la decisión ni la monotonía: `check-cierre-decision --cierre-json`
+   los registra en la tabla `llm_pivots` con la cuota del momento, `settle-paper` los liquida con su
+   CLV y `tools/ledger_cli.py pivots-report` dice cuándo hay datos (≥50 liquidados, ROI y CLV > 0) para
+   que el usuario decida si habilita un carril de pivote con stake.
    Además, el bloque debe respetar la regla de monotonía: el `stake_pct` no puede superar `stake_pct_bank` de la
    asignación de `execution_ticket` ni elegir una selección sin asignación (solo vetar o reducir); si no, se marca
    `INVALIDO_FORMATO`. Los props de jugador están en modo exploratorio (`PROPS_EXPLORATORY_ONLY = True`, tope 0.75 %).

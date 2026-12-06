@@ -9,9 +9,9 @@ MATCH_RESULT_1X2, DOUBLE_CHANCE, BTTS, DRAW_NO_BET, MULTIGOAL_TEAM, RESULT_AND_G
 
 NO cubre EUROPEAN_HANDICAP_1X2 ni HANDICAP_1_2 todavía: liquidarlos mal por un error de
 signo en la línea es peor que no liquidarlos; se devuelve NOT_SUPPORTED explícito en vez
-de arriesgar un resultado incorrecto. Tampoco cubre córners/tarjetas/tiros/faltas ni props
-de jugador: necesitan estadísticas completas del partido, no solo el marcador (fixtures?id=
-de API-Football solo trae el marcador), eso es trabajo aparte.
+de arriesgar un resultado incorrecto. Córners y tarjetas FT y los mercados de mitades se
+liquidan aparte con estadísticas del partido en `stats_settlement.py` (P7, 2026-12-06);
+tiros, faltas y props de jugador siguen sin liquidarse.
 
 Corrección de revisión (ronda posterior): `settle_selection_record` cruza cada selección con
 su entrada de `execution_ticket.allocations` (mismo `selection_id`) para usar la cuota de

@@ -543,6 +543,7 @@ class ShadowPipelineRunner:
         user_manual_absent: bool = False,
         calibration_accredited_families: set[str] | frozenset[str] | None = None,
         simulate_cand_2b3b_failure: bool = False,
+        opponent_strength: dict[str, Any] | None = None,
     ) -> ShadowRunReport:
         cut_dt = parse_utc_timestamp(bundle.cutoff_utc)
         ko_dt = parse_utc_timestamp(bundle.kickoff_utc)
@@ -652,6 +653,7 @@ class ShadowPipelineRunner:
         model: MatchProbabilisticModel = enhance_match_model(
             bundle,
             CoherentMatchModeler.build_model(bundle, exploratory_artifacts=exploratory_all),
+            opponent_strength=opponent_strength,
         )
         probabilities_computed_at_utc = datetime.now(timezone.utc).isoformat()
 
@@ -712,7 +714,9 @@ class ShadowPipelineRunner:
 
         effective_odds = dict(odds_map or {})
         if lineup_independent_keys:
-            effective_odds = {key: odd for key, odd in effective_odds.items() if key in lineup_independent_keys}
+            # Sin XI solo las claves independientes pueden acabar en PICK_ACCIONABLE (lo impone
+            # `market_requires_official_xi` en el evaluador). El resto conserva su cuota para que el
+            # informe muestre p_model frente a precio y para que el devig tenga ambos lados del mercado.
             eff_lineup_eval["lineup_independent_selection_keys"] = sorted(lineup_independent_keys)
         lineup_gate_satisfied = lineups_confirmed_22 or bool(lineup_independent_keys)
         if not effective_odds:

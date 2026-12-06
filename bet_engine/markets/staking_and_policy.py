@@ -192,7 +192,10 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
 def correlation_axis_for_family(market_family: str | None) -> str:
     """Agrupa familias en ejes de riesgo intra-partido para impedir doble exposición correlacionada."""
     fam = str(market_family or "").upper()
-    if any(tok in fam for tok in ("GOALS", "BTTS", "MATCH_RESULT", "DOUBLE_CHANCE", "DRAW_NO_BET", "HANDICAP", "GOAL_OR_ASSIST", "ASSISTS")):
+    # "1X2"/"DNB" son los nombres del catálogo Bwin (el refresh evalúa con ellos); "MATCH_RESULT"/
+    # "DRAW_NO_BET", los del modelo. Sin ambos, un 1X2 del refresh caía en OTHER_AXIS.
+    if any(tok in fam for tok in ("GOALS", "BTTS", "MATCH_RESULT", "1X2", "DOUBLE_CHANCE", "DRAW_NO_BET", "DNB",
+                                  "HANDICAP", "GOAL_OR_ASSIST", "ASSISTS")):
         return "GOALS_AXIS"
     if "CORNER" in fam:
         return "CORNERS_AXIS"
@@ -582,7 +585,7 @@ def evaluate_collective_quant_policy(
             elif ev_mod < 0.06:
                 blocks.append(f"EV_CORNERS_INSUFICIENTE({ev_mod:+.3f}<+0.060)")
 
-    if any(tok in fam for tok in ("MATCH_RESULT", "DOUBLE_CHANCE", "DRAW_NO_BET", "HANDICAP")):
+    if any(tok in fam for tok in ("MATCH_RESULT", "1X2", "DOUBLE_CHANCE", "DRAW_NO_BET", "DNB", "HANDICAP")):
         if is_cross_league:
             leak_blocked = True
             blocks.append("FUGA_1X2_INTERLIGA_SIN_AJUSTE_ELO")

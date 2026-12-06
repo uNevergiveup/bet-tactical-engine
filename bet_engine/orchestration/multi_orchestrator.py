@@ -153,7 +153,7 @@ def _build_prospective_trial_args(
         max_matches=max(1, int(config.max_matches_batch_size)),
         bwin_top=5,
         history=20,
-        details=8,
+        details=20,
         team=[],
         asof=None,
         evaluation_budget=0,

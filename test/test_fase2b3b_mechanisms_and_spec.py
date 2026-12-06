@@ -52,8 +52,11 @@ def _hm(
 
 class TestFase2B3BMechanismsAndSpec(unittest.TestCase):
     def test_production_baseline_remains_untouched(self) -> None:
+        # 2026-12-05: producción pasa a CoherentMatchModeler_2.2_goal_rate_recal (λ de goles
+        # recalibrada, OK explícito del usuario). Los priors siguen intactos y el baseline 2.1A se
+        # reproduce exactamente con GOAL_RATE_RECALIBRATION neutro (test_goal_rate_recalibration).
         self.assertEqual(DEFAULT_PRIORS["goals"], (1.56, 1.26))
-        self.assertEqual(MODEL_VERSION, "CoherentMatchModeler_baseline_2.0_2.1A")
+        self.assertEqual(MODEL_VERSION, "CoherentMatchModeler_2.2_goal_rate_recal")
 
     def test_kish_neff_exceeds_sumw_on_out_of_competition_uniform_weights(self) -> None:
         # 8 partidos en otro torneo/estrato (comp_weight = 0.25 cada uno):

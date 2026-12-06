@@ -34,6 +34,8 @@ from bet_engine.modeling.prospective_registry import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+# sha256 de bet_engine/modeling/distributions.py del baseline 2.1A congelado en los manifiestos.
+BASELINE_2_1A_DISTRIBUTIONS_SHA256 = "3f690ae1493a30df63fc20301db133af0449935857f82d6b10b3febbf8c68b26"
 
 
 def _mk_hm(
@@ -390,8 +392,18 @@ class TestFase2B2ACorpusAndProtocolIntegrity(unittest.TestCase):
             load_frozen_configs(legacy_p, verify_code_hashes=True)
         self.assertIn("MANIFEST_CODE_HASH_MISMATCH", str(ctx.exception))
 
-        # Manifiesto V2 valida íntegramente contra los archivos reales y referencia al SHA-256 original de 2.2B
-        cfgs, ver = load_frozen_configs(v2_p, verify_code_hashes=True)
+        # Manifiesto V2: congeló el baseline 2.1A. Desde la recalibración de λ de goles (2026-12-05)
+        # distributions.py ya no coincide a propósito y la verificación lo detecta; el resto de
+        # archivos sigue validando y el manifiesto conserva el hash original del baseline.
+        with self.assertRaises(ProspectiveRegistryError) as ctx_v2:
+            load_frozen_configs(v2_p, verify_code_hashes=True)
+        self.assertIn("MANIFEST_CODE_HASH_MISMATCH:bet_engine/modeling/distributions.py", str(ctx_v2.exception))
+        v2_hashes = json.loads(v2_p.read_text(encoding="utf-8"))["code_hashes"]
+        self.assertEqual(v2_hashes["bet_engine/modeling/distributions.py"], BASELINE_2_1A_DISTRIBUTIONS_SHA256)
+        for rel, sha in v2_hashes.items():
+            if rel != "bet_engine/modeling/distributions.py":
+                self.assertEqual(hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), sha, rel)
+        cfgs, ver = load_frozen_configs(v2_p, verify_code_hashes=False)
         self.assertEqual(ver, "2B.2A-frozen-models")
         self.assertIn("M0", cfgs)
         v2_doc = json.loads(v2_p.read_text(encoding="utf-8"))

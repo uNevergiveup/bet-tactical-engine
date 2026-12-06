@@ -14,7 +14,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -302,6 +302,37 @@ def _extract_player_status_mentions(raw_text: str, *, source_name: str, report_d
     return mentions, explicit_contradictions
 
 
+# P6 (auditoría del lote 2026-12-06 16:00): 3 de los 4 informes Gemini del lote traían, debajo de
+# la cabecera del sistema, una segunda cabecera del proveedor (con guiones bajos escapados `\_`)
+# con un generated_at_utc POSTERIOR a la hora en que se guardó el archivo (p. ej. 16:05Z en un
+# archivo guardado a las 15:06Z). El parser solo leía la primera cabecera y lo daba por
+# VERIFIED_PREMATCH. Una hora de generación posterior a la recepción es imposible: el proveedor la
+# inventó. El contenido sigue siendo prepartido (se guardó antes), así que el informe no se
+# rechaza, pero su hora válida pasa a ser la de recepción y queda avisado. `analysis_cutoff` no
+# cuenta: los proveedores suelen poner ahí la hora de inicio como límite previsto.
+_DECLARED_TS_RE = re.compile(
+    r"generated(?:\\?_at)?(?:\\?_utc)?\s*[:=]\s*`?"
+    r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)",
+    re.I)
+# Holgura para relojes y guardado del archivo.
+RECEIPT_TOLERANCE = timedelta(minutes=5)
+
+
+def _declared_timestamps(raw_text: str) -> list[datetime]:
+    """Todas las horas de generación declaradas en el texto, también las de cabeceras escapadas."""
+    out = []
+    for match in _DECLARED_TS_RE.finditer(raw_text or ""):
+        value = match.group(1).replace(" ", "T")
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        try:
+            stamp = datetime.fromisoformat(value)
+        except ValueError:
+            continue
+        out.append(stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc))
+    return out
+
+
 def evaluate_external_reports(
     reports: list[dict[str, Any]],
     *,
@@ -389,6 +420,11 @@ def evaluate_external_reports(
             warnings.append(f"IDENTITY_MISMATCH:{source_name}")
             continue
 
+        # 1b. Hora de generación declarada posterior a la recepción (archivo guardado) o a esta
+        # auditoría: imposible, el proveedor la inventó. Se data por la recepción.
+        received = min(t for t in (file_mtime_utc, datetime.now(timezone.utc)) if t is not None)
+        future = [t for t in _declared_timestamps(raw_text) if t > received + RECEIPT_TOLERANCE]
+
         # 2. Temporal verification (cutoff / generated timestamp & post-kickoff check)
         cutoff_dt = parsed.get("cutoff_utc")
         gen_dt = parsed.get("generated_utc")
@@ -429,6 +465,10 @@ def evaluate_external_reports(
             warnings.append(f"POST_KICKOFF_CONTAMINATION:{source_name}")
             continue
 
+        if future:
+            rep_warnings.append("PROVIDER_TIMESTAMP_AFTER_RECEIPT")
+            warnings.append(f"PROVIDER_TIMESTAMP_AFTER_RECEIPT:{source_name}")
+
         if parsed["invalid_citation_urls"]:
             rep_warnings.append("INVALID_OR_PLACEHOLDER_CITATION")
             warnings.append(f"INVALID_OR_PLACEHOLDER_CITATION:{source_name}")
@@ -468,8 +508,11 @@ def evaluate_external_reports(
             "identity_binding": "EXACT_ID" if (fix_found or ev_found) else "PROBABLE_NAME_MATCH",
             "cutoff_utc": eff_cutoff_dt.isoformat() if eff_cutoff_dt else None,
             "generated_utc": gen_dt.isoformat() if gen_dt else None,
-            "timestamp_status": "VERIFIED_PREMATCH" if declared_ts is not None else "NO_VERIFICADO",
-            "timestamp_provenance": ts_provenance,
+            "timestamp_status": ("RECEIPT_BOUND_PREMATCH" if future
+                                 else "VERIFIED_PREMATCH" if declared_ts is not None else "NO_VERIFICADO"),
+            "timestamp_provenance": "FILE_RECEIPT" if future else ts_provenance,
+            **({"declared_timestamp_invalid_utc": max(future).astimezone(timezone.utc).isoformat(),
+                "received_utc": received.isoformat()} if future else {}),
             "has_source_registry": bool(parsed.get("has_source_registry")),
             "citation_urls": parsed["citation_urls"],
             "invalid_citation_urls": parsed["invalid_citation_urls"],

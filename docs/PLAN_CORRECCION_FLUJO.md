@@ -98,6 +98,13 @@ Archivos: `prematch_hour_batch.py` (nueva función junto a `_build_auto_quant_sh
 6. Criterio: tests OK. Commit.
 
 ### PASO 5 — El motor es el selector por defecto; el LLM de fase 1 solo puede filtrar
+
+> **Revisado 2026-12-04:** el punto 1(b) se sustituye. Si `prefinalistas.json` tiene candidatos, el LLM
+> puede elegir cualquier `selection_id` del bloque (`priced_and_linked_options` de fixtures REVISABLE).
+> Los que no estén en el auto-shortlist entran con `exploratory: true` y `exploratory_reason`
+> (por defecto `FUERA_DEL_SHORTLIST_DEL_MOTOR`). Motivo: el shortlist del motor quedaba sesgado hacia props
+> (filtro más permisivo que el de colectivos) y el LLM no podía proponer goles, córners o hándicap con
+> tesis propia. El stake sigue saliendo del `execution_ticket` del refresh y el cierre solo veta o reduce.
 Archivos: `prematch_hour_batch.py` (`_read_shortlist` y comandos relacionados), documentación del encargo, tests.
 1. Con lo averiguado en Paso 0(d), diseña el menor cambio posible tal que: (a) si NO existe `prefinalistas.json` o está vacío pero `prefinalistas_quant_auto.json` tiene candidatos, `hour-batch-research` y `hour-batch-refresh` usan los del motor y lo dicen por consola; (b) si `prefinalistas.json` existe y tiene candidatos, solo se aceptan `selection_id` que estén en el auto-shortlist del motor (el LLM puede quitar o reordenar roles, no añadir). Un `selection_id` añadido por el LLM que no esté en el motor se descarta con advertencia explícita.
 2. Si el cambio exige tocar más de ~80 líneas o rompe tests existentes de forma no trivial, déjalo `BLOQUEADO` con la propuesta en el progreso (el usuario decide).

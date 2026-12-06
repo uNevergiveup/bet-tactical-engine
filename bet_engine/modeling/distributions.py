@@ -32,7 +32,16 @@ from bet_engine.contracts import (
     ValidatedPattern,
 )
 
-MODEL_VERSION = "CoherentMatchModeler_baseline_2.0_2.1A"
+MODEL_VERSION = "CoherentMatchModeler_2.2_goal_rate_recal"
+
+# Recalibración de la tasa de goles por equipo (2026-12-05). El baseline 2.0_2.1A comprime λ hacia
+# la media (pendiente goles reales ~ λ de 1.3–1.5 en audit/iteracion_2_1a/PREDICCIONES_OOS.csv):
+# infravalora al favorito que marca mucho y sobrevalora al débil que marca poco. Se corrige con
+# λ' = level·prior + stretch·(λ − prior), ajustado fuera de muestra por
+# tools/evaluate_goal_rate_recalibration.py (evidencia en audit/iteracion_2_2_goal_rate/).
+# Solo afecta a la métrica "goals" (GOALS_FT y todo lo que deriva de su rejilla: 1X2, ambos
+# marcan, goles por equipo, hándicaps). {"stretch": 1.0, "level": 1.0} reproduce el baseline.
+GOAL_RATE_RECALIBRATION: dict[str, float] = {"stretch": 1.25, "level": 1.04}
 
 
 def poisson_pmf(k: int, lam: float) -> float:
@@ -378,6 +387,13 @@ def _resolve_prior(metric: str, stratum: str | None, venue: str) -> float:
     return pair[0] if venue.upper() == "HOME" else pair[1]
 
 
+def recalibrate_goal_rate(lam: float, prior_mean: float) -> float:
+    """Aplica GOAL_RATE_RECALIBRATION a una λ de goles (anclada en el prior de sede del estrato)."""
+    stretch = GOAL_RATE_RECALIBRATION["stretch"]
+    level = GOAL_RATE_RECALIBRATION["level"]
+    return max(0.05, level * prior_mean + stretch * (lam - prior_mean))
+
+
 def _red_card_weight(m: HistoricalTeamMatch, *, policy: str = "exclude_any") -> float:
     """Ponderación aislada por política de tarjeta roja ('exclude_any' por defecto en P1-A)."""
     if policy == "exclude_any":
@@ -699,6 +715,12 @@ class CoherentMatchModeler:
             )
             lh, vh, nh, phih, n_eff_h = est_h["lambda"], est_h["variance"], est_h["n_own"], est_h["phi"], est_h["n_eff"]
             la, va, na, phia, n_eff_a = est_a["lambda"], est_a["variance"], est_a["n_own"], est_a["phi"], est_a["n_eff"]
+            if metric_key == "goals":
+                # La varianza es λ·φ: se reescala con la λ recalibrada para conservar φ.
+                lh_raw, la_raw = lh, la
+                lh, la = recalibrate_goal_rate(lh_raw, h_prior), recalibrate_goal_rate(la_raw, a_prior)
+                vh = vh * lh / lh_raw if vh is not None else None
+                va = va * la / la_raw if va is not None else None
             wh, wa = est_h["warnings"], est_a["warnings"]
 
             eff_n = min(n_eff_h, n_eff_a) if min(nh, na) > 0 else float(min(nh, na))

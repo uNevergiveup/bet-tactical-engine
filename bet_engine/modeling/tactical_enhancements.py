@@ -103,6 +103,7 @@ def enhance_match_model(
     history_limit: int = 20,
     enable_xg_blend: bool = True,
     enable_h1_dixon_coles: bool = True,
+    opponent_strength: dict[str, Any] | None = None,
 ) -> MatchProbabilisticModel:
     """Aplica ajuste Dixon-Coles en `GOALS_H1` y blend conservador con `xG` en `GOALS_FT` cuando hay cobertura."""
     families = dict(model.families)
@@ -237,6 +238,18 @@ def enhance_match_model(
             )
 
     coherence: dict[str, Any] = {"all_coherent": True, "families": {}}
+    # Tarjetas como las liquida Bwin (amarilla 1 + roja 2), en un módulo aparte para no tocar los
+    # archivos fijados por hash (bet_engine/modeling/card_model.py).
+    from bet_engine.modeling.card_model import FAMILY as CARDS_FAMILY, build_cards_family
+
+    if CARDS_FAMILY not in families and (cards := build_cards_family(bundle, history_limit=history_limit)):
+        families[CARDS_FAMILY] = cards
+    # Remates, tiros a puerta y córners con el historial llevado a "rival medio" (2026-12-06):
+    # bet_engine/modeling/opponent_strength.py. Goles no: su calibración fija el modelo.
+    if opponent_strength:
+        from bet_engine.modeling.opponent_strength import adjusted_families
+        families.update(adjusted_families(bundle, opponent_strength, history_limit=history_limit))
+
     for fk, fdist in families.items():
         diff = abs((fdist.lambda_home + fdist.lambda_away) - fdist.lambda_total)
         sum_pmf = sum(fdist.pmf_total)

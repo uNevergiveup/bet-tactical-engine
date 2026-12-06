@@ -1,7 +1,7 @@
 """`prematch_hour_batch._read_shortlist` como selector por defecto del motor (Paso 5 de
 docs/PLAN_CORRECCION_FLUJO.md): si `prefinalistas.json` falta o está vacío, se usa
-`prefinalistas_quant_auto.json`; si ambos existen con candidatos, el LLM solo puede filtrar
-(nunca añadir) frente al auto-shortlist del motor. Sin auto-shortlist en el paquete (paquetes
+`prefinalistas_quant_auto.json`; si ambos existen con candidatos, el LLM puede elegir
+cualquier opción del bloque, y las que el motor no preseleccionó entran como exploratorias. Sin auto-shortlist (paquetes
 sintéticos sin él), el comportamiento es idéntico al de antes de este paso.
 """
 
@@ -80,13 +80,35 @@ class ReadShortlistSelectorTests(TestCase):
         self.assertEqual(packet_id, self.packet_id)
         self.assertEqual({item[0]["selection_id"] for item in selected}, {"A", "B"})
 
-    def test_llm_puede_filtrar_pero_no_anadir_frente_al_motor(self) -> None:
+    def test_llm_puede_anadir_del_bloque_como_exploratorio(self) -> None:
         steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "A", "B"))
         steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
                             _auto_shortlist(self.packet_id, "A"))
         packet_id, selected, _ = self._read()
         self.assertEqual(packet_id, self.packet_id)
-        self.assertEqual([item[0]["selection_id"] for item in selected], ["A"])
+        by_id = {item[0]["selection_id"]: item[0] for item in selected}
+        self.assertEqual(set(by_id), {"A", "B"})
+        self.assertNotIn("exploratory", by_id["A"])
+        self.assertIs(by_id["B"]["exploratory"], True)
+        self.assertIn("FUERA_DEL_SHORTLIST_DEL_MOTOR", by_id["B"]["exploratory_reason"])
+
+    def test_motivo_exploratorio_del_llm_se_conserva(self) -> None:
+        doc = _llm_shortlist(self.packet_id, "B")
+        doc["candidates"][0]["exploratory_reason"] = "Tesis propia del LLM"
+        steps._atomic_json(self.shortlist_path, doc)
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
+                            _auto_shortlist(self.packet_id, "A"))
+        _, selected, _ = self._read()
+        self.assertEqual(selected[0][0]["exploratory_reason"], "Tesis propia del LLM")
+        self.assertIs(selected[0][0]["exploratory"], True)
+
+    def test_llm_no_puede_elegir_fuera_del_bloque(self) -> None:
+        steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "Z"))
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
+                            _auto_shortlist(self.packet_id, "A"))
+        with self.assertRaises(ValueError) as ctx:
+            self._read()
+        self.assertIn("HOUR_CANDIDATE_OUTSIDE_PACKET_OR_DUPLICATE", str(ctx.exception))
 
     def test_candidato_malformado_sigue_fallando_la_validacion_aunque_haya_auto_shortlist(self) -> None:
         steps._atomic_json(self.shortlist_path, {

@@ -30,6 +30,16 @@ from config.constants import (
     ESPERA_ENTRE_INTENTOS_SEGUNDOS,
 )
 
+
+# Aviso que Bwin muestra cuando retira un evento (aplazado, cancelado o sin oferta).
+EVENTO_NO_DISPONIBLE_TEXTO = "este evento no está disponible"
+EXIT_EVENTO_NO_DISPONIBLE = 3
+
+
+class EventoNoDisponible(RuntimeError):
+    """Bwin retiró el evento: no es un fallo transitorio y no se reintenta."""
+
+
 def obtener_info_url(url):
     partes = urlsplit(url.strip())
     if partes.scheme != "https" or partes.hostname not in {"bwin.es", "www.bwin.es"}:
@@ -58,7 +68,7 @@ def url_todos_mercados(url):
     return partes._replace(query=urlencode([*query, ("market", "-1")])).geturl()
 
 
-SCRAPER_PATCH_VERSION = '5.7.16-all-markets-canonical-redirect'
+SCRAPER_PATCH_VERSION = '5.7.17-column-header-picks-no-silent-discard'
 
 JS_COMMON = r"""
 const root = document.querySelector('ms-event-details-main');
@@ -304,9 +314,35 @@ function extract(scope) {
                 }
             }
         }
+        // Mercados de columnas (p. ej. «Sí / No» en «X gana y ambos equipos marcan»): la cuota no
+        // trae nombre propio; lo dan la cabecera de columna y, si existe, la etiqueta de fila.
+        for (const g of a.querySelectorAll('.option-group-container')) {
+            if (g.closest('ds-accordion') !== a) continue;
+            const headers = [...g.querySelectorAll('.option-group-header .option-group-custom-header')].map(text);
+            if (!headers.length || headers.some(h => !h)) continue;
+            let label = '', col = 0;
+            for (const cell of g.children) {
+                if (cell.matches('.attribute-key')) { label = text(cell); col = 0; continue; }
+                if (!cell.matches('.option')) continue;
+                const p = cell.querySelector('ms-event-pick');
+                if (p && !processed.has(p) && !text(p.querySelector('.name')) && headers[col]) {
+                    add(p, label ? label + ' · ' + headers[col] : headers[col]);
+                }
+                col++;
+            }
+        }
+        // Red de seguridad: una cuota con precio nunca se descarta en silencio. Si no hay forma de
+        // nombrarla se conserva con etiqueta de respaldo y queda avisada en `errors`.
+        let unnamed = 0;
         for (const p of a.querySelectorAll('ms-event-pick.option-pick')) {
             if (processed.has(p) || p.closest('ds-accordion') !== a) continue;
-            add(p, text(p.querySelector('.name')));
+            let name = text(p.querySelector('.name'));
+            if (!name && marketTitle && odds(p)) {
+                unnamed++;
+                name = 'Opción sin nombre #' + unnamed;
+                errors.push('Cuota sin nombre conservada con etiqueta de respaldo: ' + market + ' / ' + name);
+            }
+            add(p, name);
         }
         for (const card of a.querySelectorAll('ms-precreated-group-option')) {
             const selection = [...card.querySelectorAll('.leg')].map(text).join(' + ');
@@ -812,7 +848,11 @@ def main(argv=None):
                 )
                 page = context.new_page()
                 page.goto(info["url"], wait_until='domcontentloaded', timeout=60000)
-                page.locator('ms-event-details-main ds-accordion').first.wait_for(timeout=45000)
+                mercados = page.locator('ms-event-details-main ds-accordion').first
+                aviso = page.get_by_text(EVENTO_NO_DISPONIBLE_TEXTO).first
+                mercados.or_(aviso).wait_for(timeout=45000)
+                if aviso.is_visible() and not mercados.is_visible():
+                    raise EventoNoDisponible(EVENTO_NO_DISPONIBLE_TEXTO)
                 consent = page.locator('#onetrust-reject-all-handler')
                 if consent.is_visible():
                     consent.click()
@@ -861,6 +901,16 @@ def main(argv=None):
                 if args.pausar or PAUSAR_AL_FINAL:
                     input('Chromium permanece abierto. ENTER para cerrar: ')
                 return 0
+            except EventoNoDisponible:
+                # Bwin retiró el evento (aplazado, cancelado o sin oferta): reintentar no lo arregla.
+                diagnostico.update(estado='evento_no_disponible', error='EVENTO_NO_DISPONIBLE_EN_BWIN',
+                                   url_final=page.url if page else None)
+                failures.mkdir(parents=True, exist_ok=True)
+                (failures / f'{nombre}_no_disponible.json').write_text(
+                    json.dumps(diagnostico, ensure_ascii=False, indent=2), encoding='utf-8')
+                print('EVENTO_NO_DISPONIBLE_EN_BWIN: Bwin muestra «este evento no está disponible»; '
+                      'no se reintenta.', flush=True)
+                return EXIT_EVENTO_NO_DISPONIBLE
             except Exception as exc:
                 diagnostico.update(estado='error', error=str(exc))
                 if page:

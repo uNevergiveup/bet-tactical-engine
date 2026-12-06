@@ -64,6 +64,8 @@ COLLECTIVE_COUNT_METRICS = {
     "FOULS_COLLECTIVE": "fouls",
     "OFFSIDES_COLLECTIVE": "offsides",
 }
+# Conteos de equipo/partido que el motor sabe modelar (familias SHOTS y FOULS de distributions.py).
+MODELABLE_COUNT_FAMILIES = frozenset({"SHOTS_COLLECTIVE", "FOULS_COLLECTIVE"})
 _COLLECTIVE_HEADERS = {
     "tiros": "SHOTS_COLLECTIVE", "tiros a porteria": "ON_TARGET_COLLECTIVE",
     "tiros a puerta": "ON_TARGET_COLLECTIVE", "remates a puerta": "ON_TARGET_COLLECTIVE",
@@ -118,6 +120,7 @@ CARDS_COMMERCIAL_SETTLEMENT_POLICY = {
     "settlement_basis": "BWIN_ES_STANDARD_DISCIPLINARY_CARDS_RULES",
     "temporal_scope_rule": "REGULATION_90_PLUS_INJURY_TIME_EXCLUDES_EXTRA_TIME_AND_POST_FINAL_WHISTLE",
     "card_counting_rule": "YELLOW_EQUALS_1_DIRECT_RED_EQUALS_2_SECOND_YELLOW_PLUS_RED_MAX_3_CARDS_PER_PLAYER",
+    "card_counting_rule_source": "USER_CONFIRMED_2026-12-06",
     "eligible_recipients_rule": "ACTIVE_ON_PITCH_PLAYERS_ONLY_EXCLUDES_BENCH_COACHES_STAFF_AND_SUBSTITUTED_PLAYERS",
     "most_cards_tie_rule": "THREE_WAY_1X2_MARKET_TIE_SETTLES_TO_X_BOTH_TEAM_SELECTIONS_LOSE",
     "historical_evidence_provider": "API_FOOTBALL_YELLOW_AND_RED_SEPARATE",
@@ -695,6 +698,12 @@ def _classify_selection(
                 if key:
                     return (family, key, "at_least", plus[1], side, entity, True, "VERIFIED_STANDARD",
                             "OPTA_SETTLEMENT_USER_CONFIRMED_INCLUSIVE_THRESHOLD")
+            # Remates y faltas de equipo/partido (2026-12-06): clave canónica para que el motor los valore,
+            # pero sin contrato verificado (Opta vs API-Football sin reconciliar), igual que las tarjetas.
+            if family in MODELABLE_COUNT_FAMILIES:
+                key = _count_contract_key(COLLECTIVE_COUNT_METRICS[family], "over",
+                                          Decimal(int(plus[1])) - Decimal("0.5"), side, t_scope)
+                return family, key, "at_least", plus[1], side, entity, False, "SETTLEMENT_UNVERIFIED", "COUNT_THRESHOLD_COMMERCIAL"
             return family, None, "at_least", plus[1], side, entity, False, "SETTLEMENT_UNVERIFIED", "COUNT_THRESHOLD_COMMERCIAL"
         if ou:
             if family == "ON_TARGET_COLLECTIVE":
@@ -703,7 +712,9 @@ def _classify_selection(
                 if key:
                     return (family, key, direction, str(line), side, entity, True, "VERIFIED_STANDARD",
                             "OPTA_SETTLEMENT_USER_CONFIRMED_COUNT_OU")
-            return family, None, ou[0], str(ou[1]), side, entity, False, "SETTLEMENT_UNVERIFIED", "COUNT_OU_COMMERCIAL"
+            key = (_count_contract_key(COLLECTIVE_COUNT_METRICS[family], ou[0], ou[1], side, t_scope)
+                   if family in MODELABLE_COUNT_FAMILIES else None)
+            return family, key, ou[0], str(ou[1]), side, entity, False, "SETTLEMENT_UNVERIFIED", "COUNT_OU_COMMERCIAL"
 
     if re.search(r"(?:n[uú]mero de tarjetas en total|total de tarjetas|total tarjetas|tarjetas en total)", m_low):
         is_team = " - " in m_low and not m_low.startswith(("numero de tarjetas", "número de tarjetas", "total de tarjetas"))

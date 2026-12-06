@@ -31,7 +31,8 @@ _METRIC_TO_FAMILY = {
     ("goals", False): ("GOALS_FT", "goals", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("goals", True): ("GOALS_H1", "goals_h1", "OVER_UNDER_HALF_LINE_FIRST_HALF"),
     ("corners", False): ("CORNERS", "corners", "OVER_UNDER_HALF_LINE_REGULATION"),
-    ("cards", False): ("YELLOW_CARDS", "yellow", "OVER_UNDER_HALF_LINE_REGULATION"),
+    # Bwin liquida amarillas + rojas (roja = 2): se modela con "cards", no con el proxy "yellow".
+    ("cards", False): ("CARDS", "cards", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("shots", False): ("SHOTS", "shots", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("on_target", False): ("ON_TARGET", "on_target", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("fouls", False): ("FOULS", "fouls", "OVER_UNDER_HALF_LINE_REGULATION"),
@@ -384,7 +385,7 @@ class BwinMarketEvaluator:
         ("CORNERS", "home", "corners", 4.5, "OVER", "home_over_4_5_corners", "OVER_UNDER_HALF_LINE_REGULATION"),
         ("CORNERS", "away", "corners", 4.5, "OVER", "away_over_4_5_corners", "OVER_UNDER_HALF_LINE_REGULATION"),
         ("SHOTS", "home", "shots", 11.5, "OVER", "home_over_11_5_shots", "OVER_UNDER_HALF_LINE_REGULATION"),
-        ("YELLOW_CARDS", "total", "yellow", 4.5, "OVER", "over_4_5_cards", "OVER_UNDER_HALF_LINE_REGULATION"),
+        ("CARDS", "total", "cards", 4.5, "OVER", "over_4_5_cards", "OVER_UNDER_HALF_LINE_REGULATION"),
     )
 
     @classmethod

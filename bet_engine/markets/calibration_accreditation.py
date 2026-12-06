@@ -182,6 +182,32 @@ def _level_from_metrics(doc: dict[str, Any], league_id: Any) -> tuple[str, str, 
     return LEVEL_NONE, "AGGREGATE_EVIDENCE_INSUFFICIENT", info
 
 
+def _apply_market_comparison(doc: dict[str, Any], level: str, why: str,
+                             info: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    """P5 (auditoría del lote 2026-12-06 16:00): ganar al pronóstico constante no basta; el
+    modelo tiene que acertar mejor que la cuota de Bwin. El bloque `market_comparison` del
+    artefacto (bet_engine/markets/market_benchmark.py, `tools/update_market_benchmark.py`) lo mide
+    sobre observaciones liquidadas del ledger:
+
+    - SIN_VENTAJA (ni el modelo crudo ni el de la política baten al precio sin margen, con al
+      menos 30 partidos): la familia pasa a NO_ACREDITADA con motivo `SIN_VENTAJA_VS_MERCADO`.
+      Es lo que ya pasaba en la práctica con una regla de stake casi imposible, ahora dicho claro.
+    - ACREDITADA exige además VENTAJA_SIGNIFICATIVA (IC 95 % por encima de cero); si no, baja a
+      LIMITADA.
+    - SIN_CONTRASTE (sin bloque o con pocos partidos): el nivel no cambia; solo se informa.
+    No relaja ninguna regla: solo puede bajar el nivel, nunca subirlo."""
+    from bet_engine.markets.market_benchmark import verdict
+
+    block = doc.get("market_comparison")
+    state, detail = verdict(block)
+    info = {**info, "market_comparison": state, "market_comparison_detail": detail}
+    if state == "SIN_VENTAJA" and level in (LEVEL_ACCREDITED, LEVEL_LIMITED):
+        return LEVEL_NONE, f"SIN_VENTAJA_VS_MERCADO({detail})", info
+    if level == LEVEL_ACCREDITED and state != "VENTAJA_SIGNIFICATIVA":
+        return LEVEL_LIMITED, f"{why};VENTAJA_VS_MERCADO_NO_PROBADA({state})", info
+    return level, why, info
+
+
 def assess_accreditations(
     *,
     league_id: Any,
@@ -228,6 +254,7 @@ def assess_accreditations(
             out[fam] = not_accredited(fam, reason, artifact_path=str(path), artifact_sha256=sha)
             continue
         level, why, info = _level_from_metrics(doc, league_id)
+        level, why, info = _apply_market_comparison(doc, level, why, info)
         out[fam] = {
             "family": fam,
             "level": level,
@@ -239,6 +266,28 @@ def assess_accreditations(
             "league_id": league_id,
             **info,
         }
+    return out
+
+
+def artifact_scopes(artifact_dir: Path = ACCREDITATION_DIR) -> list[tuple[str, str]]:
+    """(familia, tipo de competición) de cada artefacto presente, sin validarlo. Sirve para decir
+    en los encargos qué familias pueden llegar a recibir stake del motor; la acreditación real
+    del partido la sigue dando `assess_accreditations`."""
+    out = []
+    for path in sorted(artifact_dir.glob("*.json")) if artifact_dir.is_dir() else []:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fam = canonical_family(doc.get("family")) if isinstance(doc, dict) else None
+        if not fam:
+            continue
+        # P5: una familia cuyo modelo no bate al mercado no puede recibir stake: no se anuncia.
+        from bet_engine.markets.market_benchmark import verdict
+
+        if verdict(doc.get("market_comparison"))[0] == "SIN_VENTAJA":
+            continue
+        out.append((fam, str(doc.get("competition_type") or "UNKNOWN").upper()))
     return out
 
 

@@ -357,8 +357,15 @@ def _is_senior_domestic_league_game(game:dict[str,Any], target_league_id:int, cu
 def select_detail_games(games:list[dict[str,Any]],league_id:int,season:int,
                         cutoff:datetime,limit:int,*,
                         allow_domestic_supplement:bool=False,
-                        min_same_comp_before_supplement:int=6) -> tuple[list[dict[str,Any]],dict[str,Any]]:
-    """Elige la muestra que el motor táctico realmente admite sin alterar el histórico general."""
+                        min_same_comp_before_supplement:int=6,
+                        prior_season_games:list[dict[str,Any]]|None=None) -> tuple[list[dict[str,Any]],dict[str,Any]]:
+    """Elige la muestra que el motor táctico realmente admite sin alterar el histórico general.
+
+    `prior_season_games` (2026-12-06): partidos de la MISMA liga en la temporada anterior que quedaron
+    fuera de los 20 más recientes. Completan el cupo de estadísticas detalladas (remates, faltas,
+    córners, tarjetas) cuando la temporada actual aún no lo llena; nunca en copas, donde ya existe
+    el complemento de liga doméstica.
+    """
     eligible=[];domestic_candidates=[];rejected=Counter()
     for game in games:
         try:at=utc_datetime(game.get('date_utc'))
@@ -376,6 +383,22 @@ def select_detail_games(games:list[dict[str,Any]],league_id:int,season:int,
     selected=list(eligible[:limit])
     alt_sources:list[str]=[]
     supplement_ids:list[int]=[]
+    prior_ids:list[int]=[]
+    if not allow_domestic_supplement and prior_season_games and len(selected)<limit:
+        seen_ids={g['id'] for g in selected}
+        for pg in sorted(prior_season_games,key=lambda x:x['date_utc'],reverse=True):
+            if len(selected)>=limit:
+                break
+            try:at=utc_datetime(pg.get('date_utc'))
+            except ValueError:continue
+            if (pg['id'] in seen_ids or at>=cutoff or pg.get('status')!='FT' or pg.get('league_id')!=league_id
+                    or pg.get('season')!=season-1):
+                continue
+            seen_ids.add(pg['id'])
+            selected.append({**pg,'supplement_source':'PRIOR_SEASON_SAME_LEAGUE'})
+            prior_ids.append(pg['id'])
+        if prior_ids:
+            alt_sources.append('PRIOR_SEASON_SAME_LEAGUE')
     if allow_domestic_supplement and len(selected)<min(limit,min_same_comp_before_supplement) and domestic_candidates:
         domestic_candidates.sort(key=lambda x:x['date_utc'],reverse=True)
         needed=limit-len(selected)
@@ -390,8 +413,10 @@ def select_detail_games(games:list[dict[str,Any]],league_id:int,season:int,
             supplement_ids.append(dg['id'])
         if supplement_ids:
             alt_sources.append('DOMESTIC_LEAGUE_SUPPLEMENT')
-    policy=('SAME_LEAGUE_WITH_DOMESTIC_LEAGUE_SUPPLEMENT' if supplement_ids else 'SAME_LEAGUE_SEASON_FT_BEFORE_CUTOFF')
+    policy=('SAME_LEAGUE_WITH_DOMESTIC_LEAGUE_SUPPLEMENT' if supplement_ids else
+            'SAME_LEAGUE_WITH_PRIOR_SEASON_SUPPLEMENT' if prior_ids else 'SAME_LEAGUE_SEASON_FT_BEFORE_CUTOFF')
     return selected,{'policy':policy,'requested_cap':limit,
+        'prior_season_supplement_n':len(prior_ids),'prior_season_supplement_fixture_ids':prior_ids,
         'eligible_n':len(eligible),'selected_n':len(selected),
         'same_competition_selected_n':len(eligible[:limit]),
         'domestic_supplement_n':len(supplement_ids),
@@ -620,22 +645,126 @@ def score_readiness(h:dict[str,Any],a:dict[str,Any],s1:dict[str,Any],
     return coverage,status,notes,market_profiles,st,priority
 
 
+# Filtro de régimen para el complemento de temporada anterior (decisión del usuario, 2026-12-06:
+# "no es obtener data por obtener"). Un partido del año pasado solo describe al equipo de hoy si lo
+# dirigía el mismo entrenador y jugaba con casi el mismo bloque.
+PRIOR_SEASON_MIN_CONTINUITY = 0.60
+PRIOR_SEASON_REGULAR_SHARE = 0.30
+_CURRENT_REGULARS_WINDOW = 10
+
+
+def _team_lineup(raw:dict[str,Any]|None,team_id:int) -> dict[str,Any]|None:
+    rows=[lu for lu in ((raw or {}).get('lineups') or []) if (lu.get('team') or {}).get('id')==team_id]
+    return rows[0] if len(rows)==1 else None
+
+
+def _lineup_coach(raw,team_id):
+    lu=_team_lineup(raw,team_id)
+    cid=((lu or {}).get('coach') or {}).get('id')
+    return cid if isinstance(cid,int) and not isinstance(cid,bool) else None
+
+
+def _lineup_starters(raw,team_id) -> set[int]:
+    lu=_team_lineup(raw,team_id)
+    return {pid for x in ((lu or {}).get('startXI') or [])
+            if isinstance(pid:=(x.get('player') or {}).get('id'),int) and not isinstance(pid,bool)}
+
+
+def filter_prior_season_supplement(selected:list[dict[str,Any]],meta:dict[str,Any],team_id:int,
+                                   recent_games:list[dict[str,Any]],details:dict[int,dict[str,Any]],
+                                   season:int) -> tuple[list[dict[str,Any]],dict[str,Any]]:
+    """Deja el complemento de temporada anterior solo si el régimen sigue: mismo entrenador que hoy y
+    continuidad de titulares >= PRIOR_SEASON_MIN_CONTINUITY. Si no se puede verificar, no entra.
+
+    - Entrenador actual: el de la alineación más reciente de esta temporada (cualquier competición).
+    - Titulares habituales de hoy: los 11 con más titularidades en los últimos 10 partidos de esta
+      temporada con alineación.
+    - Continuidad: qué parte de esos 11 fue titular en >= 30 % de los partidos del año pasado con el
+      mismo entrenador.
+    """
+    prior_ids=list(meta.get('prior_season_supplement_fixture_ids') or [])
+    if not prior_ids:
+        return selected,meta
+    pset=set(prior_ids)
+    current=sorted((g for g in recent_games if g['id'] not in pset and g.get('season')==season and g['id'] in details),
+                   key=lambda g:g['date_utc'],reverse=True)
+    current_coach=next((c for g in current if (c:=_lineup_coach(details.get(g['id']),team_id)) is not None),None)
+    prior=[g for g in selected if g['id'] in pset]
+    same_coach=[g for g in prior if current_coach is not None and _lineup_coach(details.get(g['id']),team_id)==current_coach]
+    counts=Counter()
+    with_lineup=0
+    for g in current:
+        starters=_lineup_starters(details.get(g['id']),team_id)
+        if starters:
+            counts.update(starters);with_lineup+=1
+            if with_lineup>=_CURRENT_REGULARS_WINDOW:break
+    regulars={pid for pid,_ in counts.most_common(11)}
+    prior_counts=Counter();prior_with_lineup=0
+    for g in same_coach:
+        starters=_lineup_starters(details.get(g['id']),team_id)
+        if starters:
+            prior_counts.update(starters);prior_with_lineup+=1
+    prior_regulars={pid for pid,c in prior_counts.items() if prior_with_lineup and c/prior_with_lineup>=PRIOR_SEASON_REGULAR_SHARE}
+    continuity=round(len(regulars & prior_regulars)/len(regulars),3) if regulars and prior_with_lineup else None
+    if current_coach is None:
+        decision='DESCARTADO_ENTRENADOR_ACTUAL_DESCONOCIDO'
+    elif not same_coach:
+        decision='DESCARTADO_CAMBIO_DE_ENTRENADOR'
+    elif continuity is None:
+        decision='DESCARTADO_CONTINUIDAD_NO_VERIFICABLE'
+    elif continuity<PRIOR_SEASON_MIN_CONTINUITY:
+        decision='DESCARTADO_PLANTILLA_RENOVADA'
+    else:
+        decision='ACEPTADO_MISMO_REGIMEN'
+    kept=same_coach if decision=='ACEPTADO_MISMO_REGIMEN' else []
+    kept_ids={g['id'] for g in kept}
+    out=[g for g in selected if g['id'] not in pset or g['id'] in kept_ids]
+    new_meta={**meta,'selected_n':len(out),'selected_fixture_ids':[g['id'] for g in out],
+              'prior_season_supplement_n':len(kept),'prior_season_supplement_fixture_ids':[g['id'] for g in kept],
+              'prior_season_filter':{'decision':decision,'current_coach_id':current_coach,
+                                     'candidates_n':len(prior),'same_coach_n':len(same_coach),
+                                     'squad_continuity':continuity,'min_continuity':PRIOR_SEASON_MIN_CONTINUITY}}
+    if not kept:
+        new_meta['alternative_sources_used']=[x for x in meta.get('alternative_sources_used') or [] if x!='PRIOR_SEASON_SAME_LEAGUE']
+        if new_meta.get('policy')=='SAME_LEAGUE_WITH_PRIOR_SEASON_SUPPLEMENT':
+            new_meta['policy']='SAME_LEAGUE_SEASON_FT_BEFORE_CUTOFF'
+    return out,new_meta
+
+
 def evaluate_fixture(f:dict[str,Any],histories:dict[int,list[dict[str,Any]]],
   details:dict[int,dict[str,Any]],standings:dict[tuple[int,int],list[dict[str,Any]]],
   errors:dict[str,str],now:datetime,detail_limit:int,
-  details_selected:bool=True,detail_requested_ids:set[int]|None=None) -> dict[str,Any]:
+  details_selected:bool=True,detail_requested_ids:set[int]|None=None,
+  prior_supplements:dict[tuple[int,int,int],list[dict[str,Any]]]|None=None) -> dict[str,Any]:
     lid=f['league_id'];season=f['season'];hid=f['home_id'];aid=f['away_id']
     cutoff=min(now,utc_datetime(f['kickoff_utc']))
     h=[g for g in histories.get(hid,[]) if utc_datetime(g['date_utc'])<cutoff]
     a=[g for g in histories.get(aid,[]) if utc_datetime(g['date_utc'])<cutoff]
     hb=team_basic(h,lid,cutoff);ab=team_basic(a,lid,cutoff)
     allow_supp=is_cup_or_continental_fixture(f)
-    hdetail,hselection=select_detail_games(h,lid,season,cutoff,detail_limit,allow_domestic_supplement=allow_supp)
-    adetail,aselection=select_detail_games(a,lid,season,cutoff,detail_limit,allow_domestic_supplement=allow_supp)
+    prior=prior_supplements or {}
+    hprior=prior.get((hid,lid,season)) or [];aprior=prior.get((aid,lid,season)) or []
+    hdetail,hselection=select_detail_games(h,lid,season,cutoff,detail_limit,allow_domestic_supplement=allow_supp,
+                                           prior_season_games=hprior)
+    adetail,aselection=select_detail_games(a,lid,season,cutoff,detail_limit,allow_domestic_supplement=allow_supp,
+                                           prior_season_games=aprior)
+    if details_selected:
+        hdetail,hselection=filter_prior_season_supplement(hdetail,hselection,hid,h,details,season)
+        adetail,aselection=filter_prior_season_supplement(adetail,aselection,aid,a,details,season)
+    # Los partidos de la temporada anterior solo entran en las observaciones (estadísticas por
+    # partido), no en el histórico básico: son más antiguos que los 20 recientes, así que la muestra
+    # de goles del modelo (los 20 más recientes) no cambia.
+    hp_ids=set(hselection.get('prior_season_supplement_fixture_ids') or []) if details_selected else set()
+    ap_ids=set(aselection.get('prior_season_supplement_fixture_ids') or []) if details_selected else set()
+    h_obs=h+[g for g in hprior if g['id'] in hp_ids];a_obs=a+[g for g in aprior if g['id'] in ap_ids]
     hd=team_detail(hdetail,hid,details) if details_selected else None
     ad=team_detail(adetail,aid,details) if details_selected else None
     standings_rows=standings.get((lid,season),[])
     hs=standing_for(standings_rows,hid);ass=standing_for(standings_rows,aid)
+    # Tabla de fuerza de TODOS los equipos de la liga (2026-12-06): el motor la usa para llevar
+    # cada partido del historial a "rival medio" (bet_engine/modeling/opponent_strength.py).
+    from bet_engine.modeling.opponent_strength import league_strength_table
+    strength_table=league_strength_table(standings_rows,lid,season)
     prelim=preliminary_score(hb,ab,hs,ass)
     from prematch_tactical_history import observations_from_games
     requested=detail_requested_ids or set()
@@ -644,8 +773,8 @@ def evaluate_fixture(f:dict[str,Any],histories:dict[int,list[dict[str,Any]]],
     # Always preserve FT goal histories for every eligible fixture, even when
     # adaptive acquisition did not request detailed match statistics.  The
     # observation adapter labels all unrequested metrics NOT_REQUESTED, never 0.
-    observed={'home':observations_from_games(h,hid,details,requested,supplement_ids=h_supp_ids),
-              'away':observations_from_games(a,aid,details,requested,supplement_ids=a_supp_ids)}
+    observed={'home':observations_from_games(h_obs,hid,details,requested,supplement_ids=h_supp_ids),
+              'away':observations_from_games(a_obs,aid,details,requested,supplement_ids=a_supp_ids)}
     ev_info = assess_family_evidence(hb, ab, hd, ad, observed)
     if details_selected:
         grade,status,notes,profiles,stability,priority=score_readiness(
@@ -690,6 +819,7 @@ def evaluate_fixture(f:dict[str,Any],histories:dict[int,list[dict[str,Any]]],
       'data_readiness_status':status,'stability_score':stability,
       'research_priority_score':priority,'market_profiles':profiles,
       'details_checked':details_selected,'warnings':notes,
+      'opponent_strength':strength_table,
       'home_evidence':{'history':hb,'details':hd,'standings':hs},
       'away_evidence':{'history':ab,'details':ad,'standings':ass},
       'h2h':last_h2h(h,a,hid,aid),
@@ -855,7 +985,7 @@ def rescore_existing(report:dict[str,Any],detail_limit:int|None=None) -> dict[st
     if report.get('schema_version') not in ('1.1-preselection','1.2-preselection','1.3-preselection'):
         raise PreselectionError('--rescore-json requiere un preselection.json V1.1 o V1.2')
     validate_temporal_sources(report)
-    limit=detail_limit or (report.get('methodology') or {}).get('sample_details_cap') or 8
+    limit=detail_limit or (report.get('methodology') or {}).get('sample_details_cap') or 20
     for m in report.get('matches',[]):
         h=m['home_evidence'];a=m['away_evidence']
         m['preliminary_coverage_score']=preliminary_score(h['history'],a['history'],h['standings'],a['standings'])
@@ -970,10 +1100,18 @@ def run_evaluator(doc:dict[str,Any],client:Any,now:datetime,history_limit:int=20
 
     histories={};errors={};history_queries=0
     history_seasons_used={};supplement_warnings={}
+    prior_supplements={}
+    league_targets=defaultdict(set)
+    for f in fixtures:
+        contract=coverage_contracts[(f['league_id'],f['season'])]
+        if is_cup_or_continental_fixture(f,contract) or contract['capabilities'].get('statistics_fixtures')=='FALSE':
+            continue
+        for id_key in ('home_id','away_id'):
+            league_targets[f[id_key]].add((f['league_id'],f['season']))
     for i,(tid,cutoff) in enumerate(sorted(cutoff_by_team.items()),1):
         upper=cutoff.date();lower=upper-timedelta(days=550)
         seasons=history_seasons_for_team(seasons_by_team[tid],cutoff,history_seasons)
-        combined=[];raw_combined=[];used=[];failed=[]
+        combined=[];raw_combined=[];used=[];failed=[];raw_by_season={}
         for season in seasons:
             if len(combined)>=history_limit:break
             # /fixtures con team+from+to requiere season en la respuesta real
@@ -986,11 +1124,36 @@ def run_evaluator(doc:dict[str,Any],client:Any,now:datetime,history_limit:int=20
                 if not isinstance(rows,list):
                     raise PreselectionError(f'/fixtures team={tid} season={season}: response no es lista')
                 used.append(season)
+                raw_by_season[season]=rows
                 raw_combined.extend(rows)
                 combined=prepare_history(raw_combined,tid,cutoff,history_limit)
             except PreselectionError as exc:
                 failed.append(f'season={season}: {exc}')
         histories[tid]=combined
+        # Complemento de temporada anterior (2026-12-06): con la temporada avanzada, los 20 partidos
+        # más recientes de un equipo son todos de esta campaña (liga + copas) y la misma liga aún no
+        # llena el cupo de estadísticas por partido. Se completa con la misma liga del año anterior.
+        recent_ids={g['id'] for g in combined}
+        for lid,season in sorted(league_targets.get(tid,())):
+            same=sum(1 for g in combined if g['league_id']==lid and g['season']==season)
+            if same>=detail_limit:
+                continue
+            prior=season-1
+            rows=raw_by_season.get(prior)
+            if rows is None:
+                history_queries+=1
+                try:
+                    rows=client.get('fixtures',{'team':tid,'season':prior,'from':lower.isoformat(),'to':upper.isoformat()})
+                    if not isinstance(rows,list):
+                        raise PreselectionError(f'/fixtures team={tid} season={prior}: response no es lista')
+                    raw_by_season[prior]=rows
+                except PreselectionError as exc:
+                    supplement_warnings.setdefault(str(tid),f'Temporada anterior no disponible: {exc}')
+                    continue
+            extra=[g for g in prepare_history(rows,tid,cutoff,200)
+                   if g['league_id']==lid and g['season']==prior and g['id'] not in recent_ids]
+            if extra:
+                prior_supplements[(tid,lid,season)]=extra[:max(0,detail_limit-same)]
         history_seasons_used[str(tid)]=used
         if failed:
             # Si una temporada dio datos válidos, conservamos lo recopilado;
@@ -1030,7 +1193,8 @@ def run_evaluator(doc:dict[str,Any],client:Any,now:datetime,history_limit:int=20
                     and not f.get('coverage_probe_reason')):
                 continue
             allow_supp=is_cup_or_continental_fixture(f,contract)
-            selected,_=select_detail_games(subset,f['league_id'],f['season'],cutoff,detail_limit,allow_domestic_supplement=allow_supp)
+            selected,_=select_detail_games(subset,f['league_id'],f['season'],cutoff,detail_limit,allow_domestic_supplement=allow_supp,
+                                           prior_season_games=prior_supplements.get((tid,f['league_id'],f['season'])))
             detail_ids.update(g['id'] for g in selected)
     details={};detail_list=sorted(detail_ids)
     for i in range(0,len(detail_list),20):
@@ -1049,7 +1213,8 @@ def run_evaluator(doc:dict[str,Any],client:Any,now:datetime,history_limit:int=20
             print(f'  Detalle estadístico: {min(i+20,len(detail_list))}/{len(detail_list)} partidos',flush=True)
     print(f'  Modo: {mode} | Detalle completo solicitado: {len(detail_selected)}/{len(fixtures)}',flush=True)
     result=[evaluate_fixture(f,histories,details,standings,errors,now,detail_limit,
-                              f['fixture_id'] in detail_selected,detail_ids) for f in fixtures]
+                              f['fixture_id'] in detail_selected,detail_ids,prior_supplements=prior_supplements)
+            for f in fixtures]
     # Un error de detalle por lote puede crear una falsa puntuación baja:
     # suspender la puntuación de los partidos cuyos históricos afectados
     # pertenecen a lotes fallidos, en lugar de fingir 'datos escasos'.

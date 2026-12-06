@@ -1381,6 +1381,26 @@ def _write_phase1_list(
     return report
 
 
+def _write_review_report(eval_dir: Path, stage: str, now_utc: datetime) -> Path:
+    """Escribe revision_filtro.md o revision_bwin.md (offline) y devuelve su ruta."""
+    import phase1_review as pr
+
+    _, major_doc = _load_major_doc(eval_dir)
+    if stage == "filter":
+        lines, name = pr.build_filter_review_md(major_doc, eval_dir), "revision_filtro.md"
+    else:
+        recon = _bwin_reconcile_records(eval_dir, major_doc, now_utc)
+        lines, name = pr.build_bwin_review_md(recon, eval_dir), "revision_bwin.md"
+    path = eval_dir / name
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    return path
+
+
+def _phase1_state(eval_dir: Path) -> dict[str, Any]:
+    path = eval_dir / "phase1_run.json"
+    return _read_json(path) if path.is_file() else {}
+
+
 def cmd_phase1_run(args: argparse.Namespace) -> int:
     if args.asof:
         raise StepError("PHASE1_RUN_REQUIRES_REAL_CLOCK: omite --asof")
@@ -1390,19 +1410,38 @@ def cmd_phase1_run(args: argparse.Namespace) -> int:
     started = _now_utc()
     args.date = args.date or started.astimezone(trial.TZ).date().isoformat()
     root, eval_dir, begin, end = _resolve_eval_dir(args, started)
-    if args.eval_dir is None:
-        stamp = started.strftime("%Y%m%dT%H%M%S%fZ")
-        eval_dir = eval_dir.with_name(f"{eval_dir.name}_fase1_{stamp}")
-    try:
-        eval_dir.mkdir(parents=True, exist_ok=False)
-    except FileExistsError as exc:
-        raise StepError(f"PHASE1_RUN_DIRECTORY_EXISTS: {eval_dir}") from exc
-    print(f"[phase1-run] nueva corrida: {eval_dir}", flush=True)
-    _atomic_json(eval_dir / "phase1_run.json", {
-        "started_at_utc": started.isoformat(),
-        "window_date_madrid": args.date,
-        "window": {"start_madrid": begin.isoformat(), "end_madrid": end.isoformat()},
-    })
+    stop_after = getattr(args, "stop_after", None)
+    resume = bool(getattr(args, "resume", False))
+    paused_after = None
+    if resume:
+        if args.eval_dir is None:
+            raise StepError("PHASE1_RESUME_REQUIRES_EVAL_DIR: indica --eval-dir de la corrida pausada")
+        state = _phase1_state(eval_dir)
+        if not state:
+            raise StepError(f"PHASE1_RESUME_NOT_A_PHASE1_RUN: {eval_dir}")
+        paused_after = state.get("paused_after")
+        if paused_after not in {"filter", "bwin"}:
+            raise StepError("PHASE1_RESUME_NOTHING_PAUSED: la corrida no quedó en una pausa (filter/bwin)")
+        print(f"[phase1-run] reanudando {eval_dir} desde la pausa tras '{paused_after}'", flush=True)
+    else:
+        if args.eval_dir is None:
+            stamp = started.strftime("%Y%m%dT%H%M%S%fZ")
+            eval_dir = eval_dir.with_name(f"{eval_dir.name}_fase1_{stamp}")
+        try:
+            eval_dir.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            raise StepError(f"PHASE1_RUN_DIRECTORY_EXISTS: {eval_dir}") from exc
+        print(f"[phase1-run] nueva corrida: {eval_dir}", flush=True)
+        _atomic_json(eval_dir / "phase1_run.json", {
+            "started_at_utc": started.isoformat(),
+            "window_date_madrid": args.date,
+            "window": {"start_madrid": begin.isoformat(), "end_madrid": end.isoformat()},
+        })
+
+    def set_pause(stage: str | None) -> None:
+        state = _phase1_state(eval_dir)
+        state["paused_after"] = stage
+        _atomic_json(eval_dir / "phase1_run.json", state)
 
     common = ["--root", str(root), "--eval-dir", str(eval_dir)]
     parser = build_parser()
@@ -1412,14 +1451,31 @@ def cmd_phase1_run(args: argparse.Namespace) -> int:
         if stage.func(stage):
             raise StepError(f"PHASE1_STAGE_FAILED: {name}")
 
-    run_step("discover", "--date", args.date, "--start", begin.strftime("%H:%M"),
-             "--end", end.strftime("%H:%M"), "--refresh")
-    run_step("filter", "--policy", args.policy)
+    def pause(stage: str, report: Path, hint: str) -> int:
+        set_pause(stage)
+        print(f"\n⏸  Pausa tras '{stage}'. Informe: {report}\n   {hint}\n"
+              f"   Para seguir: phase1-run --eval-dir {eval_dir} --resume --confirm-external", flush=True)
+        return 0
+
+    if paused_after is None:
+        run_step("discover", "--date", args.date, "--start", begin.strftime("%H:%M"),
+                 "--end", end.strftime("%H:%M"), "--refresh")
+    if paused_after != "bwin":
+        # En la reanudación tras la pausa 1 se vuelve a filtrar para recoger el registro curado.
+        run_step("filter", "--policy", args.policy)
+        if stop_after == "filter" and paused_after is None:
+            return pause("filter", _write_review_report(eval_dir, "filter", _now_utc()),
+                         "Clasifica las competiciones en REVIEW con `registry-add` (opcional).")
+        _, major_doc = _load_major_doc(eval_dir)
+        scan_options = ["--confirm-external"] if major_doc["fixtures"] else []
+        run_step("bwin-scan", *scan_options, "--max-country-pages", str(args.max_country_pages),
+                 "--max-scrolls", str(args.max_scrolls), "--timeout", str(args.timeout))
     _, major_doc = _load_major_doc(eval_dir)
-    scan_options = ["--confirm-external"] if major_doc["fixtures"] else []
-    run_step("bwin-scan", *scan_options, "--max-country-pages", str(args.max_country_pages),
-             "--max-scrolls", str(args.max_scrolls), "--timeout", str(args.timeout))
     run_step("bwin-list", "--include-verified")
+    if stop_after == "bwin" and paused_after != "bwin":
+        return pause("bwin", _write_review_report(eval_dir, "bwin", _now_utc()),
+                     "Enlaza los pendientes con `bwin-bind` + `bwin-verify` (opcional).")
+    set_pause(None)
     recon = _bwin_reconcile_records(eval_dir, major_doc, _now_utc())
     no_history_reason = None
     if recon["verified"]:
@@ -1431,6 +1487,46 @@ def cmd_phase1_run(args: argparse.Namespace) -> int:
         eval_dir, now_utc=_now_utc(), min_lead=args.min_lead,
         filename="ranking_fase1.md", no_history_reason=no_history_reason,
     )
+    return 0
+
+
+def _default_phase1_dir(args: argparse.Namespace, now_utc: datetime) -> Path:
+    """--eval-dir explícito, o la corrida de fase 1 más reciente (la carpeta genérica de la ventana no la contiene)."""
+    if getattr(args, "eval_dir", None):
+        return args.eval_dir.expanduser().resolve()
+    root = args.root.expanduser().resolve()
+    runs = sorted(
+        (f for f in (root / "outputs/discovery").glob("*_fase1_*") if (f / "phase1_run.json").is_file()),
+        key=lambda f: f.name,
+    )
+    if runs:
+        print(f"[fase1] usando la corrida más reciente: {runs[-1]}", flush=True)
+        return runs[-1]
+    return _resolve_eval_dir(args, now_utc)[1]
+
+
+def cmd_phase1_review(args: argparse.Namespace) -> int:
+    """Regenera (sin red) el informe de revisión del filtro o de Bwin."""
+    now = _now_utc(args.asof)
+    eval_dir = _default_phase1_dir(args, now)
+    path = _write_review_report(eval_dir, args.stage, now)
+    print(f"[phase1-review] informe: {path}")
+    return 0
+
+
+def cmd_registry_add(args: argparse.Namespace) -> int:
+    """Clasifica una competición en REVIEW añadiéndola a config/competition_registry.json."""
+    import phase1_review as pr
+
+    now = _now_utc(args.asof)
+    root = args.root.expanduser().resolve()
+    eval_dir = _default_phase1_dir(args, now)
+    _, major_doc = _load_major_doc(eval_dir)
+    entry = pr.append_registry_entry(
+        root / "config/competition_registry.json", major_doc, args.league_id, args.tier,
+        args.evidence.strip().strip("\u201c\u201d\"'"))
+    print(f"[registry-add] añadida: {entry['country']} · {entry['names'][0]} (league_id={entry['league_id']}, "
+          f"{entry['type']}, tier={entry['national_tier']}). Reanuda con phase1-run --resume.")
     return 0
 
 
@@ -1654,6 +1750,8 @@ def cmd_odds_capture(args: argparse.Namespace) -> int:
                             os.environ.pop(k, None)
                         else:
                             os.environ[k] = v
+                if scraper_status == getattr(sb, "EXIT_EVENTO_NO_DISPONIBLE", None):
+                    raise StepError(f"BWIN_EVENT_UNAVAILABLE:{stage_inputs.parent / 'scraper'}")
                 if scraper_status:
                     raise StepError(f"BWIN_SCRAPER_FAILED:{scraper_status}:{stage_inputs.parent / 'scraper'}")
                 staged_txt = stage_inputs / f"cuotas_bwin_{eid}.txt"
@@ -2009,10 +2107,18 @@ def _load_current_lineup_refresh(path, eval_dir, target, now_utc):
         ):
             if expected is not None and str(refresh.get(field)) != str(expected):
                 raise StepError(f"LINEUP_REFRESH_IDENTITY_MISMATCH:{field}")
-        kickoff = _now_utc(target.get("kickoff_utc") or target["kickoff_madrid"])
+        original = _now_utc(target.get("kickoff_utc") or target["kickoff_madrid"])
+        effective = _now_utc(target["kickoff_effective_utc"]) if target.get("kickoff_effective_utc") else original
         captured = refresh.get("refreshed_at_utc")
-        if not captured or not refresh.get("kickoff_utc") or _now_utc(refresh["kickoff_utc"]) != kickoff:
+        if not captured or not refresh.get("kickoff_utc"):
             raise StepError("LINEUP_REFRESH_TEMPORAL_MISMATCH")
+        recorded = _now_utc(refresh["kickoff_utc"])
+        # El lote escribe el XI con el kickoff efectivo (_verify_fixture_schedule: adelanto de la API o
+        # retraso corroborado por Bwin). Un adelanto solo estrecha márgenes, así que se acepta aunque
+        # este target no lo traiga; un retraso solo si coincide con el kickoff efectivo del target.
+        if recorded not in (original, effective) and not recorded < original:
+            raise StepError("LINEUP_REFRESH_TEMPORAL_MISMATCH")
+        kickoff = min(recorded, effective)
         stamp = _now_utc(captured)
         if stamp < kickoff and stamp <= now_utc:
             available.append((stamp, {**refresh, "artifact_path": str(candidate)}))
@@ -2048,7 +2154,10 @@ def cmd_model(args: argparse.Namespace) -> int:
         odds_map = parse_bwin_odds_txt(odds_path, home_name=target_rec["home"],
                                      away_name=target_rec["away"], gender=target_rec.get("gender"))
     lineup_path = root / "outputs/matches" / eid / "market_phase2" / f"lineup_refresh_{eid}.json"
-    lineup_refresh = _load_current_lineup_refresh(lineup_path, eval_dir, target_rec, now_utc)
+    # El lote pasa el kickoff efectivo (retraso corroborado) que fijó al verificar el calendario.
+    effective_kickoff = getattr(args, "kickoff_effective_utc", None)
+    lineup_target = {**target_rec, "kickoff_effective_utc": effective_kickoff} if effective_kickoff else target_rec
+    lineup_refresh = _load_current_lineup_refresh(lineup_path, eval_dir, lineup_target, now_utc)
     lineup_kwargs = {}
     if lineup_refresh and lineup_refresh.get("confirmed_complete_22"):
         lineup_kwargs["lineup_evaluation"] = lineup_refresh["lineup_evaluation"]
@@ -2065,6 +2174,7 @@ def cmd_model(args: argparse.Namespace) -> int:
         target_status=target_rec["fixture_status"] or "NS",
         odds_map=odds_map or None,
         bwin_txt_path=odds_path,
+        opponent_strength=pre_match.get("opponent_strength"),
         **lineup_kwargs,
     )
 
@@ -2195,6 +2305,11 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
             print(f"FIXTURE_NOT_IN_CIERRE_JSON:{args.fixture_id}")
             return 1
         offered_ids = {c.get("selection_id") for c in row.get("comparisons") or [] if c.get("selection_id")}
+        # PICK_LLM puede elegir cualquier selección del catálogo de cierre, no solo las comparadas.
+        catalog_path = _cierre_catalog_path(args, row)
+        if catalog_path.is_file():
+            offered_ids |= {e.get("selection_id") for e in _read_json(catalog_path).get("entries") or []
+                            if e.get("selection_id")}
         allocations = (row.get("execution_ticket") or {}).get("allocations") or []
     verdict = validate_cierre_llm_markdown(
         response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids, allocations=allocations
@@ -2203,12 +2318,211 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}")
         return 1
     block = verdict["decision_block"]
+    pivots = block.get("paper_pivots") or []
+    pivot_note = ""
+    if block["decision"] == "PICK_LLM":
+        if not args.cierre_json:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_REQUIRES_CIERRE_JSON")
+            return 1
+        rc, pick_note = _register_llm_pick(args, row, block, response_path)
+        if rc:
+            return rc
+        pivot_note += pick_note
+    elif args.cierre_json and block.get("selection_id"):
+        pivot_note += _register_llm_adjustment(args, row, block, response_path)
+    if block.get("context_factors_en_precio_ignorados"):
+        pivot_note += ("\nAVISO factores marcados en_precio (cuentan 0 pp): "
+                       + "; ".join(block["context_factors_en_precio_ignorados"]))
+    if block.get("context_factors_sin_en_precio"):
+        pivot_note += "\nAVISO hay context_factors sin `en_precio`: se toman como no recogidos por la cuota"
+    if pivots:
+        if not args.cierre_json:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PAPER_PIVOTS_REQUIRE_CIERRE_JSON")
+            return 1
+        rc, paper_note = _register_paper_pivots(args, row, block, response_path)
+        if rc:
+            return rc
+        pivot_note += paper_note  # antes sobrescribía el aviso del PICK_LLM o del ajuste
     print(
         f"OK fixture={args.fixture_id} decision={block['decision']} selection_id={block['selection_id']} "
         f"stake_pct={block['stake_pct']} veto_reasons={block['veto_reasons']} "
-        f"ratifies_quant_decision={block['ratifies_quant_decision']}"
+        f"ratifies_quant_decision={block['ratifies_quant_decision']}{pivot_note}"
     )
     return 0
+
+
+def _cierre_catalog_path(args: argparse.Namespace, row: dict) -> Path:
+    cierre_dir = args.cierre_json.expanduser().resolve().parent
+    return Path(row.get("catalog") or cierre_dir / str(args.fixture_id) / "catalogo_cierre.json")
+
+
+def _ledger_db(args: argparse.Namespace) -> Path:
+    from bet_engine.ledger import store
+
+    return args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(Path(__file__).resolve().parent)
+
+
+def _norm_person(text: Any) -> list[str]:
+    import unicodedata
+
+    raw = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    if raw.count(",") == 1:  # catálogo Bwin: "Lagerbielke, Gustaf" -> "gustaf lagerbielke"
+        last, first = raw.split(",")
+        raw = f"{first} {last}"
+    return re.findall(r"[a-z0-9]+", raw)
+
+
+def _prop_starter_status(row: dict, player_name: str) -> str:
+    """TITULAR / SUPLENTE / NO_ENCONTRADO / SIN_XI_CONFIRMADO para el jugador de un prop, con el
+    XI que usó el refresh (API-Football o XI manual de tools/xi_manual.py)."""
+    lineup = row.get("lineup") or {}
+    if not lineup.get("confirmed_complete_22"):
+        return "SIN_XI_CONFIRMADO"
+    roster = lineup.get("api_roster")
+    if roster is None and lineup.get("artifact_path") and Path(lineup["artifact_path"]).is_file():
+        roster = _read_json(Path(lineup["artifact_path"])).get("api_roster")
+    target = _norm_person(player_name)
+    for player in roster or []:
+        actual = _norm_person(player.get("name"))
+        if not target or not actual:
+            continue
+        exact = target == actual
+        same_last = target[-1] == actual[-1] and (len(target) == 1 or len(actual) == 1 or target[0][0] == actual[0][0])
+        if exact or same_last:
+            return str(player.get("role") or "NO_ENCONTRADO")
+    return "NO_ENCONTRADO"
+
+
+def _engine_numbers_row(args: argparse.Namespace, row: dict, selection_id: str) -> dict | None:
+    """Fila de `numeros_motor.json` (escrito por el refresh) para la selección, o None."""
+    cierre_dir = args.cierre_json.expanduser().resolve().parent
+    path = Path(row.get("engine_numbers") or cierre_dir / str(args.fixture_id) / "numeros_motor.json")
+    if not path.is_file():
+        return None
+    return next((r for r in _read_json(path).get("filas") or [] if r.get("selection_id") == selection_id), None)
+
+
+def _register_llm_pick(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
+    """PICK_LLM: la probabilidad la pone el motor (ancla de `numeros_motor.json`) y el LLM solo la
+    ajusta con `context_factors`; aquí se calcula p = ancla + ajustes, se exige EV >= +3 % y
+    titularidad si es prop, y se registra en el ledger a unidad fija (`llm_pivots`, kind = PICK_LLM)
+    para medir acierto, ROI, CLV y si los ajustes de contexto mejoran al ancla."""
+    from bet_engine.context.engine_numbers import MIN_ANCHOR_FOR_PICK_LLM, PICK_LLM_MIN_EV, adjusted_probability
+    from bet_engine.ledger import llm_pivots
+
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_CATALOG_NOT_FOUND({catalog_path})")
+        return 1, ""
+    model_options = []
+    if row.get("model_json") and Path(row["model_json"]).is_file():
+        model_options = _read_json(Path(row["model_json"])).get("market_comparisons") or []
+    reason = "; ".join(block.get("veto_reasons") or []) or "PICK_LLM"
+    resolved, errors = llm_pivots.resolve_pivots([{"selection_id": block["selection_id"], "reason": reason}],
+                                                 _read_json(catalog_path).get("entries") or [], model_options)
+    if errors:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(errors)}")
+        return 1, ""
+    pick = resolved[0]
+    entry = next(e for e in _read_json(catalog_path).get("entries") or [] if e.get("selection_id") == block["selection_id"])
+    numbers = _engine_numbers_row(args, row, block["selection_id"]) or {}
+    anchor = (numbers.get("ancla") or {})
+    if anchor.get("p") is None:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_SIN_ANCLA_DEL_MOTOR({block['selection_id']})")
+        return 1, ""
+    if anchor["p"] < MIN_ANCHOR_FOR_PICK_LLM:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_ANCLA_BAJO_SUELO("
+              f"ancla={anchor['p']}<{MIN_ANCHOR_FOR_PICK_LLM})")
+        return 1, ""
+    p_adjusted = adjusted_probability(anchor["p"], block["context_factors"])
+    ev = round(p_adjusted * pick["odd_at_pivot"] - 1.0, 4)
+    if ev < PICK_LLM_MIN_EV:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_SIN_VENTAJA(ancla={anchor['p']}"
+              f"[{anchor.get('fuente')}],ajuste={block['context_pp_total']:+g}pp,p={p_adjusted},"
+              f"cuota={pick['odd_at_pivot']},ev={ev},minimo={PICK_LLM_MIN_EV})")
+        return 1, ""
+    if str(entry.get("target_scope") or "").upper() == "PLAYER" or str(pick.get("market_family") or "").startswith("PLAYER"):
+        role = _prop_starter_status(row, entry.get("target_entity") or pick.get("selection_literal"))
+        if role != "TITULAR":
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_PROP_JUGADOR_NO_TITULAR({role})")
+            return 1, ""
+    pick.update({"p_llm": p_adjusted, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                 "context_pp": block["context_pp_total"]})
+    counts = llm_pivots.record_pivots(
+        _ledger_db(args), fixture_id=args.fixture_id, refresh_id=args.cierre_json.expanduser().resolve().parent.name,
+        kickoff_utc=row.get("kickoff_utc"), llm_decision="PICK_LLM", vetoed_selection_id=None, pivots=[pick],
+        response_path=str(response_path), kind="PICK_LLM")
+    return 0, (f"\nPICK_LLM registrado {counts}: {pick['market_header_literal']} → {pick['selection_literal']} "
+               f"@ {pick['odd_at_pivot']} · ancla {anchor['p']} ({anchor.get('fuente')}) "
+               f"{block['context_pp_total']:+g} pp de contexto = p {p_adjusted} · EV={ev:+.1%} · "
+               "unidad fija (el importe lo decides tú)")
+
+
+def _register_llm_adjustment(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> str:
+    """Ajuste del LLM sobre el candidato aunque decida NO_BET (auditoría del lote 2026-12-06 16:00).
+
+    Sin esto solo se medían los PICK_LLM, que casi nunca salen, y no había forma de saber si el
+    contexto que el analista suma o resta mejora al ancla del motor. Se registra en `llm_pivots`
+    con `kind = AJUSTE_LLM` (sin stake, nunca es una apuesta): ancla, ajuste y p = ancla + ajuste.
+    `pivots-report` compara después el Brier del ancla con el del ancla ajustada. Nunca falla el
+    comando: si falta algo, solo lo avisa."""
+    from bet_engine.context.engine_numbers import adjusted_probability
+    from bet_engine.ledger import llm_pivots
+
+    numbers = _engine_numbers_row(args, row, block["selection_id"]) or {}
+    anchor = numbers.get("ancla") or {}
+    if anchor.get("p") is None:
+        return ""
+    if not block.get("context_factors"):
+        return ("\nAVISO sin context_factors: el ajuste del LLM sobre el ancla "
+                f"({anchor['p']}) no se registra y no se podrá medir")
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        return f"\nAVISO ajuste no registrado: falta {catalog_path}"
+    model_options = []
+    if row.get("model_json") and Path(row["model_json"]).is_file():
+        model_options = _read_json(Path(row["model_json"])).get("market_comparisons") or []
+    reason = "; ".join(f"{f['factor']} ({f['pp']:+g})" for f in block["context_factors"])
+    resolved, errors = llm_pivots.resolve_pivots([{"selection_id": block["selection_id"], "reason": reason}],
+                                                 _read_json(catalog_path).get("entries") or [], model_options)
+    if errors:
+        return f"\nAVISO ajuste no registrado: {','.join(errors)}"
+    item = resolved[0]
+    p_adjusted = adjusted_probability(anchor["p"], block["context_factors"])
+    item.update({"p_llm": p_adjusted, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                 "context_pp": block["context_pp_total"]})
+    counts = llm_pivots.record_pivots(
+        _ledger_db(args), fixture_id=args.fixture_id, refresh_id=args.cierre_json.expanduser().resolve().parent.name,
+        kickoff_utc=row.get("kickoff_utc"), llm_decision=block["decision"], vetoed_selection_id=None,
+        pivots=[item], response_path=str(response_path), kind=llm_pivots.KIND_ADJUSTMENT)
+    return (f"\nAJUSTE_LLM registrado (sin stake) {counts}: ancla {anchor['p']} ({anchor.get('fuente')}) "
+            f"{block['context_pp_total']:+g} pp = p {p_adjusted}")
+
+
+def _register_paper_pivots(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
+    """Cruza los `paper_pivots` del cierre con su catálogo y los registra en el ledger (sin stake)."""
+    from bet_engine.ledger import llm_pivots, store
+
+    cierre_dir = args.cierre_json.expanduser().resolve().parent
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PAPER_PIVOTS_CATALOG_NOT_FOUND({catalog_path})")
+        return 1, ""
+    model_options = []
+    if row.get("model_json") and Path(row["model_json"]).is_file():
+        model_options = _read_json(Path(row["model_json"])).get("market_comparisons") or []
+    resolved, errors = llm_pivots.resolve_pivots(block["paper_pivots"], _read_json(catalog_path).get("entries") or [],
+                                                 model_options)
+    if errors:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(errors)}")
+        return 1, ""
+    db_path = args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(Path(__file__).resolve().parent)
+    counts = llm_pivots.record_pivots(
+        db_path, fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),
+        llm_decision=block["decision"], vetoed_selection_id=block["selection_id"], pivots=resolved,
+        response_path=str(response_path))
+    listed = "; ".join(f"{p['market_header_literal']} → {p['selection_literal']} @ {p['odd_at_pivot']}" for p in resolved)
+    return 0, f"\nPIVOTES_PAPER registrados (sin stake) {counts}: {listed}"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2232,7 +2546,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_phase1.add_argument("--timeout", type=int, default=30000)
     p_phase1.add_argument("--min-lead", type=int, default=PHASE1_INITIAL_LEAD_MINUTES,
                           help="Margen mínimo en minutos para el listado al terminar (45 por defecto)")
+    p_phase1.add_argument("--stop-after", choices=("filter", "bwin"), default=None,
+                          help="Pausar tras el filtro o tras Bwin y escribir el informe de revisión")
+    p_phase1.add_argument("--resume", action="store_true",
+                          help="Reanudar una corrida pausada (requiere --eval-dir)")
     p_phase1.set_defaults(func=cmd_phase1_run)
+
+    p_rev = sub.add_parser("phase1-review", parents=[common], help="Regenerar el informe de revisión (sin red)")
+    p_rev.add_argument("--stage", choices=("filter", "bwin"), required=True)
+    p_rev.set_defaults(func=cmd_phase1_review)
+
+    p_reg = sub.add_parser("registry-add", parents=[common], help="Clasificar una competición en REVIEW en el registro")
+    p_reg.add_argument("--league-id", type=int, required=True)
+    p_reg.add_argument("--tier", choices=("1", "2", "cup"), required=True)
+    p_reg.add_argument("--evidence", required=True)
+    p_reg.set_defaults(func=cmd_registry_add)
 
     p_second = sub.add_parser("phase1-list", help="Siguientes elecciones desde la corrida original, sin red")
     run_source = p_second.add_mutually_exclusive_group(required=True)
@@ -2278,6 +2606,15 @@ def build_parser() -> argparse.ArgumentParser:
                                help="Renovar las capturas que carezcan de verificación de Todo en el DOM")
             batch.add_argument("--export-gemini", action="store_true",
                                help="Crear un encargo y un inventario de cuotas para adjuntar a Gemini")
+            batch.add_argument("--deep-api-calls", type=int, default=None,
+                               help="Presupuesto de llamadas API-Football para la ficha profunda (~9 por partido sin "
+                                    "caché). Por defecto 12 por partido del lote; solo con --confirm-external; "
+                                    "0 = solo caché")
+            batch.add_argument("--dossier-history", type=int, default=20,
+                               help="Partidos previos por equipo en la ficha profunda (eventos, alineaciones, estadísticas)")
+            batch.add_argument("--skip-settle-scores", action="store_true",
+                               help="No pedir los marcadores finales pendientes del ledger (por defecto, con "
+                                    "--confirm-external, se piden para liquidar las opciones paper)")
         batch.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None)
 
     batch_research = sub.add_parser("hour-batch-research", help="Preparar investigación cualitativa por finalista del lote")
@@ -2293,6 +2630,16 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="Modo único: Gemini Deep Research acotado (focused) a las preguntas prioritarias")
     batch_research.add_argument("--fixture-id", type=int, action="append", default=[], help="Limitar a fixtures concretos; se puede repetir")
     batch_research.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
+                                confirm_external=False, refresh_todo=False)
+
+    batch_schedule = sub.add_parser("hour-batch-schedule",
+                                    help="Cuándo lanzar el refresh de cada partido de prefinalistas.json (Madrid)")
+    batch_schedule.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    batch_schedule.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
+    batch_schedule.add_argument("--hour", required=True, type=df.parse_hour, help="Hora inicial del paquete en Europe/Madrid")
+    batch_schedule.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+    batch_schedule.add_argument("--shortlist", required=True, type=Path, help="JSON de prefinalistas")
+    batch_schedule.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
                                 confirm_external=False, refresh_todo=False)
 
     batch_settle = sub.add_parser(
@@ -2389,7 +2736,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats-fetch", parents=[common], help="Recuperar historial API-Football y cobertura")
     p_stats.add_argument("--fixture-id", type=int, action="append", default=[])
     p_stats.add_argument("--history", type=int, default=20)
-    p_stats.add_argument("--details", type=int, default=8)
+    p_stats.add_argument("--details", type=int, default=20)
     p_stats.add_argument("--history-seasons", type=int, default=3)
     p_stats.add_argument("--mode", choices=("full", "quick", "adaptive"), default="full")
     p_stats.add_argument("--max-matches", type=int, default=0)
@@ -2441,6 +2788,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ccd.add_argument("--cierre-json", type=Path,
                        help="cierre.json del mismo refresh, para exigir selection_id ofrecido en el paquete")
     p_ccd.add_argument("--fixture-id", required=True, type=int)
+    p_ccd.add_argument("--db", type=Path, default=None,
+                       help="Ledger donde registrar los paper_pivots (por defecto outputs/ledger/ledger.sqlite)")
     p_ccd.set_defaults(func=cmd_check_cierre_decision)
 
     p_es = sub.add_parser("early-scout", parents=[common], help="EARLY_TACTICAL_SCOUT independiente sin cuotas (EXPERIMENTAL_SHADOW)")
@@ -3552,14 +3901,15 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
 
 
 def cmd_hour_batch(args):
-    from prematch_hour_batch import prepare, refresh, research, settle
+    from prematch_hour_batch import prepare, refresh, research, schedule, settle
 
     if args.hour.minute:
         raise StepError("HOUR_BATCH_REQUIRES_HH_00")
     if getattr(args, "refresh_todo", False) and not args.confirm_external:
         raise StepError("HOUR_BATCH_REFRESH_TODO_REQUIRES_CONFIRM_EXTERNAL")
     action = {"hour-batch-prepare": prepare, "hour-batch-refresh": refresh,
-              "hour-batch-research": research, "hour-batch-settle": settle}[args.command]
+              "hour-batch-research": research, "hour-batch-settle": settle,
+              "hour-batch-schedule": schedule}[args.command]
     return action(args, sys.modules[__name__])
 
 

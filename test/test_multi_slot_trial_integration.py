@@ -179,7 +179,7 @@ class TestMultiSlotTrialIntegration(unittest.TestCase):
                             "schema_version": "1.3-preselection",
                             "generated_at_utc": "2026-11-17T11:05:00+00:00",
                             "source_filter_sha256": trial.sha(in_path),
-                            "methodology": {"sample_history_cap": 20, "sample_details_cap": 8},
+                            "methodology": {"sample_history_cap": 20, "sample_details_cap": 20},
                             "counts": {"input_filter": len(batch_doc["fixtures"])},
                             "api_request_ledger": [],
                             "matches": batch_doc["fixtures"],
@@ -319,7 +319,7 @@ class TestMultiSlotTrialIntegration(unittest.TestCase):
                             "schema_version": "1.3-preselection",
                             "generated_at_utc": "2026-11-17T11:55:00+00:00",
                             "source_filter_sha256": trial.sha(in_path),
-                            "methodology": {"sample_history_cap": 20, "sample_details_cap": 8},
+                            "methodology": {"sample_history_cap": 20, "sample_details_cap": 20},
                             "counts": {"input_filter": len(batch_doc["fixtures"])},
                             "api_request_ledger": [],
                             "matches": batch_doc["fixtures"],
@@ -466,7 +466,7 @@ class TestMultiSlotTrialIntegration(unittest.TestCase):
                 "args.output_dir.mkdir(parents=True, exist_ok=True)\n"
                 "(args.output_dir / 'preselection.json').write_text(json.dumps({\n"
                 "  'schema_version':'1.3-preselection','generated_at_utc':'2026-11-17T11:55:00+00:00',\n"
-                "  'source_filter_sha256':sha,'methodology':{'sample_history_cap':20,'sample_details_cap':8},\n"
+                "  'source_filter_sha256':sha,'methodology':{'sample_history_cap':20,'sample_details_cap':20},\n"
                 "  'counts':{'input_filter':len(inp['fixtures'])},'api_request_ledger':[],'matches':inp['fixtures']\n"
                 "}))\n",
                 encoding="utf-8",

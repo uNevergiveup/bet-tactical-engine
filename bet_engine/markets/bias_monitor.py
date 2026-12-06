@@ -6,8 +6,10 @@ diferencia media `p_model_raw - p_market_fair` orientada hacia UNDER por familia
 avisa si supera el umbral dado explícitamente por la auditoría (no es una constante
 inventada por este módulo: la fija el propio hallazgo).
 
-No corrige el sesgo del modelo (eso requiere OK explícito sobre `distributions.py`,
-diagnóstico separado); solo lo detecta para no depender de un escaneo manual.
+No corrige el sesgo del modelo; solo lo detecta para no depender de un escaneo manual. La
+corrección vive en `distributions.py` (recalibración de la λ de goles, 2026-12-05, ver
+`tools/evaluate_goal_rate_recalibration.py`), que bajó el sesgo de GOALS_FT/GOALS_TEAM por
+debajo del umbral en la reproducción del lote de las 20:00 del 5-12.
 """
 
 from __future__ import annotations

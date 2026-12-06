@@ -1,0 +1,336 @@
+"""Pivotes del LLM en papel: mercados alternativos que el cierre prefiere al candidato del motor.
+
+Por qué existe (decisión del usuario, 2026-12-05): en Universitario–Sport Huancayo el cierre vetó
+el `Más de 3,5` del motor y leyó mejor `Menos de 2,5` / `Ambos marcan: No`, pero la regla de
+monotonía impide que el LLM elija una selección sin asignación del motor. Esa regla se mantiene:
+un pivote NUNCA lleva stake ni cambia la decisión. Solo se registra, con la cuota de ese momento,
+para medir con datos si los pivotes del LLM ganan dinero y baten a la cuota de cierre (CLV).
+
+Ciclo:
+1. El cierre declara `paper_pivots` en su bloque JSON y `check-cierre-decision` los registra aquí.
+2. `settle-paper` los liquida con el marcador final (misma lógica de grilla de goles) y calcula
+   el CLV frente a la última cuota capturada después del pivote.
+3. `ledger_cli.py pivots-report` resume n, acierto, ROI plano y CLV. Con >= `MIN_PIVOTS` liquidados
+   y ROI y CLV medio positivos marca `LISTO_PARA_REVISION`: habilitar un carril con stake es una
+   decisión humana posterior, nunca automática.
+
+Tabla aditiva `llm_pivots` (CREATE TABLE IF NOT EXISTS); no toca otras tablas.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from bet_engine.ledger import store
+
+MIN_PIVOTS = 50  # liquidados antes de plantearse un carril con stake
+MIN_CLV_N = 30  # pivotes con cuota posterior conocida para fiar el CLV medio
+# Ajuste del LLM sobre el candidato aunque decida NO_BET (auditoría del lote 2026-12-06 16:00): no es
+# una apuesta ni lleva stake; sirve para medir si el contexto del analista mejora al ancla del motor.
+KIND_ADJUSTMENT = "AJUSTE_LLM"
+MIN_ADJUSTMENTS = 50  # ajustes liquidados con pp distinto de 0 antes de sacar conclusiones
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS llm_pivots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fixture_id INTEGER NOT NULL,
+    refresh_id TEXT NOT NULL,
+    selection_id TEXT NOT NULL,
+    vetoed_selection_id TEXT,
+    llm_decision TEXT,
+    reason TEXT,
+    market_family TEXT,
+    canonical_key TEXT,
+    market_header_literal TEXT,
+    selection_literal TEXT,
+    settlement_status_contract TEXT,
+    odd_at_pivot REAL NOT NULL,
+    captured_at_utc TEXT,
+    kickoff_utc TEXT,
+    p_model REAL,
+    fair_odd_model REAL,
+    registered_at_utc TEXT NOT NULL,
+    odd_close REAL,
+    odd_close_utc TEXT,
+    clv_pct REAL,
+    result INTEGER,
+    settlement_status TEXT,
+    profit_units REAL,
+    final_hg INTEGER,
+    final_ag INTEGER,
+    settled_utc TEXT,
+    response_path TEXT,
+    kind TEXT NOT NULL DEFAULT 'PIVOT',
+    p_llm REAL,
+    p_anchor REAL,
+    anchor_source TEXT,
+    context_pp REAL,
+    UNIQUE(fixture_id, refresh_id, selection_id)
+);
+CREATE INDEX IF NOT EXISTS idx_llm_pivots_fixture ON llm_pivots(fixture_id);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def ensure_table(db_path: Path | str) -> None:
+    store.init_db(db_path)
+    with closing(store._connect(db_path)) as conn:
+        conn.executescript(_SCHEMA)
+        # Migración aditiva (2026-12-05): `kind` distingue pivotes en papel (PIVOT) de los picks
+        # propios del cierre (PICK_LLM); `p_llm` guarda la probabilidad que declaró el LLM.
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(llm_pivots)")}
+        if "kind" not in cols:
+            conn.execute("ALTER TABLE llm_pivots ADD COLUMN kind TEXT NOT NULL DEFAULT 'PIVOT'")
+        if "p_llm" not in cols:
+            conn.execute("ALTER TABLE llm_pivots ADD COLUMN p_llm REAL")
+        # Migración aditiva (2026-12-06): el PICK_LLM es ancla del motor + ajustes de contexto del
+        # LLM; guardar ambos permite medir si los ajustes mejoran o empeoran al ancla.
+        for col, sql_type in (("p_anchor", "REAL"), ("anchor_source", "TEXT"), ("context_pp", "REAL")):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE llm_pivots ADD COLUMN {col} {sql_type}")
+        conn.commit()
+
+
+def _table_exists(db_path: Path | str) -> bool:
+    if not Path(db_path).is_file():
+        return False
+    with closing(store._connect(db_path)) as conn:
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_pivots'").fetchone() is not None
+
+
+def resolve_pivots(pivots: list[dict[str, Any]], catalog_entries: list[dict[str, Any]],
+                   model_options: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """Cruza cada pivote con el catálogo de cierre (cuota y literales vigentes). Devuelve
+    (resueltos, errores). Un pivote fuera del catálogo o sin cuota válida es un error de formato."""
+    by_id = {e.get("selection_id"): e for e in catalog_entries if e.get("selection_id")}
+    by_key = {o.get("selection_key"): o for o in model_options or [] if o.get("selection_key")}
+    resolved, errors = [], []
+    for pivot in pivots:
+        entry = by_id.get(pivot["selection_id"])
+        if entry is None:
+            errors.append(f"PIVOT_NOT_IN_CATALOG({pivot['selection_id']})")
+            continue
+        try:
+            odd = float(entry.get("odd"))
+        except (TypeError, ValueError):
+            odd = 0.0
+        if odd <= 1.0:
+            errors.append(f"PIVOT_WITHOUT_VALID_ODD({pivot['selection_id']})")
+            continue
+        option = by_key.get(entry.get("canonical_key")) or {}
+        resolved.append({
+            "selection_id": pivot["selection_id"], "reason": pivot["reason"],
+            "market_family": entry.get("market_family"), "canonical_key": entry.get("canonical_key"),
+            "market_header_literal": entry.get("market_header_literal"),
+            "selection_literal": entry.get("selection_literal"),
+            "settlement_status_contract": entry.get("settlement_status"),
+            "odd_at_pivot": odd, "captured_at_utc": entry.get("captured_at_utc"),
+            "p_model": option.get("p_model"), "fair_odd_model": option.get("fair_odd"),
+        })
+    return resolved, errors
+
+
+def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kickoff_utc: str | None,
+                  llm_decision: str | None, vetoed_selection_id: str | None, pivots: list[dict[str, Any]],
+                  response_path: str | None = None, kind: str = "PIVOT") -> dict[str, int]:
+    """Registra pivotes ya resueltos. Idempotente por (fixture, refresh, selección): repetir
+    `check-cierre-decision` actualiza el motivo pero conserva la cuota del primer registro."""
+    ensure_table(db_path)
+    counters = {"inserted": 0, "updated": 0}
+    with closing(store._connect(db_path)) as conn:
+        for p in pivots:
+            existing = conn.execute(
+                "SELECT id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? AND selection_id = ?",
+                (int(fixture_id), str(refresh_id), p["selection_id"])).fetchone()
+            if existing:
+                conn.execute("UPDATE llm_pivots SET reason = ?, llm_decision = ?, response_path = ? WHERE id = ?",
+                             (p["reason"], llm_decision, response_path, existing["id"]))
+                # Repetir el check tras corregir los factores actualiza el ajuste; la cuota sigue siendo
+                # la del primer registro.
+                if p.get("context_pp") is not None:
+                    conn.execute("UPDATE llm_pivots SET p_llm = ?, p_anchor = ?, anchor_source = ?, context_pp = ?, "
+                                 "kind = ? WHERE id = ?",
+                                 (p.get("p_llm"), p.get("p_anchor"), p.get("anchor_source"), p["context_pp"], kind,
+                                  existing["id"]))
+                counters["updated"] += 1
+                continue
+            row = {"fixture_id": int(fixture_id), "refresh_id": str(refresh_id),
+                   "vetoed_selection_id": vetoed_selection_id, "llm_decision": llm_decision,
+                   "kickoff_utc": kickoff_utc, "registered_at_utc": _now(), "response_path": response_path,
+                   "kind": kind, "p_llm": p.get("p_llm"), "p_anchor": p.get("p_anchor"),
+                   "anchor_source": p.get("anchor_source"), "context_pp": p.get("context_pp"),
+                   **{k: p.get(k) for k in ("selection_id", "reason", "market_family", "canonical_key",
+                                             "market_header_literal", "selection_literal",
+                                             "settlement_status_contract", "odd_at_pivot", "captured_at_utc",
+                                             "p_model", "fair_odd_model")}}
+            conn.execute(f"INSERT INTO llm_pivots ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                         tuple(row.values()))
+            counters["inserted"] += 1
+        conn.commit()
+    return counters
+
+
+def pivots(db_path: Path | str, where_sql: str = "", params: tuple = ()) -> list[dict[str, Any]]:
+    """Solo lectura: [] si la tabla aún no existe (nadie registró pivotes)."""
+    if not _table_exists(db_path):
+        return []
+    sql = "SELECT * FROM llm_pivots" + (f" WHERE {where_sql}" if where_sql else "") + " ORDER BY kickoff_utc, id"
+    with closing(store._connect(db_path)) as conn:
+        return [dict(r) for r in conn.execute(sql, params)]
+
+
+def _close_odd(conn, row: dict[str, Any]) -> tuple[float | None, str | None]:
+    """Última cuota de la misma selección capturada DESPUÉS del pivote (≈ cuota de cierre)."""
+    if not row.get("captured_at_utc"):
+        return None, None
+    found = conn.execute(
+        """SELECT q.odd, s.captured_at_utc FROM bwin_quotes q
+           JOIN bwin_snapshots s ON s.txt_sha256 = q.snapshot_sha256 AND s.fixture_id = q.fixture_id
+           WHERE q.fixture_id = ? AND q.selection_id = ? AND s.captured_at_utc > ?
+             AND (? IS NULL OR s.captured_at_utc <= ?)
+           ORDER BY s.captured_at_utc DESC LIMIT 1""",
+        (row["fixture_id"], row["selection_id"], row["captured_at_utc"], row.get("kickoff_utc"),
+         row.get("kickoff_utc"))).fetchone()
+    return (float(found[0]), found[1]) if found and found[0] else (None, None)
+
+
+def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = None,
+                  min_hours_after_kickoff: int = 3, facts_lookup=None) -> dict[str, int]:
+    """Liquida pivotes pendientes con `score_lookup(fixture_id) -> {"hg", "ag"} | None` (marcadores
+    locales, sin red) y les añade el CLV. Misma liquidación que `settle-paper`: goles FT y, con
+    `facts_lookup(fixture_id, score) -> MatchFacts | None` (P7), córners y tarjetas FT y mitades.
+    Los NOT_SUPPORTED de esas familias se reintentan y solo se reescriben si ya tienen resultado."""
+    from datetime import timedelta
+
+    from bet_engine.markets.goal_grid_settlement import PUSH
+    from bet_engine.markets.stats_settlement import SUPPORTED_FAMILIES, settle_any
+
+    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0}
+    if not _table_exists(db_path):
+        return counters
+    now = datetime.fromisoformat((now_utc or _now()).replace("Z", "+00:00"))
+    pending = pivots(db_path, "settlement_status IS NULL")
+    retry = [r for r in pivots(db_path, "settlement_status = 'NOT_SUPPORTED'")
+             if str(r.get("market_family") or "").upper() in SUPPORTED_FAMILIES] if facts_lookup else []
+    retry_ids = {r["id"] for r in retry}
+    with closing(store._connect(db_path)) as conn:
+        for row in pending + retry:
+            try:
+                kickoff = datetime.fromisoformat(str(row.get("kickoff_utc")).replace("Z", "+00:00"))
+            except ValueError:
+                kickoff = None
+            if kickoff is None or now < kickoff + timedelta(hours=min_hours_after_kickoff):
+                counters["too_early"] += 1
+                continue
+            score = score_lookup(row["fixture_id"])
+            if score is None:
+                counters["sin_marcador"] += 1
+                continue
+            outcome = settle_any(row.get("market_family"), row.get("canonical_key"), hg=score["hg"], ag=score["ag"],
+                                 facts=facts_lookup(row["fixture_id"], score) if facts_lookup else None,
+                                 header=row.get("market_header_literal"), literal=row.get("selection_literal"))
+            if outcome is True:
+                result, status, profit = 1, "SETTLED", round(float(row["odd_at_pivot"]) - 1.0, 4)
+            elif outcome is False:
+                result, status, profit = 0, "SETTLED", -1.0
+            elif outcome == PUSH:
+                result, status, profit = None, "VOID", 0.0
+            else:
+                result, status, profit = None, "NOT_SUPPORTED", None
+                if row["id"] in retry_ids:
+                    counters["not_supported"] += 1
+                    continue
+            odd_close, odd_close_utc = _close_odd(conn, row)
+            clv = round(float(row["odd_at_pivot"]) / odd_close - 1.0, 4) if odd_close else None
+            conn.execute(
+                """UPDATE llm_pivots SET result = ?, settlement_status = ?, profit_units = ?, final_hg = ?,
+                   final_ag = ?, settled_utc = ?, odd_close = ?, odd_close_utc = ?, clv_pct = ? WHERE id = ?""",
+                (result, status, profit, score["hg"], score["ag"], now.isoformat(), odd_close, odd_close_utc,
+                 clv, row["id"]))
+            counters[{"SETTLED": "settled", "VOID": "void"}.get(status, "not_supported")] += 1
+        conn.commit()
+    return counters
+
+
+def pivots_report(db_path: Path | str, kind: str | None = None) -> dict[str, Any]:
+    """Resumen para decidir con datos si un carril de pivote merece stake. `kind` filtra PIVOT o
+    PICK_LLM (None: ambos juntos; los AJUSTE_LLM no son apuestas y nunca entran aquí, ver
+    `adjustment_report`). Las tablas antiguas sin `kind` cuentan como PIVOT."""
+    rows = [r for r in pivots(db_path)
+            if (r.get("kind") or "PIVOT") != KIND_ADJUSTMENT and (kind is None or (r.get("kind") or "PIVOT") == kind)]
+    settled = [r for r in rows if r.get("settlement_status") == "SETTLED"]
+    with_clv = [float(r["clv_pct"]) for r in rows if r.get("clv_pct") is not None]
+    n = len(settled)
+    wins = sum(1 for r in settled if r.get("result") == 1)
+    profit = round(sum(float(r["profit_units"] or 0.0) for r in settled), 4)
+    roi = round(profit / n, 4) if n else None
+    clv_mean = round(sum(with_clv) / len(with_clv), 4) if with_clv else None
+    beat_model = [r for r in settled if r.get("p_model") is not None]
+    if n < MIN_PIVOTS:
+        gate = f"ACUMULANDO ({n}/{MIN_PIVOTS} liquidados)"
+    elif len(with_clv) < MIN_CLV_N:
+        gate = f"ACUMULANDO_CLV ({len(with_clv)}/{MIN_CLV_N} con cuota de cierre)"
+    elif roi is not None and roi > 0 and clv_mean is not None and clv_mean > 0:
+        gate = "LISTO_PARA_REVISION (ROI y CLV positivos: decide tú si se habilita un carril con stake)"
+    else:
+        gate = "NO_HABILITAR (ROI o CLV no positivos)"
+    by_family: dict[str, dict[str, Any]] = {}
+    for r in settled:
+        fam = by_family.setdefault(r.get("market_family") or "DESCONOCIDA", {"n": 0, "wins": 0, "profit": 0.0})
+        fam["n"] += 1
+        fam["wins"] += 1 if r.get("result") == 1 else 0
+        fam["profit"] = round(fam["profit"] + float(r["profit_units"] or 0.0), 4)
+    return {
+        "registered": len(rows), "settled": n, "void": sum(1 for r in rows if r.get("settlement_status") == "VOID"),
+        "pending": sum(1 for r in rows if r.get("settlement_status") is None),
+        "hit_rate": round(wins / n, 4) if n else None,
+        "avg_odd": round(sum(float(r["odd_at_pivot"]) for r in settled) / n, 3) if n else None,
+        "profit_units_flat": profit, "roi_flat": roi,
+        "clv_n": len(with_clv), "clv_mean": clv_mean,
+        "pivots_with_model_p": len(beat_model),
+        "by_family": by_family, "gate": gate,
+    }
+
+
+def adjustment_report(db_path: Path | str) -> dict[str, Any]:
+    """¿Mejora el contexto del LLM al ancla del motor? Compara, sobre ajustes y PICK_LLM liquidados,
+    el Brier del ancla (`p_anchor`) con el del ancla ajustada (`p_llm`). Solo los ajustes con pp
+    distinto de 0 dicen algo: con pp 0 ambos Brier coinciden. Es la evidencia para decidir si el
+    umbral del PICK_LLM (`pp_para_pick_llm`) puede bajar o debe subir; nunca cambia nada solo."""
+    rows = [r for r in pivots(db_path)
+            if (r.get("kind") or "PIVOT") in (KIND_ADJUSTMENT, "PICK_LLM")
+            and r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)
+            and r.get("p_anchor") is not None and r.get("p_llm") is not None]
+    registered = [r for r in pivots(db_path) if (r.get("kind") or "PIVOT") == KIND_ADJUSTMENT]
+    moved = [r for r in rows if abs(float(r.get("context_pp") or 0.0)) > 1e-9]
+
+    def brier(key: str, sample: list[dict[str, Any]]) -> float | None:
+        if not sample:
+            return None
+        return round(sum((float(r[key]) - int(r["result"])) ** 2 for r in sample) / len(sample), 5)
+
+    # Acierto de dirección: el ajuste empujó hacia el lado que ocurrió.
+    right = sum(1 for r in moved if (float(r["context_pp"]) > 0) == (int(r["result"]) == 1))
+    b_anchor, b_llm = brier("p_anchor", moved), brier("p_llm", moved)
+    n = len(moved)
+    if n < MIN_ADJUSTMENTS:
+        gate = f"ACUMULANDO ({n}/{MIN_ADJUSTMENTS} ajustes liquidados con pp distinto de 0)"
+    elif b_llm is not None and b_anchor is not None and b_llm < b_anchor:
+        gate = "EL_CONTEXTO_MEJORA_AL_ANCLA (decide tú si se baja el umbral del PICK_LLM)"
+    else:
+        gate = "EL_CONTEXTO_NO_MEJORA_AL_ANCLA (no bajar el umbral del PICK_LLM)"
+    return {
+        "registered": len(registered),
+        "settled": len(rows), "settled_with_pp": n,
+        "mean_abs_pp": round(sum(abs(float(r["context_pp"])) for r in moved) / n, 2) if n else None,
+        "mean_pp": round(sum(float(r.get("context_pp") or 0.0) for r in rows) / len(rows), 2) if rows else None,
+        "direction_hit_rate": round(right / n, 4) if n else None,
+        "brier_anchor": b_anchor, "brier_adjusted": b_llm,
+        "gate": gate,
+    }

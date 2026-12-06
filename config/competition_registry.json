@@ -762,6 +762,566 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": "User-confirmed senior club cup; frozen API fixture 1650306 in 2026-12-02 discovery"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 187,
+      "country": "Algeria",
+      "names": [
+        "Ligue 2"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 666,
+      "country": "World",
+      "names": [
+        "Friendlies Women"
+      ],
+      "gender": "F",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 62,
+      "country": "France",
+      "names": [
+        "Ligue 2"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 591,
+      "country": "Trinidad-And-Tobago",
+      "names": [
+        "Pro League"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 186,
+      "country": "Algeria",
+      "names": [
+        "Ligue 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 745,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Hamburg"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 450,
+      "country": "Spain",
+      "names": [
+        "Tercera División RFEF - Group 12"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 219,
+      "country": "Austria",
+      "names": [
+        "2. Liga"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 147,
+      "country": "Belgium",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 120,
+      "country": "Denmark",
+      "names": [
+        "1. Division"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 45,
+      "country": "England",
+      "names": [
+        "FA Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 79,
+      "country": "Germany",
+      "names": [
+        "2. Bundesliga"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 749,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Bremen"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 751,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Niederrhein"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 542,
+      "country": "Iraq",
+      "names": [
+        "Iraqi League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 407,
+      "country": "Northern-Ireland",
+      "names": [
+        "Championship"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 406,
+      "country": "Oman",
+      "names": [
+        "Professional League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 106,
+      "country": "Poland",
+      "names": [
+        "Ekstraklasa"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 107,
+      "country": "Poland",
+      "names": [
+        "I Liga"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 405,
+      "country": "Rwanda",
+      "names": [
+        "National Soccer League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 110,
+      "country": "Wales",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 419,
+      "country": "Azerbaijan",
+      "names": [
+        "Premyer Liqa"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 486,
+      "country": "Belarus",
+      "names": [
+        "Coppa"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 149,
+      "country": "Belgium",
+      "names": [
+        "Second Amateur Division - VFV A"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 813,
+      "country": "Cameroon",
+      "names": [
+        "Elite Two"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 319,
+      "country": "Cyprus",
+      "names": [
+        "2. Division"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 40,
+      "country": "England",
+      "names": [
+        "Championship"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 43,
+      "country": "England",
+      "names": [
+        "National League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 69,
+      "country": "France",
+      "names": [
+        "National 2 - Group C"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 750,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Hessen"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 746,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Mittelrhein"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 755,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Nordost-Süd"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 390,
+      "country": "Lebanon",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 584,
+      "country": "Libya",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 92,
+      "country": "Netherlands",
+      "names": [
+        "Derde Divisie"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 441,
+      "country": "Spain",
+      "names": [
+        "Tercera División RFEF - Group 3"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 208,
+      "country": "Switzerland",
+      "names": [
+        "Challenge League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 333,
+      "country": "Ukraine",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 301,
+      "country": "United-Arab-Emirates",
+      "names": [
+        "Pro League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 12,
+      "country": "World",
+      "names": [
+        "CAF Champions League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: manual"
     }
   ]
 }

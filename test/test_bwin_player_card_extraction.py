@@ -160,3 +160,69 @@ class PlayerCardExtractionTests(unittest.TestCase):
         self.assertEqual(len(result["errors"]), 2)
         self.assertIn("inequívoca", result["errors"][0])
         self.assertEqual(result["empty"], ["Jugador - Total de tiros"])
+
+    def _extract_markup(self, markup):
+        with sync_playwright() as playwright:
+            options = {}
+            if not Path(playwright.chromium.executable_path).is_file():
+                cached = sorted((Path.home() / "Library/Caches/ms-playwright").glob(
+                    "chromium-*/chrome-mac-*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+                ))
+                if not cached:
+                    self.skipTest("Chromium local no disponible")
+                options["executable_path"] = str(cached[-1])
+            browser = playwright.chromium.launch(**options)
+            try:
+                page = browser.new_page(offline=True)
+                page.set_content("<ms-event-details-main>" + markup + "</ms-event-details-main>")
+                return page.evaluate("() => {" + JS_COMMON + JS_EXTRACT + "return extract(root);}")
+            finally:
+                browser.close()
+
+    @staticmethod
+    def _column_market(title, header_cells, body):
+        headers = "".join(f'<span class="option-group-custom-header"><div>{h}</div></span>' for h in header_cells)
+        return (
+            f'<ds-accordion><span slot="title">{title}</span><ms-score-market-option-group>'
+            '<div class="option-group-container score-market-container triple">'
+            f'<div class="option-group-header"><span></span>{headers}</div>{body}'
+            '</div></ms-score-market-option-group></ds-accordion>'
+        )
+
+    def test_yes_no_columns_without_pick_names_use_column_headers(self):
+        """Regresión Farul-FCSB 7921318: «X gana y ambos equipos marcan» con columnas Sí/No."""
+        body = ('<div class="attribute-key"></div>'
+                f'<ms-option class="option">{pick(price="5.25")}</ms-option>'
+                f'<ms-option class="option">{pick(price="1.13")}</ms-option>')
+        result = self._extract_markup(self._column_market("FC Farul Constanta gana y ambos equipos marcan",
+                                                          ["Sí", "No"], body))
+        self.assertEqual([(r["mercado"], r["seleccion"], r["cuota"]) for r in result["rows"]], [
+            ("FC Farul Constanta gana y ambos equipos marcan", "Sí", "5.25"),
+            ("FC Farul Constanta gana y ambos equipos marcan", "No", "1.13"),
+        ])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["empty"], [])
+
+    def test_column_headers_combine_with_row_labels(self):
+        body = ""
+        for label, yes, no in (("1", "3.10", "1.32"), ("2", "1.39", "2.75")):
+            body += (f'<div class="attribute-key">{label}</div>'
+                     f'<ms-option class="option">{pick(price=yes)}</ms-option>'
+                     f'<ms-option class="option">{pick(price=no)}</ms-option>')
+        result = self._extract_markup(self._column_market("Mercado con filas", ["Sí", "No"], body))
+        self.assertEqual([(r["seleccion"], r["cuota"]) for r in result["rows"]], [
+            ("1 · Sí", "3.10"), ("1 · No", "1.32"), ("2 · Sí", "1.39"), ("2 · No", "2.75"),
+        ])
+        self.assertEqual(result["errors"], [])
+
+    def test_priced_pick_without_any_name_is_kept_with_fallback_label_and_flagged(self):
+        markup = ('<ds-accordion><span slot="title">Mercado desconocido</span>'
+                  f'{pick(price="4.20")}{pick(price="1.90")}{pick(price="")}</ds-accordion>')
+        result = self._extract_markup(markup)
+        self.assertEqual([(r["seleccion"], r["cuota"]) for r in result["rows"]], [
+            ("Opción sin nombre #1", "4.20"), ("Opción sin nombre #2", "1.90"),
+        ])
+        self.assertEqual(len(result["errors"]), 2)
+        self.assertTrue(all("respaldo" in e for e in result["errors"]))
+        self.assertEqual(result["unavailable"], 1)  # sin precio: no hay cuota que conservar
+        self.assertEqual(result["empty"], [])

@@ -512,6 +512,10 @@ _NOW = datetime(2026, 12, 2, tzinfo=timezone.utc)
 _STRONG_LEAGUE = {"oos_n": 250, "ece": 0.03, "brier": 0.19, "baseline_brier": 0.22, "log_loss": 0.58,
                   "baseline_log_loss": 0.63, "brier_improvement_ci95_low": 0.01}
 
+_MARKET_EDGE = {"n_fixtures": 60, "n_pairs": 200, "brier_market": 0.170, "brier_model_raw": 0.165,
+                "brier_model_eff": 0.165, "gain_raw": 0.005, "gain_eff": 0.005,
+                "gain_raw_ci95": [0.001, 0.009], "gain_eff_ci95": [0.001, 0.009]}
+
 
 class TestCalibrationAccreditationLevels(unittest.TestCase):
     def _assess(self, root, art_dir, league_id=140, ctype="DOMESTIC_LEAGUE", cross=False):
@@ -526,13 +530,21 @@ class TestCalibrationAccreditationLevels(unittest.TestCase):
         self.assertEqual(ca.accredited_families(res), frozenset())
 
     def test_league_evidence_gives_accredited(self) -> None:
+        # P5 (2026-12-06): ACREDITADA exige además batir al precio de Bwin con IC 95 % > 0.
         with TemporaryDirectory() as tmp:
-            art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE})
+            art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE}, market_comparison=_MARKET_EDGE)
             res = self._assess(tmp, art)
         self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_ACCREDITED)
         self.assertEqual(res["GOALS_FT"]["calibration_status"], "CALIBRATED_OUT_OF_SAMPLE")
         self.assertEqual(len(res["GOALS_FT"]["artifact_sha256"]), 64)
         self.assertEqual(ca.accredited_families(res), frozenset({"GOALS_FT"}))
+
+    def test_league_evidence_without_market_edge_is_limited(self) -> None:
+        with TemporaryDirectory() as tmp:
+            art = _artifact(tmp, by_league={"140": _STRONG_LEAGUE})
+            res = self._assess(tmp, art)
+        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_LIMITED)
+        self.assertIn("VENTAJA_VS_MERCADO_NO_PROBADA", res["GOALS_FT"]["reason"])
 
     def test_uncovered_league_is_limited(self) -> None:
         # Caso Bolivia (liga 344): agregado aceptable pero liga sin evidencia propia.
@@ -595,8 +607,17 @@ class TestCalibrationAccreditationLevels(unittest.TestCase):
         self.assertTrue(path.is_file(), "ejecuta tools/generate_calibration_artifact.py")
         res = ca.assess_accreditations(league_id=140, competition_type="DOMESTIC_LEAGUE",
                                        now_utc=datetime.now(timezone.utc))
-        self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_LIMITED)
-        self.assertEqual(res["GOALS_FT"]["reason"], "LEAGUE_NOT_COVERED")
+        # El backtest por sí solo da LIMITADA; desde P5 (2026-12-06) el contraste con el mercado
+        # del propio artefacto puede bajarla a NO_ACREDITADA si el modelo no bate a la cuota.
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(ca._level_from_metrics(doc, 140)[:2], (ca.LEVEL_LIMITED, "LEAGUE_NOT_COVERED"))
+        from bet_engine.markets.market_benchmark import verdict
+        if verdict(doc.get("market_comparison"))[0] == "SIN_VENTAJA":
+            self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_NONE)
+            self.assertTrue(res["GOALS_FT"]["reason"].startswith("SIN_VENTAJA_VS_MERCADO"))
+        else:
+            self.assertEqual(res["GOALS_FT"]["level"], ca.LEVEL_LIMITED)
+            self.assertEqual(res["GOALS_FT"]["reason"], "LEAGUE_NOT_COVERED")
         self.assertEqual(ca.accredited_families(res), frozenset())
 
 
