@@ -167,3 +167,60 @@ def verdict(block: dict[str, Any] | None) -> tuple[str, str]:
     if ci[0] is not None and float(ci[0]) > 0:
         return "VENTAJA_SIGNIFICATIVA", detail
     return "VENTAJA_NO_SIGNIFICATIVA", detail
+
+
+def market_comparison_partition(db_path: Path | str, family: str) -> dict[str, Any]:
+    """Contraste multiclase (P8) para mercados derivados de goles cuyas selecciones forman una
+    partición (exactamente una gana): Brier sumado sobre las opciones del mismo encabezado, modelo
+    frente al precio sin margen del propio mercado (apertura). Solo grupos completos y liquidados."""
+    from bet_engine.markets import goal_derived, half_stats_markets, minute_derived
+
+    module = (minute_derived if family in minute_derived.FAMILIES
+              else half_stats_markets if family in half_stats_markets.FAMILIES else None)
+    group_of = module.group_id if module else goal_derived._group_id
+    complete = module.is_complete_group if module else goal_derived._is_partition
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT fixture_id, market_header_literal, canonical_key, odd_open, p_model_raw, p_model_eff, result, "
+            "kickoff_utc FROM observations WHERE market_family = ? AND result IN (0, 1) AND odd_open > 1.0 "
+            "AND p_model_eff IS NOT NULL", (family,)).fetchall()
+    groups: dict[tuple, list] = {}
+    for r in rows:
+        groups.setdefault((r["fixture_id"], r["market_header_literal"], group_of(r["canonical_key"] or "")),
+                          []).append(r)
+    scored = []
+    for (fid, _, gid), members in groups.items():
+        keys = [m["canonical_key"] for m in members]
+        if gid is None or len(keys) < 2 or sum(int(m["result"]) for m in members) != 1 \
+                or not complete(keys):
+            continue
+        inv = [1.0 / float(m["odd_open"]) for m in members]
+        tot = sum(inv)
+        raw_tot = sum(float(m["p_model_raw"] if m["p_model_raw"] is not None else m["p_model_eff"]) for m in members)
+        eff_tot = sum(float(m["p_model_eff"]) for m in members)
+        b = {"market": 0.0, "raw": 0.0, "eff": 0.0}
+        for m, q in zip(members, inv):
+            y = int(m["result"])
+            p_raw = float(m["p_model_raw"] if m["p_model_raw"] is not None else m["p_model_eff"])
+            b["market"] += (q / tot - y) ** 2
+            b["raw"] += (p_raw / raw_tot - y) ** 2 if raw_tot > 0 else 1.0
+            b["eff"] += (float(m["p_model_eff"]) / eff_tot - y) ** 2 if eff_tot > 0 else 1.0
+        scored.append({"fixture_id": fid, **b})
+    fixtures = sorted({s["fixture_id"] for s in scored})
+    out: dict[str, Any] = {"schema_version": SCHEMA_VERSION + "+partition", "family": family,
+                           "generated_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+                           "source": "particiones liquidadas; mercado = apertura sin margen del propio encabezado",
+                           "n_pairs": len(scored), "n_fixtures": len(fixtures),
+                           "min_fixtures_for_verdict": MIN_FIXTURES_FOR_VERDICT}
+    if not scored:
+        return out
+    out["brier_market"] = round(sum(s["market"] for s in scored) / len(scored), 6)
+    for variant in ("raw", "eff"):
+        out[f"brier_model_{variant}"] = round(sum(s[variant] for s in scored) / len(scored), 6)
+        per_fixture = [(sum(s["market"] - s[variant] for s in scored if s["fixture_id"] == f),
+                        sum(1 for s in scored if s["fixture_id"] == f)) for f in fixtures]
+        out[f"gain_{variant}"] = round(out["brier_market"] - out[f"brier_model_{variant}"], 6)
+        out[f"gain_{variant}_ci95"] = list(_bootstrap_ci(per_fixture))
+    return out

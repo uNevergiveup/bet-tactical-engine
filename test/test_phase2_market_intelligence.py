@@ -154,7 +154,8 @@ Más de 4,5 : 2.00
             corners_ft = [e for e in cat["entries"] if e["canonical_key"] == "over_9_5_corners"]
             self.assertEqual(corners_ft[0]["commercial_coverage"], "OFFERED_AND_MODELED")
             corners_h1 = [e for e in cat["entries"] if e["canonical_key"] == "h1_over_4_5_corners"]
-            self.assertEqual(corners_h1[0]["commercial_coverage"], "OFFERED_NOT_MODELED")
+            # P8 fase 3 (2026-12-06): los córners por mitad ya se modelan con el reparto por equipo.
+            self.assertEqual(corners_h1[0]["commercial_coverage"], "OFFERED_AND_MODELED")
 
     def test_all_markets_catalog_distinguishes_joint_and_inclusive_thresholds(self):
         with tempfile.TemporaryDirectory() as td:

@@ -111,6 +111,19 @@ class PickLlmCheckCommandTest(TestCase):
         self.assertIn("PICK_LLM_SIN_VENTAJA", out)
         self.assertEqual(llm_pivots.pivots(self.db), [])
 
+    def test_pick_llm_needs_own_context_even_if_anchor_already_has_edge(self):
+        # Revisión del lote 2026-12-06 22:00: el empuje +DATOS deja el ancla con EV >= +3 % por sí sola.
+        rich = {"filas": [{"selection_id": "BTTSNO", "ancla": {"p": 0.62, "fuente": "MERCADO_SIN_MARGEN+DATOS"}}]}
+        (self.refresh / "1575555" / "numeros_motor.json").write_text(json.dumps(rich), encoding="utf-8")
+        priced = [{"factor": "baja ya publicada", "pp": 4.0, "evidence": "rueda de prensa", "en_precio": True}]
+        for block in (_pick(pps=(1.0,)), _pick(pps=(0.0,)), _pick(pps=None, context_factors=priced)):
+            rc, out = self._run(block)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("PICK_LLM_SIN_CONTEXTO_PROPIO", out)
+        self.assertEqual(llm_pivots.pivots(self.db), [])
+        rc, out = self._run(_pick(pps=(2.0,)))
+        self.assertEqual(rc, 0, out)
+
     def test_pick_llm_with_anchor_below_floor_is_rejected(self):
         low = {"filas": [{"selection_id": "BTTSNO", "ancla": {"p": 0.15, "fuente": "MERCADO_SIN_MARGEN"}}]}
         (self.refresh / "1575555" / "numeros_motor.json").write_text(json.dumps(low), encoding="utf-8")
@@ -260,6 +273,13 @@ class EngineNumbersTest(TestCase):
         self.assertEqual(anchor_for(0.47, 0.389, "NO_ACREDITADA", sample_n=16), (0.4214, "MERCADO_SIN_MARGEN+DATOS"))
         # El empuje de los datos nunca pasa de ±6 pp.
         self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40), (0.46, "MERCADO_SIN_MARGEN+DATOS"))
+        # Familias de resultado: sin empuje de datos (revisión del lote 2026-12-06 22:00).
+        self.assertEqual(anchor_for(0.35, 0.177, "NO_ACREDITADA", sample_n=20, family="DNB"),
+                         (0.177, "MERCADO_SIN_MARGEN"))
+        self.assertEqual(anchor_for(0.33, None, "NO_ACREDITADA", price_p=0.25, sample_n=20, family="HT_OR_FT"),
+                         (0.25, "PRECIO_SIN_MARGEN_MAX_2VIAS"))
+        self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40, family="GOALS_TEAM"),
+                         (0.46, "MERCADO_SIN_MARGEN+DATOS"))
         # Calibrada: la p con la que decide la política (acercada al mercado), no la cruda.
         self.assertEqual(anchor_for(0.587, 0.497, "LIMITADA", p_engine=0.542), (0.542, "MODELO"))
         self.assertEqual(anchor_for(0.47, 0.389, "LIMITADA"), (0.47, "MODELO"))
@@ -283,7 +303,8 @@ class EngineNumbersTest(TestCase):
         row = numbers["filas"][0]
         # Antes el ancla era 0,5872 (+8,6 % de EV aparente) aunque el motor decidía con 0,5422 (+0,3 %).
         self.assertEqual(row["ancla"], {"p": 0.5422, "fuente": "MODELO"})
-        self.assertEqual(row["pp_para_pick_llm"], 1.5)
+        self.assertEqual(row["pp_hasta_ev_minimo"], 1.5)
+        self.assertEqual(row["pp_para_pick_llm"], 2.0)  # nunca menos del contexto mínimo
 
     def test_build_marks_candidates_and_points_needed(self):
         from bet_engine.context.engine_numbers import build_engine_numbers, candidate_summary_lines
@@ -303,7 +324,8 @@ class EngineNumbersTest(TestCase):
         # Columbus más de 1,5: n=16 da peso 0,4 a los datos -> 0,3892 + 0,4 x (0,4705 - 0,3892).
         self.assertEqual(row["ancla"], {"p": 0.4217, "fuente": "MERCADO_SIN_MARGEN+DATOS"})
         self.assertFalse(row["puede_tener_stake_motor"])
-        self.assertEqual(row["pp_para_pick_llm"], 1.3)  # 1,03 / 2,37 = 0,4346 -> +1,3 pp sobre 0,4217
+        self.assertEqual(row["pp_hasta_ev_minimo"], 1.3)  # 1,03 / 2,37 = 0,4346 -> +1,3 pp sobre 0,4217
+        self.assertEqual(row["pp_para_pick_llm"], 2.0)  # pero un PICK_LLM pide al menos +2 pp de contexto
         self.assertIn("stake del motor posible: NO", candidate_summary_lines(numbers)[0])
 
     def test_player_prop_gets_conservative_price_anchor_and_engine_reference(self):

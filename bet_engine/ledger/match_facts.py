@@ -64,6 +64,33 @@ def team_stats_from_detail(fx: dict) -> dict[str, dict[str, int | None]] | None:
     return out if set(out) == {"home", "away"} else None
 
 
+def goal_timeline(fx: dict) -> list[list[Any]] | None:
+    """[[lado, elapsed, extra], ...] de los goles en 90' (P8 fase 2), o None si no hay eventos.
+
+    Sin penaltis fallados ni prórroga. Si el número de goles por equipo no coincide con el marcador
+    a 90' (`score.fulltime`), None: la línea no es fiable."""
+    events = fx.get("events")
+    if not isinstance(events, list):
+        return None
+    teams = fx.get("teams") or {}
+    ids = {(teams.get(s) or {}).get("id"): s for s in ("home", "away")}
+    out = []
+    for ev in events:
+        if ev.get("type") != "Goal" or ev.get("detail") == "Missed Penalty":
+            continue
+        t = ev.get("time") or {}
+        elapsed, extra = t.get("elapsed"), t.get("extra")
+        side = ids.get((ev.get("team") or {}).get("id"))
+        if not isinstance(elapsed, int) or side is None:
+            return None
+        if elapsed > 90:
+            continue
+        out.append([side, elapsed, extra if isinstance(extra, int) else None])
+    ft = (fx.get("score") or {}).get("fulltime") or {}
+    counts = [sum(1 for g in out if g[0] == s) for s in ("home", "away")]
+    return out if counts == [ft.get("home"), ft.get("away")] else None
+
+
 def detail_summary(fx: dict) -> dict[str, Any] | None:
     """Resumen liquidable de una respuesta de fixtures (o None si el partido no terminó)."""
     fixture = fx.get("fixture") or {}
@@ -77,7 +104,7 @@ def detail_summary(fx: dict) -> dict[str, Any] | None:
     return {"fixture_id": fixture.get("id"), "status": status, "fulltime": list(ft),
             "halftime": list(ht) if ht else None,
             "team_ids": {s: (teams.get(s) or {}).get("id") for s in ("home", "away")},
-            "team_stats": team_stats_from_detail(fx)}
+            "team_stats": team_stats_from_detail(fx), "goals": goal_timeline(fx)}
 
 
 def scan_cache(outputs_root: Path, fixture_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
@@ -101,9 +128,9 @@ def scan_cache(outputs_root: Path, fixture_ids: Iterable[int]) -> dict[int, dict
             if summary is None:
                 continue
             prev = found.get(fid)
-            # Preferir la respuesta con estadísticas; entre iguales, la más reciente.
-            rank = (summary["team_stats"] is not None, fetched)
-            if prev is None or rank > (prev[1]["team_stats"] is not None, prev[0]):
+            # Preferir la respuesta con estadísticas y línea de goles; entre iguales, la más reciente.
+            rank = (summary["team_stats"] is not None, summary["goals"] is not None, fetched)
+            if prev is None or rank > (prev[1]["team_stats"] is not None, prev[1].get("goals") is not None, prev[0]):
                 found[fid] = (fetched, summary)
     return {fid: summary for fid, (_, summary) in found.items()}
 
@@ -152,9 +179,26 @@ def bwin_team_names(observations: Iterable[dict]) -> dict[str, str]:
     return names
 
 
+def half_from_rows(rows: dict[int, dict[int, dict]] | None, team_ids: dict[str, Any]
+                   ) -> tuple[dict[int, tuple[int, int]] | None, dict[int, tuple[int, int, int, int]] | None]:
+    """(córners por mitad, tarjetas por mitad) desde `half_stats.half_rows` de un partido."""
+    hid, aid = team_ids.get("home"), team_ids.get("away")
+    if not rows or hid not in rows or aid not in rows:
+        return None, None
+    h, a = rows[hid], rows[aid]
+    corners = cards = None
+    if all(h[n]["corners_ok"] and a[n]["corners_ok"] for n in (1, 2)):
+        corners = {n: (int(h[n]["corner_kicks"]), int(a[n]["corner_kicks"])) for n in (1, 2)}
+    if all(h[n]["cards_ok"] and a[n]["cards_ok"] for n in (1, 2)):
+        cards = {n: (int(h[n]["yellow_cards"]), int(h[n]["red_cards"]),
+                     int(a[n]["yellow_cards"]), int(a[n]["red_cards"])) for n in (1, 2)}
+    return corners, cards
+
+
 def build_facts(score: dict[str, int], summary: dict[str, Any] | None, *,
                 team_names: dict[str, str] | None = None,
-                ledger_stats: dict[str, dict[str, int | None]] | None = None) -> MatchFacts | None:
+                ledger_stats: dict[str, dict[str, int | None]] | None = None,
+                half_rows: dict[int, dict[int, dict]] | None = None) -> MatchFacts | None:
     """Junta marcador final y resumen; None si la fuente contradice el marcador usado."""
     if summary is None:
         return None
@@ -168,10 +212,14 @@ def build_facts(score: dict[str, int], summary: dict[str, Any] | None, *,
         return _int_pair(stats["home"].get(field), stats["away"].get(field))
 
     ht = summary.get("halftime")
+    goals = summary.get("goals")
+    half_corners, half_cards = half_from_rows(half_rows, summary.get("team_ids") or {})
     return MatchFacts(hg=score["hg"], ag=score["ag"], status=summary.get("status"),
                       ht=tuple(ht) if ht else None, corners=pair("corners"), yellows=pair("yellow"),
                       reds=pair("red") or ((0, 0) if pair("yellow") else None),
-                      team_names=dict(team_names or {}))
+                      team_names=dict(team_names or {}),
+                      goals=tuple((g[0], int(g[1]), g[2]) for g in goals) if isinstance(goals, list) else None,
+                      half_corners=half_corners, half_cards=half_cards)
 
 
 class FactsLookup:
@@ -185,7 +233,15 @@ class FactsLookup:
         ids = {int(f) for f in fixture_ids}
         self.summaries = self._from_final_scores(ids)
         missing = ids - set(self.summaries)
-        self.summaries.update(scan_cache(self.outputs_root, missing))
+        # Resúmenes de final_scores anteriores a P8 fase 2 no traen la línea de goles: se completa
+        # desde la caché si el marcador coincide.
+        no_goals = {f for f, s in self.summaries.items() if "goals" not in s}
+        cached = scan_cache(self.outputs_root, missing | no_goals)
+        for fid in no_goals:
+            extra = cached.pop(fid, None)
+            if extra and extra.get("fulltime") == self.summaries[fid].get("fulltime"):
+                self.summaries[fid] = {**self.summaries[fid], "goals": extra.get("goals")}
+        self.summaries.update({f: s for f, s in cached.items() if f in missing})
 
     def _from_final_scores(self, ids: set[int]) -> dict[int, dict[str, Any]]:
         out = {}
@@ -207,5 +263,8 @@ class FactsLookup:
         ledger_stats = None
         if summary is not None and summary.get("team_stats") is None:
             ledger_stats = _stats_from_ledger(self.db_path, int(fixture_id), summary.get("team_ids") or {})
+        from bet_engine.ledger.half_stats import half_rows
+
+        rows = half_rows(self.db_path, [int(fixture_id)]).get(int(fixture_id))
         return build_facts(score, summary, team_names=bwin_team_names(self.observations.get(int(fixture_id), [])),
-                           ledger_stats=ledger_stats)
+                           ledger_stats=ledger_stats, half_rows=rows)

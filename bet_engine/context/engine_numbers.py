@@ -15,7 +15,7 @@ Regla del ancla (decisión del usuario, 2026-12-06: que las estadísticas cuente
 - familia sin calibrar: el precio sin margen (mercado de dos vías o, si no hay apuesta contraria,
   la cuota menos el mayor margen de dos vías del partido) movido hacia los datos de API-Football
   con un peso que crece con la muestra (0 % con n < 10, hasta 50 % con n >= 20) y un
-  desplazamiento máximo de ±6 pp. Antes el ancla era el precio puro y las estadísticas no
+  desplazamiento máximo de ±6 pp; en familias de resultado (`RESULT_FAMILIES`) no hay empuje. Antes el ancla era el precio puro y las estadísticas no
   contaban: todo salía NO BET por construcción.
 """
 
@@ -44,6 +44,23 @@ DATA_FULL_WEIGHT_N = 20
 DATA_MAX_WEIGHT = 0.5
 DATA_MAX_SHIFT = 0.06
 
+# Familias de resultado sin empuje de datos (revisión del lote 2026-12-06 22:00, decisión del
+# usuario). La media de API-Football no ajusta por la fuerza del rival ni por la sede, y en el
+# resultado eso es casi toda la información: en el ledger (1.701 selecciones liquidadas, 53
+# partidos) el Brier empeora de forma monótona con el peso de los datos (precio 0,1443, mitad
+# 0,1452, actual 0,1463; en 1X2/DC/DNB 0,2011 frente a 0,2043). Su ancla es el precio sin margen.
+# Las derivadas que dependen de quién gana (descanso/final, margen, gana sin recibir...) siguen la
+# misma regla por extensión. El resto de familias (goles, córners, tarjetas) no empeora y conserva
+# el empuje.
+RESULT_FAMILIES = frozenset({
+    "1X2", "1X2_H1", "1X2_H2", "DNB", "DNB_H1", "DNB_H2", "DOUBLE_CHANCE", "DOUBLE_CHANCE_H1",
+    "DOUBLE_CHANCE_H2", "EUROPEAN_HANDICAP_1X2", "HANDICAP_1_2", "RESULT_AND_GOALS", "RESULT_AND_BTTS",
+    "RESULT_AND_MULTIGOAL", "H1_RESULT_AND_TOTAL", "DOUBLE_CHANCE_AND_BTTS", "DOUBLE_CHANCE_AND_MULTIGOAL",
+    "DOUBLE_CHANCE_AND_TOTAL", "BTTS_AND_ANY_WIN", "HT_FT", "HT_OR_FT", "HT_LEAD_NOT_WIN", "WIN_EITHER_HALF",
+    "WIN_BOTH_HALVES", "WIN_TO_NIL", "WINNING_MARGIN", "WIN_BY_EXACTLY", "TEAM_EXCLUDED", "COMEBACK_WIN",
+    "ANY_COMEBACK", "RESULT_AT_MINUTE", "MATCH_FLOW",
+})
+
 # Límites del ajuste de contexto (CLAUDE.md §2, PICK_LLM). Un factor es un hecho de entrenador
 # (baja, sistema, incentivo, descanso, clima, árbitro) que el precio puede no recoger.
 MAX_FACTORS = 5
@@ -55,6 +72,13 @@ PICK_LLM_MIN_EV = 0.03
 # en una cuota 91 (ancla ~1 %) bastarían +0,1 pp para "ganar", y eso no es una lectura de
 # entrenador sino ruido. Por debajo del suelo la fila sigue visible pero no admite PICK_LLM.
 MIN_ANCHOR_FOR_PICK_LLM = 0.20
+# Contexto mínimo del PICK_LLM (revisión del lote 2026-12-06 22:00). El empuje de datos de una
+# familia sin calibrar puede dejar el ancla ya con EV >= +3 % (Independiente DNB @5.25: mercado
+# 17,7 %, ancla 23,7 %) y el PICK_LLM pasaba sin ningún hecho de entrenador. En el ledger, esas
+# selecciones con EV >= +3 % solo por el ancla acertaron 16 de 90 (ROI -40 %, 63 partidos) y los
+# empujes >= 3 pp empeoran el Brier frente al precio sin margen. El PICK_LLM es la lectura del
+# analista: exige al menos este total de pp que no estén en el precio, aunque el ancla ya llegue.
+MIN_CONTEXT_PP_FOR_PICK_LLM = 2.0
 
 
 def data_weight(sample_n: float | None) -> float:
@@ -76,6 +100,7 @@ def blend_with_data(price_p: float, p_model: float | None, sample_n: float | Non
 def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_level: str | None, *,
                p_engine: float | None = None, sample_n: float | None = None,
                price_p: float | None = None, price_source: str = ANCHOR_PRICE_MAX_2WAY,
+               family: str | None = None,
                ) -> tuple[float | None, str | None]:
     """(probabilidad, fuente) de partida para el ajuste de contexto.
 
@@ -93,6 +118,8 @@ def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_l
         base, source = float(price_p), price_source
     else:
         return None, None
+    if str(family or "").upper() in RESULT_FAMILIES:
+        sample_n = None  # familia de resultado: sin empuje de datos (ver RESULT_FAMILIES)
     p, weight = blend_with_data(base, p_model, sample_n)
     return p, (source + ANCHOR_BLEND_SUFFIX if weight > 0 else source)
 
@@ -220,7 +247,8 @@ def build_engine_numbers(
             p_model, p_fair, level,
             p_engine=_num((qd or {}).get("p_model")) if (qd or {}).get("p_model_raw") is not None else None,
             sample_n=_sample_gate(option, qd),
-            price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None)
+            price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None,
+            family=entry.get("market_family"))
         blocking = list((qd or {}).get("blocking_reasons") or [])
         rows.append({
             "selection_id": sid,
@@ -242,6 +270,7 @@ def build_engine_numbers(
             "ancla": {"p": anchor, "fuente": source},
             "ev_ancla": round(anchor * odd - 1.0, 4) if anchor is not None else None,
             "pp_para_pick_llm": _pp_needed(anchor, odd),
+            "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
         })
     rows.extend(_prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decisions,
                            prop_estimates or {}))
@@ -254,14 +283,17 @@ def build_engine_numbers(
             f"Familia calibrada ({'/'.join(sorted(CALIBRATED_LEVELS))}): ancla = p con la que decide el motor "
             "(ya acercada al mercado). Sin calibrar: precio sin margen (mercado de dos vías; si no hay apuesta "
             "contraria, la cuota menos el mayor margen de dos vías del partido) movido hacia los datos de "
-            f"API-Football con peso {DATA_MAX_WEIGHT:.0%} x min(1, n/{DATA_FULL_WEIGHT_N}) (0 si n < {DATA_MIN_N}) "
+            "API-Football (salvo familias de resultado: 1X2, DNB, doble oportunidad y derivadas, donde el ancla "
+            f"es el precio sin margen) con peso {DATA_MAX_WEIGHT:.0%} x min(1, n/{DATA_FULL_WEIGHT_N}) (0 si n < {DATA_MIN_N}) "
             f"y empuje máximo ±{DATA_MAX_SHIFT * 100:g} pp; la fuente acaba en '{ANCHOR_BLEND_SUFFIX}' cuando "
             "los datos pesan. Props: PICK_LLM solo con titular confirmado (solo se listan candidatos o "
             f"con ancla >= {MIN_ANCHOR_FOR_PICK_LLM:.0%}). Sin PICK_LLM si el ancla es menor de "
             f"{MIN_ANCHOR_FOR_PICK_LLM:.0%}. El analista no calcula probabilidades: ajusta el ancla con "
             f"context_factors (cada uno ±{MAX_FACTOR_PP:g} pp, total ±{MAX_TOTAL_PP:g} pp). "
-            f"PICK_LLM exige ancla + ajustes con EV >= +{PICK_LLM_MIN_EV:.0%}; "
-            "`pp_para_pick_llm` dice cuántos puntos de contexto hacen falta."),
+            f"PICK_LLM exige ancla + ajustes con EV >= +{PICK_LLM_MIN_EV:.0%} y al menos "
+            f"{MIN_CONTEXT_PP_FOR_PICK_LLM:+g} pp de contexto fuera de precio aunque el ancla ya llegue; "
+            "`pp_para_pick_llm` dice cuántos puntos de contexto hacen falta y `pp_hasta_ev_minimo` el hueco "
+            "del ancla sola (negativo si ya llega)."),
         "filas": rows,
     }
 
@@ -273,11 +305,18 @@ def _sample_gate(option: dict[str, Any], qd: dict[str, Any] | None) -> float | N
     return min(values) if values else None
 
 
-def _pp_needed(anchor: float | None, odd: float) -> float | None:
-    """Puntos de contexto que faltan para EV >= PICK_LLM_MIN_EV; None si no admite PICK_LLM."""
+def _pp_gap(anchor: float | None, odd: float) -> float | None:
+    """Puntos que separan el ancla de EV >= PICK_LLM_MIN_EV (negativo si el ancla ya llega)."""
     if anchor is None or anchor < MIN_ANCHOR_FOR_PICK_LLM:
         return None
     return round(((1.0 + PICK_LLM_MIN_EV) / odd - anchor) * 100.0, 1)
+
+
+def _pp_needed(anchor: float | None, odd: float) -> float | None:
+    """Puntos de contexto que pide un PICK_LLM: el hueco hasta EV >= +3 % y nunca menos de
+    MIN_CONTEXT_PP_FOR_PICK_LLM; None si no admite PICK_LLM."""
+    gap = _pp_gap(anchor, odd)
+    return None if gap is None else max(gap, MIN_CONTEXT_PP_FOR_PICK_LLM)
 
 
 def _prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decisions, prop_estimates):
@@ -321,6 +360,7 @@ def _prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decis
             "ancla": {"p": anchor, "fuente": source},
             "ev_ancla": round(anchor * odd - 1.0, 4) if anchor is not None else None,
             "pp_para_pick_llm": _pp_needed(anchor, odd),
+            "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
         })
     return rows
 
@@ -404,7 +444,8 @@ def preselection_numbers(options: list[dict[str, Any]]) -> dict[str, dict[str, A
                 p_raw, p_fair, level,
                 p_engine=_num(qp.get("p_model")) if qp.get("p_model_raw") is not None else None,
                 sample_n=_sample_gate({}, qp),
-                price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None)
+                price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None,
+                family=opt.get("market_family"))
             stake_possible = str(level or "") in CALIBRATED_LEVELS
         if anchor is None:
             continue
@@ -412,6 +453,7 @@ def preselection_numbers(options: list[dict[str, Any]]) -> dict[str, dict[str, A
             "ancla": anchor, "fuente": source,
             "ev_ancla": round(anchor * odd - 1.0, 4),
             "pp_para_pick_llm": _pp_needed(anchor, odd),
+            "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
             "puede_tener_stake_motor": stake_possible,
             "stake_motor_autorizado": bool(qp.get("bet_authorized")),
         }

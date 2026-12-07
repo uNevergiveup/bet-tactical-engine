@@ -20,6 +20,10 @@ FINAL_CAPTURE_MIN_LEAD = 30
 CONFIRMED_XI_MIN_LEAD = 5
 LINEUP_CHECK_LEAD = 75
 DEEP_API_CALLS_PER_FIXTURE = 12  # ficha profunda: ~9 llamadas sin caché + margen
+# P8 fase 3 (2026-12-06, presupuesto aprobado por el usuario): estadísticas por mitad del historial
+# de los dos equipos (~13–20 llamadas por partido sin caché) y de los partidos ya jugados del ledger.
+HALF_STATS_CALLS_PER_FIXTURE = 20
+HALF_STATS_SETTLE_CALLS = 10
 SCREEN_PRICE_AGE = 180
 FINAL_PRICE_AGE = 20
 # PROVISIONAL (auditoría 2026-12-02, hallazgo 5): tolerancia para considerar iguales dos kickoffs
@@ -704,6 +708,40 @@ def _analysis_interest(row):
             "note": "Orden de interés para analizar, no probabilidad de acierto ni autorización de stake."}
 
 
+def _fetch_half_stats(root, args, history_ids, n_members, output) -> None:
+    """Estadísticas por mitad (P8 fase 3): primero los partidos jugados del ledger con mercados de
+    mitad (para liquidar), después el historial de los equipos del lote (para el reparto por equipo).
+    Nunca aborta prepare."""
+    if not args.confirm_external:
+        return
+    requested = getattr(args, "half_stats_calls", None)
+    budget = (HALF_STATS_CALLS_PER_FIXTURE * n_members + HALF_STATS_SETTLE_CALLS if requested is None
+              else max(0, int(requested)))
+    if budget <= 0:
+        return
+    try:
+        from datetime import datetime, timezone
+
+        from bet_engine.acquisition.deep_api import api_client
+        from bet_engine.ledger import half_stats, store
+        from tools.fetch_half_stats import ledger_targets
+
+        db_path = store.default_db_path(root)
+        half_stats.ingest_cache(root / "outputs", db_path)
+        have = half_stats.have_fixtures(db_path)
+        played, _ = ledger_targets(db_path, datetime.now(timezone.utc))
+        queue = played[:HALF_STATS_SETTLE_CALLS] + [f for f in sorted(history_ids) if f not in have and f not in played]
+        if not queue:
+            return
+        with api_client(root, confirm_external=True, max_calls=budget,
+                        journal_path=output / "api_estadisticas_mitad.jsonl") as client:
+            res = half_stats.fetch_half_stats(client, queue, db_path)
+        print(f"  [mitades] {res['llamadas_nuevas']} llamadas · con mitades {len(res['con_mitades'])} · "
+              f"sin mitades {len(res['sin_mitades'])} · errores {len(res['errores'])} (presupuesto {budget})")
+    except Exception as exc:  # noqa: BLE001 - nunca aborta prepare
+        print(f"  [WARN] estadísticas por mitad no descargadas: {exc}")
+
+
 def _fetch_pending_final_scores(root, client):
     """Marcadores finales de partidos ya jugados con observaciones del ledger sin liquidar
     (lotes de 20 por llamada). Sin esto el ledger nunca mide si el sistema acierta."""
@@ -785,8 +823,9 @@ def _attach_preselection_numbers(row):
 def _preselection_reach_lines(results, per_fixture=5):
     """Encargo, Fase 2: qué puede llegar a apuesta en el cierre y las opciones más cercanas a un
     PICK_LLM por partido. Sin esto se elegían prefinalistas que pedían 5-6 pp y acababan en NO_BET."""
-    from bet_engine.context.engine_numbers import (ANCHOR_BLEND_SUFFIX, PRESELECTION_LIST_MIN_ANCHOR,
-                                                   PRESELECTION_MAX_PP, preselection_reach)
+    from bet_engine.context.engine_numbers import (ANCHOR_BLEND_SUFFIX, MIN_CONTEXT_PP_FOR_PICK_LLM,
+                                                   PRESELECTION_LIST_MIN_ANCHOR, PRESELECTION_MAX_PP,
+                                                   preselection_reach)
 
     lines = [
         "### Alcance en el cierre (`numeros_preseleccion` en cada opción de lote.json)",
@@ -799,9 +838,10 @@ def _preselection_reach_lines(results, per_fixture=5):
         "queda a tiro, no lo elijas: un NO_BET seguro no merece research ni cierre. `hour-batch-research` y "
         "`hour-batch-refresh` avisan de los prefinalistas fuera de alcance.",
         f"La lista solo muestra anclas >= {PRESELECTION_LIST_MIN_ANCHOR:.0%}: con cuotas altas bastan pocos pp en "
-        "términos absolutos, pero un hecho de entrenador no mueve una cola con esa precisión. Si faltan 0 pp o "
-        "menos con una fuente `+DATOS`, la ventaja sale solo del empuje de datos de una familia sin calibrar: "
-        "no está probada y necesita una tesis futbolística propia igual que las demás.",
+        "términos absolutos, pero un hecho de entrenador no mueve una cola con esa precisión. Un PICK_LLM pide siempre "
+        f"al menos {MIN_CONTEXT_PP_FOR_PICK_LLM:+.1f} pp de contexto fuera de precio, aunque el ancla ya llegue a EV "
+        ">= +3 % (`pp_hasta_ev_minimo` <= 0): con una fuente `+DATOS` esa ventaja sale solo del empuje de datos de "
+        "una familia sin calibrar, que en el ledger no mejora al precio sin margen.",
     ]
     for row in results:
         if row.get("status") != "REVISABLE":
@@ -815,7 +855,9 @@ def _preselection_reach_lines(results, per_fixture=5):
                 continue
             if (nums.get("ancla") or 0.0) < PRESELECTION_LIST_MIN_ANCHOR and not nums.get("stake_motor_autorizado"):
                 continue
-            ranked.append((not nums.get("stake_motor_autorizado"), nums.get("pp_para_pick_llm") or 0.0, option, nums))
+            gap = nums.get("pp_hasta_ev_minimo")
+            ranked.append((not nums.get("stake_motor_autorizado"),
+                           gap if gap is not None else (nums.get("pp_para_pick_llm") or 0.0), option, nums))
         ranked.sort(key=lambda t: (t[0], t[1]))
         if not ranked:
             lines.append(f"- {row['fixture_id']} {row['home']} – {row['away']}: ninguna opción con PICK_LLM posible "
@@ -1179,6 +1221,8 @@ def prepare(args, steps):
     results = []
     from bet_engine.acquisition.deep_api import api_client
 
+    # P8 fase 3: antes de valorar, estadísticas por mitad del historial (córners/tarjetas por mitad).
+    _fetch_half_stats(root, args, historical_ids, len(members), output)
     requested_calls = getattr(args, "deep_api_calls", None)
     # Sin valor explícito, el presupuesto escala con el lote (~9 llamadas por ficha sin caché): con
     # un tope fijo de 40, un lote de 13 partidos dejaba sin ficha a los últimos (2026-12-05).
@@ -2937,8 +2981,10 @@ def refresh(args, steps):
             "descanso, árbitro, clima; cada uno entre -5 y +5 puntos porcentuales, suma entre -10 y +10, con su fuente "
             "en `evidence`). Ajusta en la dirección que diga el contexto, también hacia abajo. Usa "
             "`\"decision\": \"PICK_LLM\"` con el `selection_id` de `catalogo_cierre.json` y `\"stake_pct\": 0.0` "
-            "solo si la suma alcanza los puntos que pide `pp_para_pick_llm` (EV >= +3 %). `check-cierre-decision "
-            "--cierre-json` calcula p = ancla + ajustes, rechaza el PICK_LLM sin ancla, sin esa ventaja o de un jugador "
+            "solo si la suma alcanza los puntos que pide `pp_para_pick_llm` (EV >= +3 % y nunca menos de +2 pp fuera de "
+            "precio, aunque el ancla ya llegue sola). `check-cierre-decision "
+            "--cierre-json` calcula p = ancla + ajustes, rechaza el PICK_LLM sin ancla, sin esa ventaja, sin contexto "
+            "propio o de un jugador "
             "no titular, y lo registra en el ledger a unidad fija (el importe lo decide el usuario) para medir acierto, "
             "ROI, CLV y si tus ajustes mejoran al ancla.",
             "- **`context_factors` siempre, también en NO_BET y SOLO_CANDIDATO_EXPLORATORIO** (con el `selection_id` "

@@ -18,6 +18,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from bet_engine.markets import goal_derived, half_stats_markets, minute_derived
 from bet_engine.orchestration.shadow_pipeline import _expand_team_keys, _match_team_key
 from .market_equivalence import canonicalize_selection_key
 
@@ -238,6 +239,12 @@ def is_default_modeled_key(canonical_key: str | None, market_family: str) -> boo
         "RESULT_AND_GOALS",
     }:
         return not canonical_key.endswith("_draw")
+    if market_family in goal_derived.FAMILIES:
+        return goal_derived.family_of(canonical_key) == market_family
+    if market_family in minute_derived.FAMILIES:
+        return minute_derived.family_of(canonical_key) == market_family
+    if market_family in half_stats_markets.FAMILIES:
+        return half_stats_markets.family_of(canonical_key) == market_family
     if market_family == "ON_TARGET_COLLECTIVE":
         return bool(_DYNAMIC_COUNT_KEY_RE.fullmatch(canonical_key)) and not canonical_key.startswith(("h1_", "h2_"))
     return False
@@ -483,9 +490,24 @@ def extract_bwin_catalog(
                 away_name=away_name,
             )
 
+            # P8 fase 2: los mercados por minutos son contratos del partido a 90' (el tramo va en la
+            # clave md_*); el filtro de "entre el"/"mm:ss" de arriba no aplica a los que se reconocen.
+            sel_scope = "FT" if fam in minute_derived.FAMILIES else t_scope
+            # P8 fase 3: "Equipo con más córners" (FT/mitad) y "Más tarjetas" tenían familia pero no
+            # clave; se les da `hs_*` para poder modelarlas y quitar el margen con su mercado.
+            if ckey is None and fam in ("CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2", "CARDS_MOST"):
+                def _side_of_sel(text: str) -> str | None:
+                    hh, aa = _match_team_key(text, home_keys), _match_team_key(text, away_keys)
+                    return "home" if hh and not aa else "away" if aa and not hh else None
+
+                ckey = half_stats_markets.most_key(fam, sel_lit, _side_of_sel)
+            if fam in ("CORNERS_RANGE_HALF", "CORNERS_ODD_EVEN_HALF") and ckey:
+                sel_scope = "H1" if "_h1_" in ckey else "H2"
+            elif fam == "CORNERS_HALF_MOST":
+                sel_scope = "FT"
             if odd_dec is None:
                 comm_cov = "PRICE_UNAVAILABLE"
-            elif t_scope == "UNKNOWN":
+            elif sel_scope == "UNKNOWN":
                 comm_cov = "MAPPING_UNRESOLVED"
             elif fam == "UNMAPPED_COMMERCIAL_MARKET":
                 comm_cov = "MAPPING_UNRESOLVED"
@@ -507,7 +529,7 @@ def extract_bwin_catalog(
                     direction=direction,
                     line=line_str,
                     odd=str(odd_dec) if odd_dec is not None else None,
-                    temporal_scope=t_scope,
+                    temporal_scope=sel_scope,
                     target_scope=tgt_scope,
                     target_entity=tgt_ent,
                     captured_at_utc=captured_at_utc,
@@ -933,6 +955,24 @@ def _classify_selection(
     if m_low.startswith("1er equipo en marcar"):
         fam = f"FIRST_TO_SCORE_{t_scope}" if t_scope != "FT" else "FIRST_TO_SCORE"
         return fam, None, None, None, "MATCH", None, True, "VERIFIED_STANDARD", "OK"
+
+    # P8 fase 1 (2026-12-06): mercados que solo dependen del marcador final y del descanso.
+    # Misma tabla de contratos que el modelo y la liquidación (goal_derived).
+    def _side_of(text: str) -> str | None:
+        home_hit, away_hit = _match_team_key(text, home_keys), _match_team_key(text, away_keys)
+        return "home" if home_hit and not away_hit else "away" if away_hit and not home_hit else None
+
+    derived = goal_derived.classify(header_lit, sel_lit, _side_of)
+    if derived:
+        return derived[0], derived[1], None, None, "MATCH", None, True, "VERIFIED_STANDARD", "GOAL_GRID_DERIVED"
+    # P8 fase 3: córners por mitad (half_stats_markets), con estadísticas por mitad de API-Football.
+    derived = half_stats_markets.classify(header_lit, sel_lit, _side_of)
+    if derived:
+        return derived[0], derived[1], None, None, "MATCH", None, True, "VERIFIED_STANDARD", "HALF_STATS_DERIVED"
+    # P8 fase 2: minutos y desarrollo (minute_derived), liquidados con la línea de goles.
+    derived = minute_derived.classify(header_lit, sel_lit, _side_of)
+    if derived:
+        return derived[0], derived[1], None, None, "MATCH", None, True, "VERIFIED_STANDARD", "GOAL_TIMELINE_DERIVED"
 
     if any(m_low.startswith(p) for p in ("resultado del partido y ", "resultado (1x2) y ", "ambos equipos marcan y ", "descanso/final", "descanso o final", "gana ambas partes")):
         return "COMBO_OR_HTFT", None, None, None, "MATCH", None, True, "VERIFIED_STANDARD", "OK"

@@ -131,6 +131,8 @@ def parse_bwin_odds_txt(
         return {}
     from motor_probabilistico import parse_odds
 
+    from bet_engine.markets import goal_derived, half_stats_markets, minute_derived
+
     parsed = parse_odds(Path(bwin_txt_path))
     quotes: dict[str, set[float]] = {}
 
@@ -140,6 +142,10 @@ def parse_bwin_odds_txt(
 
     home_keys = _expand_team_keys(home_name, home_aliases, gender=gender)
     away_keys = _expand_team_keys(away_name, away_aliases, gender=gender)
+
+    def _side_of(text: str) -> str | None:
+        home_hit, away_hit = _match_team_key(text, home_keys), _match_team_key(text, away_keys)
+        return "home" if home_hit and not away_hit else "away" if away_hit and not home_hit else None
 
     for block in parsed.get("markets", []):
         base, sep, period = str(block.get("market") or "").strip().lower().partition("|")
@@ -154,6 +160,19 @@ def parse_bwin_odds_txt(
                 base = base[: m_dash_per.start()].strip()
         mname = f"{base} | {period}" if period else base
         sels = block.get("selections") or []
+
+        # P8 fase 1: mercados derivados de goles (claves gd_*), con la misma tabla que el catálogo.
+        for s in sels:
+            derived = (goal_derived.classify(str(block.get("market") or ""), str(s.get("selection") or ""), _side_of)
+                       or minute_derived.classify(str(block.get("market") or ""), str(s.get("selection") or ""),
+                                                  _side_of)
+                       or half_stats_markets.classify(str(block.get("market") or ""), str(s.get("selection") or ""),
+                                                      _side_of))
+            if derived:
+                try:
+                    record(derived[1], float(s["odd"]))
+                except (KeyError, TypeError, ValueError):
+                    pass
 
         # Excluir props individuales de jugador, goleadores, especiales/combinadas y 2ª mitad
         if mname.startswith(("jugador", "goleadores", "crack bwin", "crea tu")):
@@ -392,6 +411,8 @@ def audit_bwin_catalog_txt(
             "parsed_unmodelled_selections": list(unmodelled_parsed_items or ()),
         }
     from motor_probabilistico import parse_odds
+
+    from bet_engine.markets import goal_derived
 
     parsed = parse_odds(Path(bwin_txt_path))
     markets = parsed.get("markets", [])

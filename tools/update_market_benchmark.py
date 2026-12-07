@@ -52,8 +52,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     db = args.db or store.default_db_path(ROOT)
     if args.all_families:
+        from bet_engine.markets.goal_derived import PARTITION_FAMILIES as GD_PARTITIONS
+        from bet_engine.markets.minute_derived import PARTITION_FAMILIES as MD_PARTITIONS
+        from bet_engine.markets.half_stats_markets import FAMILIES as HS_FAMILIES, HALF_OU_FAMILIES
+
+        HS_PARTITIONS = HS_FAMILIES - HALF_OU_FAMILIES
+        from bet_engine.markets.market_benchmark import market_comparison_partition
+
         for family in families_with_model(db):
-            block = market_comparison(db, family)
+            block = (market_comparison_partition(db, family) if family in GD_PARTITIONS | MD_PARTITIONS | HS_PARTITIONS
+                     else market_comparison(db, family))
             state, detail = verdict(block)
             print(f"[familia] {family}: pares={block['n_pairs']} · {state} · {detail}")
     for path in sorted(args.artifact_dir.glob("*.json")):

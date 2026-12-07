@@ -129,15 +129,17 @@ class HourBatchTests(TestCase):
             encoding="utf-8",
         )
         names = {"home_name": "Brentford", "away_name": "Everton"}
-        expected = {"home_over_0_5_goals": 1.22, "away_over_0_5_goals": 1.35, "h1_home_over_0_5_goals": 2.05}
+        # P8 fase 2: los tramos tienen su propia clave md_* y nunca pisan la de 90'.
+        expected = {"home_over_0_5_goals": 1.22, "away_over_0_5_goals": 1.35, "h1_home_over_0_5_goals": 2.05,
+                    "md_win_team_h_15_30_over_0_5": 4.6, "md_win_team_a_0_15_over_0_5": 5.75}
         self.assertEqual(parse_bwin_odds_txt(path, **names), expected)
         catalog = batch.extract_bwin_catalog(path, **names)
         prices, conflicts = batch._verified_catalog_prices(catalog["entries"])
         self.assertEqual(prices, {**expected, "h2_home_over_4_5_corners": 4.2})
         self.assertFalse(conflicts)
         intervals = [row for row in catalog["entries"] if "entre el" in row["market_header_literal"]]
-        self.assertEqual(len(intervals), 2)
-        self.assertTrue(all(row["contract_id"] is None for row in intervals))
+        self.assertEqual(sorted(row["contract_id"] for row in intervals),
+                         ["md_win_team_a_0_15_over_0_5", "md_win_team_h_15_30_over_0_5"])
 
     def test_research_uses_gemini_focused_deep_research_and_preserves_existing_response(self):
         directory, shortlist = self.initial_shortlist()

@@ -142,6 +142,14 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     _register_group(("h1_btts_yes", "h1_btts_no"))
     _register_group(("dnb_home", "dnb_away"))
     _register_group(("h1_dnb_home", "h1_dnb_away"))
+    # P8 fase 1: mercados derivados de goles cuyas selecciones forman una partición exacta
+    # (comprobada enumerando marcadores): margen del propio mercado.
+    from .goal_derived import partition_groups
+    from .half_stats_markets import partition_groups as half_partition_groups
+    from .minute_derived import partition_groups as minute_partition_groups
+
+    for group in partition_groups(clean) + minute_partition_groups(clean) + half_partition_groups(clean):
+        _register_group(group)
     # Doble oportunidad: las 3 selecciones son una cobertura redundante (suma de
     # probabilidades reales ~= 2, no una partición que sume 1), así que el devig divide
     # por la masa de probabilidad del grupo en lugar de asumir Σ(1/odd) ~= 1.

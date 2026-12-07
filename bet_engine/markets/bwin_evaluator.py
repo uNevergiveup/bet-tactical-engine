@@ -430,6 +430,7 @@ class BwinMarketEvaluator:
         lineup_independent_keys: frozenset[str] = frozenset(),
         calibration_accredited_families: set[str] | frozenset[str] = frozenset(),
         allow_central_ev_authorization: bool = False,
+        half_stats_db: Any = "DEFAULT",
     ) -> list[EvaluatedMarketOption]:
         if lineups_confirmed_complete is None or lineup_status is None:
             le = getattr(bundle, "target_lineup_evaluation", None) or {}
@@ -1039,6 +1040,142 @@ class BwinMarketEvaluator:
                             s_n=sample_h1,
                             eff_w=eff_h1,
                         )
+
+        # 5a) P8 fase 1: mercados derivados de goles (claves gd_*, bet_engine/markets/goal_derived.py).
+        # Lo que solo depende del final usa la grilla FT; lo que depende de las mitades usa 1.ª × 2.ª
+        # parte independientes, con λ(2.ª) = λ(FT) − λ(1.ª) por equipo (mínimo 0,05).
+        from math import exp, factorial
+
+        from . import goal_derived
+
+        def _poisson_grid(lh: float, la: float, n: int = 8) -> list[list[float]]:
+            ph = [exp(-lh) * lh ** k / factorial(k) for k in range(n + 1)]
+            pa = [exp(-la) * la ** k / factorial(k) for k in range(n + 1)]
+            return [[ph[i] * pa[j] for j in range(n + 1)] for i in range(n + 1)]
+
+        gd_h1_fam = model.families.get("GOALS_H1")
+        gd_h1_center = gd_h1_grids = None
+        gd_h2_center = None
+        if gd_h1_fam is not None:
+            gd_h1_center, gd_h1_grids = build_h1_dixon_coles_grids(gd_h1_fam)
+            gd_h2_center = _poisson_grid(max(0.05, goals_ft.lambda_home - gd_h1_fam.lambda_home),
+                                         max(0.05, goals_ft.lambda_away - gd_h1_fam.lambda_away))
+        for gd_key in sorted(k for k in odds if k.startswith("gd_")):
+            gd_fam = goal_derived.family_of(gd_key)
+            halves = goal_derived.needs_halves(gd_key)
+            variants = ([(gd_h1_center, g) for g in (gd_h1_grids or [])] if halves else [(None, g) for g in (ft_grids or [])])
+            center = goal_derived.probability(gd_key, ft_center, gd_h1_center, gd_h2_center)
+            if gd_fam is None or center is None:
+                continue
+            p_win, p_push = center
+            others = []
+            for _, g in variants[1:]:
+                r = (goal_derived.probability(gd_key, ft_center, g, gd_h2_center) if halves
+                     else goal_derived.probability(gd_key, g, None, None))
+                if r is not None:
+                    others.append(r)
+            denom = max(1e-6, 1.0 - p_push)
+            p_cond = max(0.0005, min(0.999, p_win / denom))
+            conds = [w / max(1e-6, 1.0 - pu) for w, pu in others] or [p_cond]
+            _append_quoted_derived(
+                fam=gd_fam, skey=gd_key, p_mod=round(p_cond, 4),
+                p_lo=round(max(0.0005, min(p_cond, min(conds))), 4),
+                p_hi=round(min(0.999, max(p_cond, max(conds))), 4),
+                settlement="GOAL_GRID_DERIVED_HALVES" if halves else "GOAL_GRID_DERIVED_REGULATION_TIME",
+                s_n=sample_ft, eff_w=eff_ft,
+                push_p=p_push, win_uncond=p_win if p_push > 0 else None,
+            )
+
+        # 5a') P8 fase 2: minutos y desarrollo (claves md_*, bet_engine/markets/minute_derived.py).
+        # λ de cada equipo por parte (las del motor) repartidas en tramos de 15' con el reparto medio
+        # de la caché; banda: las mismas λ escaladas por la banda de GOALS_FT de cada equipo.
+        from . import minute_derived
+
+        md_keys = sorted(k for k in odds if k.startswith("md_"))
+        if md_keys and gd_h1_fam is not None:
+            lh1, la1 = gd_h1_fam.lambda_home, gd_h1_fam.lambda_away
+            lh2 = max(0.05, goals_ft.lambda_home - lh1)
+            la2 = max(0.05, goals_ft.lambda_away - la1)
+
+            def _ratio(low_high: float | None, center: float) -> float:
+                return (low_high / center) if low_high and center > 0 else 1.0
+
+            rh = (_ratio(goals_ft.lambda_home_low, goals_ft.lambda_home), 1.0,
+                  _ratio(goals_ft.lambda_home_high, goals_ft.lambda_home))
+            ra = (_ratio(goals_ft.lambda_away_low, goals_ft.lambda_away), 1.0,
+                  _ratio(goals_ft.lambda_away_high, goals_ft.lambda_away))
+            md_center = minute_derived.bin_rates(lh1, la1, lh2, la2)
+            md_variants = [minute_derived.bin_rates(lh1 * fh, la1 * fa, lh2 * fh, la2 * fa)
+                           for fh in rh for fa in ra if (fh, fa) != (1.0, 1.0)]
+            for md_key in md_keys:
+                md_fam = minute_derived.family_of(md_key)
+                p_c = minute_derived.probability(md_key, md_center)
+                if md_fam is None or p_c is None:
+                    continue
+                others = [minute_derived.probability(md_key, v) for v in md_variants]
+                p_c = max(0.0005, min(0.999, p_c))
+                vals = [p_c] + [max(0.0005, min(0.999, o)) for o in others if o is not None]
+                _append_quoted_derived(
+                    fam=md_fam, skey=md_key, p_mod=round(p_c, 4),
+                    p_lo=round(min(vals), 4), p_hi=round(max(vals), 4),
+                    settlement="GOAL_TIMELINE_DERIVED", s_n=sample_ft, eff_w=eff_ft,
+                    push_p=0.0, win_uncond=None,
+                )
+
+        # 5a'') P8 fase 3: córners y tarjetas por mitad y "equipo con más córners/tarjetas"
+        # (bet_engine/markets/half_stats_markets.py). Distribución a 90' del motor repartida entre
+        # mitades con la fracción de 1.ª parte de cada equipo (bet_engine/modeling/half_split.py).
+        from . import half_stats_markets as hsm
+        from bet_engine.modeling.distributions import _pmf_with_disp
+
+        hs_keys = sorted(k for k in odds if hsm.family_of(k) is not None)
+        if hs_keys:
+            from bet_engine.modeling import half_split
+
+            profile = half_split.half_profile(
+                bundle, half_split.DEFAULT_DB if half_stats_db == "DEFAULT" else half_stats_db)
+
+            def _inputs(fam_name: str, metric: str, lam_h: str, lam_a: str, share_shift: float) -> Any:
+                fam_est = model.families.get(fam_name)
+                prof = profile.get(metric)
+                if fam_est is None or prof is None:
+                    return None
+                lh = getattr(fam_est, lam_h) if lam_h != "lambda_home" else fam_est.lambda_home
+                la = getattr(fam_est, lam_a) if lam_a != "lambda_away" else fam_est.lambda_away
+                lh = lh if lh is not None else fam_est.lambda_home
+                la = la if la is not None else fam_est.lambda_away
+                if lam_h == "lambda_home" and lam_a == "lambda_away":
+                    ph, pa = list(fam_est.pmf_home), list(fam_est.pmf_away)
+                else:
+                    ph = _pmf_with_disp(lh, fam_est.dispersion_home, 30)
+                    pa = _pmf_with_disp(la, fam_est.dispersion_away, 30)
+                sh = min(0.95, max(0.05, prof["share_home"] + share_shift * prof["sd_home"]))
+                sa = min(0.95, max(0.05, prof["share_away"] + share_shift * prof["sd_away"]))
+                return hsm.HalfInputs(tuple(ph), tuple(pa), sh, sa)
+
+            variants = [("lambda_home", "lambda_away", 0.0)] + [
+                (h, a, sh) for h in ("lambda_home_low", "lambda_home_high")
+                for a in ("lambda_away_low", "lambda_away_high") for sh in (-1.0, 1.0)]
+            built = [(_inputs("CORNERS", "corners", h, a, sh), _inputs("CARDS", "cards", h, a, sh))
+                     for h, a, sh in variants]
+            for hs_key in hs_keys:
+                hs_fam = hsm.family_of(hs_key)
+                vals = [hsm.probability(hs_key, c, k) for c, k in built]
+                if vals[0] is None:
+                    continue
+                win, push = vals[0]
+                conds = [w / max(1e-6, 1.0 - pu) for w, pu in (v for v in vals if v is not None)]
+                p_cond = max(0.0005, min(0.999, conds[0]))
+                metric = "cards" if hs_fam in ("CARDS_MOST", "CARDS_H1_MATCH", "CARDS_H2_MATCH") else "corners"
+                fam_est = model.families.get("CARDS" if metric == "cards" else "CORNERS")
+                _append_quoted_derived(
+                    fam=hs_fam, skey=hs_key, p_mod=round(p_cond, 4),
+                    p_lo=round(max(0.0005, min(conds)), 4), p_hi=round(min(0.999, max(conds)), 4),
+                    settlement="HALF_STATS_DERIVED",
+                    s_n=min(fam_est.home_sample_n, fam_est.away_sample_n) if fam_est else 0,
+                    eff_w=_effective_n_for_family(fam_est, "total") if fam_est else None,
+                    push_p=push, win_uncond=win if push > 0 else None,
+                )
 
         # 5b) Trazabilidad explícita de selecciones parseadas en odds_map sin modelo válido (sin silencios)
         evaluated_keys = {o.selection_key for o in out}

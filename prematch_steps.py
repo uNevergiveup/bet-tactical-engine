@@ -2407,7 +2407,8 @@ def _register_llm_pick(args: argparse.Namespace, row: dict, block: dict, respons
     ajusta con `context_factors`; aquí se calcula p = ancla + ajustes, se exige EV >= +3 % y
     titularidad si es prop, y se registra en el ledger a unidad fija (`llm_pivots`, kind = PICK_LLM)
     para medir acierto, ROI, CLV y si los ajustes de contexto mejoran al ancla."""
-    from bet_engine.context.engine_numbers import MIN_ANCHOR_FOR_PICK_LLM, PICK_LLM_MIN_EV, adjusted_probability
+    from bet_engine.context.engine_numbers import (MIN_ANCHOR_FOR_PICK_LLM, MIN_CONTEXT_PP_FOR_PICK_LLM,
+                                                   PICK_LLM_MIN_EV, adjusted_probability)
     from bet_engine.ledger import llm_pivots
 
     catalog_path = _cierre_catalog_path(args, row)
@@ -2433,6 +2434,12 @@ def _register_llm_pick(args: argparse.Namespace, row: dict, block: dict, respons
     if anchor["p"] < MIN_ANCHOR_FOR_PICK_LLM:
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_ANCLA_BAJO_SUELO("
               f"ancla={anchor['p']}<{MIN_ANCHOR_FOR_PICK_LLM})")
+        return 1, ""
+    if block["context_pp_total"] < MIN_CONTEXT_PP_FOR_PICK_LLM:
+        # El PICK_LLM es la lectura del analista: el empuje de datos del ancla no basta por sí solo.
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_SIN_CONTEXTO_PROPIO("
+              f"ajuste={block['context_pp_total']:+g}pp<{MIN_CONTEXT_PP_FOR_PICK_LLM:+g}pp fuera de precio,"
+              f"ancla={anchor['p']}[{anchor.get('fuente')}])")
         return 1, ""
     p_adjusted = adjusted_probability(anchor["p"], block["context_factors"])
     ev = round(p_adjusted * pick["odd_at_pivot"] - 1.0, 4)
@@ -2610,6 +2617,10 @@ def build_parser() -> argparse.ArgumentParser:
                                help="Presupuesto de llamadas API-Football para la ficha profunda (~9 por partido sin "
                                     "caché). Por defecto 12 por partido del lote; solo con --confirm-external; "
                                     "0 = solo caché")
+            batch.add_argument("--half-stats-calls", type=int, default=None,
+                               help="Presupuesto para estadísticas por mitad de API-Football (P8 fase 3: córners "
+                                    "y tarjetas por mitad). Por defecto 20 por partido del lote + 10 para liquidar; "
+                                    "solo con --confirm-external; 0 = no pedir")
             batch.add_argument("--dossier-history", type=int, default=20,
                                help="Partidos previos por equipo en la ficha profunda (eventos, alineaciones, estadísticas)")
             batch.add_argument("--skip-settle-scores", action="store_true",

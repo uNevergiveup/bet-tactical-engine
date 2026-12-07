@@ -191,6 +191,109 @@ Primera pasada (2026-12-06, copia previa en `outputs/ledger/backups/ledger_pre_p
 2.483 observaciones reliquidadas. Córners totales 24 partidos (modelo ≈ mercado, sin veredicto),
 GOALS_H1 y BTTS_H1 sin ventaja; tarjetas sin p del modelo hasta el 2026-12-06 (`card_model`).
 
+#### Mercados derivados de goles (2026-12-06, P8 fase 1)
+
+Antes de P8, unos 400 tipos de encabezado de Bwin que salen del marcador ("Parte con más goles",
+"Margen de victoria", "Descanso/Final", "X gana sin recibir goles", "Doble oportunidad y goles",
+"Multigol", "Par/Impar"…) se guardaban como `UNMAPPED_COMMERCIAL_MARKET`: sin clave, sin ancla y sin
+liquidación. Ahora `bet_engine/markets/goal_derived.py` les da familia y clave `gd_*` (25
+familias) con una sola regla por clave, función del marcador final y del descanso, que sirve para
+las tres cosas:
+
+- **Clasificar** (`bwin_catalog`, `parse_bwin_odds_txt`): literal de Bwin + nombres del evento; lo
+  dudoso no se clasifica (falla cerrado).
+- **Modelar** (`bwin_evaluator`, sección 5a): grilla FT de Dixon-Coles para lo que depende del
+  final; lo que depende de mitades usa grilla de 1.ª parte × grilla de 2.ª parte con
+  λ₂ = λ_FT − λ_H1 por equipo (mitades independientes, supuesto declarado). Misma banda y n
+  efectivo que GOALS_FT. Salen como exploratorios con ancla: sin stake del motor.
+- **Quitar margen**: los grupos que forman una partición exacta (una y solo una opción gana; se
+  comprueba enumerando marcadores) se desmarginan con su propio mercado, no con el de dos vías.
+  Los mercados de muchas vías llevan 10–27 % de margen.
+- **Liquidar** (`stats_settlement.settle_any`): con final y descanso; sin descanso, lo que depende
+  de mitades queda `NOT_SUPPORTED`. "X no cuenta" devuelve la apuesta si gana el equipo excluido.
+
+**Fase 2 (minutos y desarrollo, `bet_engine/markets/minute_derived.py`, claves `md_*`)**: total de
+goles y goles de un equipo entre el 00:00–15:00 / 15:01–30:00 / 30:01–descanso, equipo que marca más
+en ese tramo, resultado al min. 15/30/60/75, "Desarrollo del partido", "Empieza perdiendo y gana" y
+"Cualquier equipo gana tras haber ido perdiendo".
+
+- **Datos**: `match_summary.goals` (lado, minuto, descuento) desde los eventos de API-Football en
+  caché, sin penaltis fallados ni prórroga; si los goles no cuadran con el marcador, no hay línea.
+- **Modelo**: λ de cada equipo por parte repartida en tramos de 15' con el reparto medio de 3.459
+  partidos de la caché (`SHARES_H1`/`SHARES_H2`); lo que depende del orden de los goles se calcula
+  exacto (por tramo, goles Poisson y cada uno del local con probabilidad λl/(λl+λv)). Sin reparto
+  propio por equipo todavía. Banda: λ escaladas por la banda de GOALS_FT.
+- **Liquidación**: API-Football da el minuto, no el segundo. Un gol en el minuto que contiene una
+  frontera (16', 31', 61', 76') o dos goles de equipos distintos en el mismo minuto se prueban en
+  todas sus lecturas: solo se liquida si todas coinciden. "Empieza perdiendo y gana" se liquida solo
+  si "recibió el primer gol y ganó" y "fue por detrás y ganó" dan lo mismo. Solo partidos en FT.
+- Primera pasada (copia previa `ledger_pre_p8f2_2026-12-06.sqlite`): 1.706 filas reclasificadas
+  (incluye "2 o más goles se marcan en la 1.ª/2.ª parte", derivado de goles), 1.025 liquidadas y
+  11 sin liquidar por ambigüedad real; ningún grupo con más o menos de un ganador.
+
+**Fase 3 (córners y tarjetas por mitad, `bet_engine/markets/half_stats_markets.py`, claves `hs_*`)**:
+"Parte con más córners" (partido y equipo), "Número de córners - 1.ª/2.ª parte (0-6 o más)",
+córners par/impar por mitad, "Equipo con más córners" (90', 1.ª y 2.ª) y "Más tarjetas", además de
+las líneas que ya existían sin modelo ni liquidación (`CORNERS_TOTAL_H1/H2`, `CORNERS_TEAM_H1/H2`,
+`CARDS_H1_MATCH`).
+
+- **Datos**: `fixtures/statistics?fixture=<id>&half=true` (comprobado el 2026-12-06) trae
+  `statistics_1h`/`statistics_2h` por equipo. Tabla `api_fixture_stats_half` del ledger
+  (`bet_engine/ledger/half_stats.py`), con `corners_ok`/`cards_ok` = 1.ª + 2.ª cuadran con el
+  partido (en tarjetas se admite la 2.ª amarilla de una expulsión, que en las mitades sí cuenta).
+- **Presupuesto (aprobado por el usuario el 2026-12-06)**: `hour-batch-prepare --confirm-external`
+  pide, antes de valorar, hasta 10 partidos jugados del ledger con mercados de mitad (liquidar) y el
+  historial de los equipos del lote (≈13–20 llamadas por partido sin caché): por defecto
+  20 × partidos + 10, ajustable con `--half-stats-calls` (0 = no pedir).
+- **Modelo**: distribución a 90' de córners/tarjetas del motor, repartida entre mitades por
+  adelgazamiento binomial con la fracción de 1.ª parte de cada equipo (lo suyo y lo que concede el
+  rival, hasta 10 partidos, encogido hacia la media: 47,4 % de córners y 36 % de amarillas en la
+  1.ª). Contra 822 partidos: "Parte con más córners" 37/50/13 % previsto frente a 36/50/14 % real;
+  "6 o más córners en la 1.ª" 30 % frente a 31 %. Sin historial del equipo: media general
+  (`HALF_SHARE_LEAGUE_ONLY`).
+- **Liquidación**: solo partidos en FT y con datos por mitad coherentes; tarjetas con el intervalo
+  de P7. "1.º córner" sigue fuera (API-Football no da eventos de córner).
+
+Comandos manuales (prepare ya lo hace solo con `--confirm-external`):
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/fetch_half_stats.py --ledger --pending --dry-run
+```
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/fetch_half_stats.py --ledger --pending --max-calls 60 --confirm-external
+```
+
+Primera pasada (copia previa `ledger_pre_p8f3_2026-12-06.sqlite`): 816 partidos ya tenían mitades
+en la caché; 35 llamadas nuevas para el ledger (todas con datos); 933 filas reclasificadas y 1.013
+liquidadas (486 reintentos de líneas de mitad antiguas); ningún grupo con más o menos de un ganador.
+
+Fuera de P8: córners/tarjetas por tramo de minutos, "1.º córner" y props (primer goleador, jugador
+que marca primero). Plan: `docs/PLAN_P8_MERCADOS_DERIVADOS.md`.
+
+Reclasificar el histórico desde el literal (sin scraping; reabre los `NOT_SUPPORTED` para que
+`settle-paper` los liquide):
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/reclassify_goal_derived.py --dry-run
+```
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/reclassify_goal_derived.py
+```
+
+```bash
+PYTHONPATH=. .venv/bin/python tools/ledger_cli.py settle-paper
+```
+
+Medida frente a Bwin: `update_market_benchmark.py --all-families` usa para las familias de
+partición un Brier multiclase (suma sobre las opciones del mismo mercado) frente al precio sin
+margen. Las filas antiguas no tienen p del modelo: solo cuentan los lotes desde el 2026-12-06.
+
+Primera pasada (copia previa en `outputs/ledger/backups/ledger_pre_p8_2026-12-06.sqlite`): 9.598
+observaciones reclasificadas, 6.057 reabiertas; `settle-paper` liquidó 6.019 (38 nulas, 29 sin
+soporte) y 1 pivote.
+
 #### Cierre tras el research, calibración contra el mercado e higiene de datos (2026-12-06, P4–P6)
 
 - **P4 · Decidir tras el research; T-75 solo veta.** El refresh `sin-xi` va **ya**, en cuanto se
@@ -242,7 +345,8 @@ así que las estadísticas no contaban y todo salía NO BET por construcción. C
 (ligas pequeñas, pocos partidos con estadísticas detalladas) el ancla vuelve sola al precio:
 el sistema se ajusta a lo que haya sin inventar ventaja. El encargo de cierre incrusta
 esas cifras para los candidatos. `check-cierre-decision --cierre-json` calcula
-p = ancla + Σ pp (cada factor ±5, total ±10), exige EV ≥ +3 % y, en props, que el
+p = ancla + Σ pp (cada factor ±5, total ±10), exige EV ≥ +3 %, al menos +2 pp de contexto
+fuera de precio (`MIN_CONTEXT_PP_FOR_PICK_LLM`, motivo `PICK_LLM_SIN_CONTEXTO_PROPIO`) y, en props, que el
 jugador sea TITULAR en el XI confirmado; lo registra en `llm_pivots` con `kind = PICK_LLM`
 y guarda `p_anchor`, `anchor_source` y `context_pp`. Los props de jugador no tienen
 apuesta contraria: su precio de partida es la cuota menos el mayor margen de los mercados
@@ -251,6 +355,23 @@ motor para el jugador con la misma regla de muestra (titularidades) y el mismo t
 con ancla < 20 % (cuota ~5 o más): sumar puntos a una probabilidad del 1 % no es una
 lectura de entrenador. Por eso la tabla solo lista los props candidatos o con ancla ≥ 20 %. El encargo de preselección avisa de qué familias pueden recibir
 stake del motor (las que tienen artefacto en `config/calibration/`).
+**Contexto mínimo (revisión del lote 2026-12-06 22:00).** El empuje `+DATOS` podía dejar el ancla
+ya con EV ≥ +3 % (River–Independiente: DNB Independiente @5.25 con mercado 17,7 % y ancla 23,7 %) y
+un PICK_LLM pasaba sin un solo hecho de entrenador. En el ledger (4.910 selecciones liquidadas, 63
+partidos) los empujes ≥ 3 pp empeoran el Brier frente al precio sin margen (0,170 → 0,174; con
+empuje al tope 0,177 → 0,187) y las selecciones con EV ≥ +3 % solo por el ancla acertaron 16 de 90
+(ROI −40 %). Por eso `pp_para_pick_llm` nunca baja de +2 pp y `pp_hasta_ev_minimo` guarda el hueco
+del ancla sola (negativo si ya llega); la preselección ordena por ese hueco.
+
+**Familias de resultado sin empuje (misma revisión, decisión del usuario).** En 1X2, DNB, doble
+oportunidad, hándicap y las combinadas con resultado (`RESULT_FAMILIES` en `engine_numbers.py`)
+el Brier del ancla empeora de forma monótona con el peso de los datos (1.701 liquidadas, 53
+partidos: precio 0,1443, mitad de peso 0,1452, peso actual 0,1463; en 1X2/DC/DNB 0,2011 frente a
+0,2043). La media de API-Football no ajusta por fuerza del rival ni sede, que es casi todo en el
+resultado. Su ancla es el precio sin margen; goles, córners y tarjetas conservan el empuje (ahí no
+empeora: 0,1877 frente a 0,1881 del precio). Las derivadas por minuto o mitad que dependen de quién
+gana (descanso/final, margen, gana sin recibir, remontadas, resultado al minuto) siguen la regla por
+extensión, sin backtest propio aún.
 Se mide a unidad fija; el importe real lo decide el usuario. `ledger_cli.py pivots-report`
 muestra por separado los PICK_LLM y los pivotes en papel. `PICK` y `PICK_TACTICO_PROP`
 siguen sujetos a la monotonía.

@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import goal_derived, half_stats_markets, minute_derived
 from .goal_grid_settlement import NOT_SUPPORTED, PUSH, settle_goal_grid_selection
 
 # Familia de mitad → (familia de tiempo completo equivalente, mitad).
@@ -41,7 +42,9 @@ HALF_FAMILIES = {
 }
 CORNER_FAMILIES = frozenset({"CORNERS_TOTAL", "CORNERS_TEAM", "CORNERS_BOTH_TEAMS", "CORNERS_MOST"})
 CARD_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY", "CARDS_BOTH_TEAMS", "CARDS_MOST"})
-SUPPORTED_FAMILIES = frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES
+# P8 fase 1: mercados derivados de goles (goal_derived), con marcador final y descanso.
+SUPPORTED_FAMILIES = (frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES | goal_derived.FAMILIES
+                      | minute_derived.FAMILIES | half_stats_markets.FAMILIES)
 
 _COUNT_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 _BOTH_RE = re.compile(r"^\s*(\d+)\s*\+\s*·\s*(s[ií]|no)\s*$", re.I)
@@ -59,6 +62,21 @@ class MatchFacts:
     yellows: tuple[int, int] | None = None
     reds: tuple[int, int] | None = None
     team_names: dict[str, str] = field(default_factory=dict)  # literales Bwin {"home": ..., "away": ...}
+    goals: tuple[tuple[str, int, int | None], ...] | None = None  # (lado, elapsed, extra), 90' (P8 fase 2)
+    half_corners: dict[int, tuple[int, int]] | None = None   # {1: (l, v), 2: (l, v)} (P8 fase 3)
+    half_cards: dict[int, tuple[int, int, int, int]] | None = None  # {mitad: (amar. l, roj. l, amar. v, roj. v)}
+
+    def half_facts(self) -> "half_stats_markets.HalfFacts":
+        cards = None
+        if self.yellows is not None:
+            reds = self.reds or (0, 0)
+            cards = (half_stats_markets.card_range(self.yellows[0], reds[0]),
+                     half_stats_markets.card_range(self.yellows[1], reds[1]))
+        half_cards = {n: (half_stats_markets.card_range(yl, rl), half_stats_markets.card_range(ya, ra))
+                      for n, (yl, rl, ya, ra) in (self.half_cards or {}).items()}
+        return half_stats_markets.HalfFacts(status=self.status, corners=self.corners,
+                                            half_corners=dict(self.half_corners or {}), cards=cards,
+                                            half_cards=half_cards)
 
 
 def _line(whole: str, half: str) -> float:
@@ -182,7 +200,23 @@ def settle_stats_selection(market_family: str | None, canonical_key: str | None,
 
 def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int, ag: int,
                facts: MatchFacts | None = None, header: Any = None, literal: Any = None) -> bool | str:
-    """Goles FT con la grilla de siempre; si no la cubre, córners/tarjetas/mitades con `facts`."""
+    """Goles FT con la grilla de siempre; derivados de goles (gd_*) con final y descanso; si no,
+    córners/tarjetas/mitades con `facts`."""
+    if goal_derived.family_of(canonical_key) is not None:
+        if goal_derived.family_of(canonical_key) != str(market_family or "").upper():
+            return NOT_SUPPORTED
+        ht = facts.ht if facts is not None and facts.hg == hg and facts.ag == ag else None
+        return goal_derived.outcome(str(canonical_key), hg, ag, *(ht or (None, None)))
+    if half_stats_markets.family_of(canonical_key) is not None:
+        if (half_stats_markets.family_of(canonical_key) != str(market_family or "").upper() or facts is None
+                or (facts.hg, facts.ag) != (hg, ag)):
+            return NOT_SUPPORTED
+        return half_stats_markets.outcome(str(canonical_key), facts.half_facts())
+    if minute_derived.family_of(canonical_key) is not None:
+        if (minute_derived.family_of(canonical_key) != str(market_family or "").upper() or facts is None
+                or (facts.hg, facts.ag) != (hg, ag)):
+            return NOT_SUPPORTED
+        return minute_derived.outcome(str(canonical_key), facts.goals, hg, ag, status=facts.status)
     outcome = settle_goal_grid_selection(market_family, canonical_key, hg=hg, ag=ag)
     if outcome != NOT_SUPPORTED or facts is None:
         return outcome
