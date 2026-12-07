@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from bet_engine.markets import goal_derived, half_stats_markets, minute_derived
+from bet_engine.markets import goal_derived, half_goal_markets, half_stats_markets, minute_derived
 from bet_engine.orchestration.shadow_pipeline import _expand_team_keys, _match_team_key
 from .market_equivalence import canonicalize_selection_key
 
@@ -232,13 +232,25 @@ def is_default_modeled_key(canonical_key: str | None, market_family: str) -> boo
         "GOALS_TEAM",
         "CORNERS_TOTAL",
         "CORNERS_TEAM",
-        "EXACT_SCORE",
         "EUROPEAN_HANDICAP_1X2",
         "HANDICAP_1_2",
         "MULTIGOAL_TEAM",
         "RESULT_AND_GOALS",
     }:
         return not canonical_key.endswith("_draw")
+    # Etiqueta igual a lo que valora bwin_evaluator (2026-12-07: la 1.ª parte salía "no modelada" en el
+    # inventario del cierre aunque tenía probabilidad, y el marcador exacto al revés).
+    if market_family in {"1X2_H1", "DOUBLE_CHANCE_H1", "BTTS_H1", "DNB_H1"}:
+        return canonical_key.startswith("h1_")
+    if market_family == "GOALS_TEAM_H1":
+        return bool(re.fullmatch(r"h1_(?:home|away)_(?:over|under)_\d+_5_goals", canonical_key))
+    if market_family == "EXACT_SCORE":
+        # Excluido por margen alto salvo 0-0 y 1-1 (auditoría de equivalencias).
+        return canonical_key in {"exact_score_0_0", "exact_score_1_1"}
+    if market_family == "EXACT_SCORE_H1":
+        return canonical_key == "h1_exact_score_0_0"
+    if market_family in half_goal_markets.FAMILIES:
+        return half_goal_markets.family_of(canonical_key) == market_family
     if market_family in goal_derived.FAMILIES:
         return goal_derived.family_of(canonical_key) == market_family
     if market_family in minute_derived.FAMILIES:
@@ -493,6 +505,10 @@ def extract_bwin_catalog(
             # P8 fase 2: los mercados por minutos son contratos del partido a 90' (el tramo va en la
             # clave md_*); el filtro de "entre el"/"mm:ss" de arriba no aplica a los que se reconocen.
             sel_scope = "FT" if fam in minute_derived.FAMILIES else t_scope
+            # 2026-12-07: en "Goleadores | Un solo gol (…)" lo que sigue a la barra es el tipo de
+            # apuesta, no la mitad: el goleador es siempre a 90'.
+            if fam == "PLAYER_SCORER" and m_low.startswith("goleadores"):
+                sel_scope = "FT"
             # P8 fase 3: "Equipo con más córners" (FT/mitad) y "Más tarjetas" tenían familia pero no
             # clave; se les da `hs_*` para poder modelarlas y quitar el margen con su mercado.
             if ckey is None and fam in ("CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2", "CARDS_MOST"):
@@ -667,6 +683,18 @@ def _classify_selection(
 
     # 1b. Goleadores (player goalscorers)
     if m_low.startswith("goleadores"):
+        # 2026-12-07: "Un solo gol (Cualquier momento)" = marca 1+; "Varios goles (N o más)" = marca N+.
+        # 1.º / último goleador siguen sin umbral (necesitan el ritmo de goles del partido).
+        n_goals = None
+        if re.search(r"un solo gol \(cualquier momento\)", m_low):
+            n_goals = 1
+        else:
+            m_multi = re.search(r"varios goles \(([2-9]) o m[aá]s\)", m_low)
+            n_goals = int(m_multi.group(1)) if m_multi else None
+        if n_goals and sel_low not in {"no hay goleador", "ningun goleador", "sin goleador"}:
+            ckey = f"player_player_scorer_{n_goals}_plus_{sel_low.replace(' ', '_')}"
+            return ("PLAYER_SCORER", ckey, f"{n_goals}+", str(n_goals), "PLAYER", sel_lit, False,
+                    "SETTLEMENT_UNVERIFIED", "PLAYER_SCORER_SETTLEMENT_UNVERIFIED")
         return "PLAYER_SCORER", None, None, None, "PLAYER", sel_lit, False, "SETTLEMENT_UNVERIFIED", "PLAYER_SCORER_SETTLEMENT_UNVERIFIED"
 
     # 2. Cards (fixes 'Número de tarjetas en total' + 'Total de tarjetas' + team cards + Mas tarjetas)
@@ -684,7 +712,8 @@ def _classify_selection(
         return joint, None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "THRESHOLD_OR_OUTCOME_UNRESOLVED"
 
     if re.match(r"^recibe una tarjeta(?:\s*\||\s*\(|$)", m_low):
-        return "PLAYER_CARDS", None, None, None, "PLAYER", sel_lit, False, "SETTLEMENT_UNVERIFIED", "PLAYER_CARD_SETTLEMENT_UNVERIFIED"
+        ckey = f"player_player_cards_1_plus_{sel_low.replace(' ', '_')}"
+        return "PLAYER_CARDS", ckey, "1+", "1", "PLAYER", sel_lit, False, "SETTLEMENT_UNVERIFIED", "PLAYER_CARD_SETTLEMENT_UNVERIFIED"
     if m_low == "jugador marca o asiste":
         return "PLAYER_GOAL_OR_ASSIST", None, None, None, "PLAYER", sel_lit, False, "SETTLEMENT_UNVERIFIED", "PLAYER_PROP_COMMERCIAL"
     crack = re.fullmatch(r"crack bwin(?: nuevo)?\s*\(([1-9]\d*)\+\)", m_low)
@@ -952,9 +981,27 @@ def _classify_selection(
                     return fam, f"ah_away_{sign_ch}{whole}_5", "away", f"{line_val:+.1f}", "AWAY", away_name, True, "VERIFIED_STANDARD", "OK"
         return fam, None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "HANDICAP_1_2_UNMODELLED_LINE_OR_PERIOD"
 
+    m_lead = re.fullmatch(r"(.+?) va por delante en el marcador en cualquier momento", m_low)
+    if m_lead and sel_low in {"si", "sí", "no"}:
+        team_part = m_lead.group(1).strip()
+        side = "home" if _match_team_key(team_part, home_keys) else ("away" if _match_team_key(team_part, away_keys) else None)
+        if side:
+            ck = half_goal_markets.lead_key(side, sel_low != "no")
+            return ("LEADS_AT_ANY_TIME", ck, "yes" if sel_low != "no" else "no", None, side.upper(),
+                    home_name if side == "home" else away_name, True, "VERIFIED_STANDARD", "OK")
+
     if m_low.startswith("1er equipo en marcar"):
         fam = f"FIRST_TO_SCORE_{t_scope}" if t_scope != "FT" else "FIRST_TO_SCORE"
-        return fam, None, None, None, "MATCH", None, True, "VERIFIED_STANDARD", "OK"
+        if sel_low in {"no hay gol", "ningun gol", "ningún gol", "sin goles"}:
+            pick, side, ent = "none", "MATCH", None
+        elif _match_team_key(sel_low, home_keys):
+            pick, side, ent = "home", "HOME", home_name
+        elif _match_team_key(sel_low, away_keys):
+            pick, side, ent = "away", "AWAY", away_name
+        else:
+            pick, side, ent = None, "MATCH", None
+        ck = half_goal_markets.first_to_score_key(t_scope, pick) if pick else None
+        return fam, ck, pick, None, side, ent, True, "VERIFIED_STANDARD", "OK"
 
     # P8 fase 1 (2026-12-06): mercados que solo dependen del marcador final y del descanso.
     # Misma tabla de contratos que el modelo y la liquidación (goal_derived).

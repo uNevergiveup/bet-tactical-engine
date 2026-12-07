@@ -131,6 +131,12 @@ lo declara en el bloque JSON como `"paper_pivots": [{"selection_id": "...", "rea
 3. `tools/ledger_cli.py pivots-report` resume acierto, ROI plano y CLV. Con ≥ 50 liquidados, ≥ 30 con
    cuota de cierre y ROI y CLV medios positivos marca `LISTO_PARA_REVISION`; habilitar un carril con
    stake es decisión del usuario, nunca automática.
+4. `tools/ledger_cli.py odds-bands [--split-model] [--min-p-model 0.70] [--family F] [--since FECHA]`
+   compara, por tramo de cuota, el acierto real de las observaciones liquidadas con la probabilidad
+   que exige la cuota (1/cuota) y da el ROI plano. Responde a "¿compensa apostar a lo muy probable
+   aunque el motor no vea valor?". Al añadirlo (2026-12-07, ~67 partidos) todos los tramos daban ROI
+   negativo, también 1.20–1.59, y las filas con p del motor ≥ 70 % acertaban menos de lo que exigía
+   su cuota. Las filas son todo el catálogo en papel, con varias por partido: mira la columna `partidos`.
 
 #### Alcance en la preselección, ajuste del LLM siempre medido y `en_precio` (2026-12-06)
 
@@ -976,3 +982,205 @@ y el refresh más reciente (o `--refresh-id`).
 `<nombre>.<stamp>.bak`) y valida: en cierre ejecuta **`check-cierre-decision`** con el `cierre.json` del
 refresh (y `--db` si se indica; registra PICK_LLM/AJUSTE_LLM/pivotes como siempre); en preselección
 comprueba que es JSON con `candidates`. Si no valida → `NEEDS_MANUAL` + `INVALIDO_FORMATO` (exit 2).
+
+
+## Calibración de más familias (2026-12-07)
+
+El límite de calibración se mantiene (decisión del usuario): una familia solo recibe stake del motor
+con un artefacto válido en `config/calibration/`. Se añadieron artefactos con el mismo protocolo
+que GOALS_FT:
+
+| Familia | Evidencia fuera de muestra | Nivel hoy | Por qué |
+|---|---|---|---|
+| GOALS_TEAM | 1.140 partidos, ECE 0,011, Brier 0,189 vs 0,196 (IC > 0) | NO_ACREDITADA | Bien calibrada, pero en el ledger Bwin acierta más (0,158 vs 0,164, 45 partidos): `SIN_VENTAJA_VS_MERCADO` |
+| BTTS | 1.140 partidos, ECE 0,044, Brier 0,2429 vs 0,2447 (IC incluye 0) | **LIMITADA** | Pasa la regla y va por delante del mercado sin significación (59 partidos): stake máx. 0,75 %, mezcla 50 % con el mercado |
+| CORNERS_TOTAL | 532 partidos de prueba (posteriores al ajuste de nivel), ECE 0,022, Brier 0,2137 vs 0,2212 (IC > 0) | **LIMITADA** | Pasa la regla y va por delante del mercado sin significación (42 partidos, medido con el modelo anterior) |
+| CORNERS_TEAM | 532 partidos de prueba, ECE 0,015, Brier 0,2020 vs 0,2090 (IC > 0) | NO_ACREDITADA | En el ledger Bwin acierta más (0,241 vs 0,253, 32 partidos, modelo anterior al ajuste de sede): `SIN_VENTAJA_VS_MERCADO` |
+| ON_TARGET_COLLECTIVE | 532 partidos de prueba, ECE 0,017, Brier 0,1985 vs 0,2073 (IC > 0) | **LIMITADA** | Sin contraste con el mercado todavía (0 partidos liquidados en el ledger) |
+| SHOTS_COLLECTIVE | 531 partidos de prueba, ECE 0,030, Brier 0,1833 vs 0,1977 (IC > 0) | LIMITADA, **sin stake** | Liquidación Bwin `SETTLEMENT_UNVERIFIED`: la política bloquea (`LIQUIDACION_COMERCIAL_NO_VERIFICADA`); el artefacto solo mejora el ancla |
+| CARDS_TOTAL | 1.050 partidos (walk-forward entero, sin factores), ECE 0,020, Brier 0,1972 vs 0,2053 (IC > 0) | LIMITADA, **sin stake** | Igual que remates: liquidación sin verificar. Contraste con el mercado: 4 partidos (< 30) |
+| GOALS_H2 | 532 partidos de prueba, ECE 0,030, Brier 0,1871 vs 0,1914 | **LIMITADA** | Sin contraste con el mercado (mercado nuevo); el freno de periodo parcial sigue exigiendo n ≥ 14 y EV bajo ≥ +3 % |
+| GOALS_TEAM_H2 | 532 partidos de prueba, ECE 0,026, Brier 0,1904 vs 0,1959 | **LIMITADA** | Igual que GOALS_H2 |
+| BTTS_H2 | 532 partidos de prueba, ECE 0,023, Brier 0,1945 vs 0,1974 | **LIMITADA** | Igual que GOALS_H2 |
+
+- `tools/generate_family_calibration.py` genera GOALS_TEAM y BTTS desde el corpus OOS de goles y
+  las familias de conteo desde `tools/backtest_corners_calibration.py --metric corners|shots|on_target|cards`
+  (walk-forward por el camino del motor en vivo: `enhance_match_model` con la fuerza del rival a la
+  fecha, sobre caché de API-Football + `api_fixture_stats` + `preselection.json` enriquecidos).
+  `oos_n` cuenta partidos, no líneas.
+- Rutina: tras liquidar, `tools/backtest_corners_calibration.py --metric ...` (las cuatro) → `tools/generate_family_calibration.py`
+  → `tools/update_market_benchmark.py`. Los artefactos caducan a los 90 días y se invalidan si cambia
+  `distributions.py` (hash).
+- Corpus de córners ampliado (2026-12-07, presupuesto aprobado por el usuario: ~1.000 llamadas):
+  `tools/fetch_half_stats.py --league-season 71:2026 --league-season 72:2026 --league-season 103:2026
+  --league-season 239:2026 --league-season 265:2026 --league-season 128:2026 --max-calls 1000
+  --confirm-external` (Brasil A y B, Noruega, Colombia, Chile, Argentina). Una llamada `fixtures` por
+  liga y luego `fixtures/statistics?half=true` por partido; el backtest suma 1.ª + 2.ª parte cuando la
+  tabla marca los córners como coherentes. Más ligas: pedir presupuesto antes.
+- **Nivel por sede y liga de los conteos (2026-12-07).** Medido por el camino del motor en vivo, el
+  estimador encoge cada equipo hacia un prior común y reparte mal la sede: se quedaba corto en el
+  local y largo en el visitante (córners 5,51/5,91 local y 4,91/4,52 visitante; remates local 14,3/16,0),
+  lo que inflaba los "Menos de" y desordenaba los mercados por equipo, y además fallaba el nivel de
+  algunas ligas (Brasil, Noruega). `tools/evaluate_count_level.py` ajusta en la primera mitad temporal
+  (corte en la mediana, 2026-10-03) un factor local y otro visitante, y un ajuste por liga encogido
+  hacia 1 (K = 50, ≥ 20 partidos), y lo comprueba en la segunda; solo escribe la métrica si el Brier
+  de prueba mejora:
+
+  | Métrica | Local | Visitante | Brier prueba | Escrito |
+  |---|---|---|---|---|
+  | Córners | ×1,106 | ×0,927 | 0,2078 → 0,2064 | sí (ligas 71/72/103/239) |
+  | Remates | ×1,128 | ×0,969 | 0,1900 → 0,1833 | sí |
+  | A puerta | ×1,093 | ×0,944 | 0,1997 → 0,1985 | sí |
+  | Tarjetas | — | — | 0,179 → 0,182 (peor) | no: ya estaban bien (4,99 predichas vs 5,01 reales) |
+
+  Los factores viven en `config/count_level.json`; los aplica `distributions.count_level_factors` en
+  `build_model` (y `card_model` si algún día hay bloque de tarjetas) a λ y varianza. Sesgo residual en
+  la mitad de prueba: córners ~3 pp a la baja en las líneas bajas (Más de 7,5: 0,743 vs 0,771);
+  remates 4–5 pp a la baja en las líneas bajas (Más de 20,5/24,5: la media cuadra, la dispersión es
+  demasiado ancha). Audita con contexto los "Menos de" bajos en esas dos familias. Los artefactos de
+  métricas con factores usan solo la mitad de prueba. Al rehacerlo: backtest (las cuatro métricas) →
+  `evaluate_count_level.py` → backtest → `generate_family_calibration.py` → `update_market_benchmark.py`
+  (cambiar `distributions.py` invalida todos: regenerar también GOALS_FT con
+  `tools/generate_calibration_artifact.py`).
+- **Goles de la 2.ª parte y "1er equipo en marcar" (2026-12-07).** Antes no tenían modelo (total,
+  por equipo, 1X2, doble oportunidad, ganador sin empate y ambos marcan de la 2.ª parte; "1er equipo
+  en marcar" a 90', 1.ª y 2.ª). Se compararon en el walk-forward (532 partidos de prueba) tres formas de
+  sacar λ de la 2.ª parte: λ(90') − λ(1.ª) (Brier O/U 0,1924, 1X2 0,6520), una familia directa sobre
+  goles de 2.ª (0,1983 / 0,6541, peor que la tasa observada en O/U) y **λ(90') × fracción por sede**
+  (0,1890 / 0,6429), que gana en todo: la resta sobrestimaba la 2.ª del visitante (0,76 vs 0,66 reales).
+  `tools/evaluate_h2_goal_share.py` ajusta la fracción en la primera mitad temporal (local ×0,579,
+  visitante ×0,515) y la escribe en `config/count_level.json` (`metrics.goals_h2`) solo si mejora a la
+  resta; la lee `distributions.h2_goal_lambdas`. Contratos, modelo y liquidación en
+  `bet_engine/markets/half_goal_markets.py`; claves `h2_*_goals`, `h2_home_win`… y `fts_{ft,h1,h2}_{home,none,away}`.
+  "1er equipo en marcar": primer gol del periodo con probabilidad 1 − e^−(λl+λv), del local en
+  proporción λl/(λl+λv); se liquida con la cronología de goles (minuto ≤ 45+ = 1.ª parte) y es familia
+  de resultado (ancla = precio sin margen, sin empuje). Los derivados `gd_*`/`md_*` siguen con la resta.
+  Sin modelo todavía: marcador exacto de 2.ª parte y "gana a cero / sin recibir goles | 2.ª parte".
+  Rutina tras cambiar el modelo: `evaluate_h2_goal_share.py` → `generate_family_calibration.py`.
+- **Arreglos de clasificación (2026-12-07).** Inventario de los 142 eventos capturados (mercados sin
+  mapear o sin modelo por número de eventos) y lo que se hizo:
+
+  | Mercado Bwin | Eventos | Ahora |
+  |---|---|---|
+  | <Equipo> va por delante en el marcador en cualquier momento | 113 | `LEADS_AT_ANY_TIME`, `lead_any_{home,away}_{yes,no}`: secuencia de goles por mitad (comprobado contra simulación); liquida con la cronología; familia de resultado |
+  | Número de córners (0-13 / 0-15 o más), Par/Impar a 90' | 91 / 66 / 91 | `CORNERS_RANGE` / `CORNERS_ODD_EVEN` (`hs_c_range_ft_*`, `hs_c_odd_even_ft_*`), con la distribución de córners del motor |
+  | <Equipo> - Número de córners (0-7 o más) | 65 | `CORNERS_RANGE_TEAM` (`hs_c_trange_{h,a}_*`) |
+  | <Equipo> gana sin recibir goles / gana a cero \| 1ª o 2ª parte | 68 | `WIN_TO_NIL_HALF` (`gd_half_win_to_nil_{h1,h2}_{h,a}_{yes,no}`); familia de resultado |
+  | <Equipo> mantiene la portería a cero | 42 | `CLEAN_SHEET` (`gd_clean_sheet_{h,a}_{yes,no}`) |
+
+  Además la etiqueta `commercial_coverage` del catálogo (la que cuenta el inventario del brief de
+  cierre) ya coincide con lo que valora el evaluador: 1X2, doble oportunidad, ambos marcan, ganador
+  sin empate y goles por equipo de la 1.ª parte salían "no modelados" aunque tenían probabilidad, y el
+  marcador exacto a 90' al revés (solo 0-0 y 1-1 se valoran; el resto se excluye por margen). Los
+  derivados por mitades (`gd_*`, `md_*`) usan ya la λ de 2.ª parte validada (fracción por sede).
+  Siguen fuera, a propósito: marcador exacto (margen alto), "Marcador exacto múltiple", empate de
+  hándicap, "1.º córner" y córners/tarjetas por tramo de minutos (no hay cronología de córners ni
+  tarjetas para liquidar ni medir) y los props de jugador (modo exploratorio). Las filas antiguas del
+  ledger con estos mercados siguen como `UNMAPPED`; `tools/reclassify_goal_derived.py` las reabre.
+- GOALS_H1 no se calibró: el contraste con el mercado ya es `SIN_VENTAJA` (60 partidos), así que
+  quedaría NO_ACREDITADA igualmente.
+
+## Props de jugador y pick secundario (2026-12-07)
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Goleador 1+/N+ y "Recibe una tarjeta" | `bwin_catalog.py`, `staking_and_policy.py` (priors por posición), `hour_batch_players.py` | Claves `player_player_scorer_{n}_plus_*` / `player_player_cards_1_plus_*`; tasa por 90' encogida al prior de su posición y binomial negativa, como remates y faltas. |
+| Tablero de props | `engine_numbers.secondary_pick_board` → `numeros_motor.json["props_para_pick_secundario"]` | Hasta 3 por familia (cuota ≤ 15), ordenados por ventaja del motor sobre el precio sin margen; con últimas 5/3 y minutos de muestra. |
+| Bloque de cierre | `cierre_decision_schema.py` | `"pick_secundario": [{"selection_id", "reason"}]`, máx. 2, junto a cualquier decisión. |
+| Registro | `prematch_steps.py check-cierre-decision --cierre-json` | Exige prop de jugador con número del motor; `llm_pivots` con `kind = PICK_SECUNDARIO`, sin stake. |
+| Liquidación | `bet_engine/markets/player_settlement.py` vía `settle_any` / `settle-paper` | Goleador y tarjeta con eventos y alineaciones de la caché de API-Football (sin llamadas nuevas), por id de jugador; solo 90'; sin goles en propia ni penaltis fallados. Remates, a puerta, faltas (cometidas + recibidas) y asistencias con la estadística de jugador, solo si el partido terminó a 90'. Suplente = nulo; nombre que no casa o ambiguo = `NOT_SUPPORTED`. |
+
+El stake de props no cambia: `PROPS_EXPLORATORY_ONLY = True`. `tools/ledger_cli.py pivots-report` mide el pick secundario como los demás pivotes.
+
+### Calibración de props de jugador (2026-12-07)
+
+La prueba con Sevilla–Málaga dio ventajas de +15 a +19 pp sobre Bwin. Causa principal: API-Football
+escribe el cero como `0` o como `null` según el partido (nunca ambos en el mismo), y el motor trataba
+`null` como dato ausente, así que la muestra solo conservaba los partidos con el suceso.
+`hour_batch_players.stat_value` cuenta `null` como 0 dentro de un bloque presente.
+
+`tools/evaluate_player_props.py` (sin red) predice cada titular de la caché con sus partidos anteriores
+de la misma liga, temporada y equipo, ajusta en la primera mitad temporal y mide en la segunda
+(corte 2026-10-28; 97.452 predicciones de prueba). Resultado en
+`audit/iteracion_2_6_props/BACKTEST_PROPS.json`; parámetros en `config/player_props.json`.
+
+| Familia | p media antes → ahora (real) | Log-loss antes → ahora | Encogimiento | Rival (k, β) | Escala |
+|---|---|---|---|---|---|
+| Remates | 39,4 % → 32,5 % (34,3 %) | 0,494 → 0,481 | 360 min | (5, 1,0) | 1,00 |
+| A puerta | 23,7 % → 18,9 % (18,4 %) | 0,392 → 0,373 | 540 min | (10, 0,5) | 0,95 |
+| Faltas (cometidas + recibidas, ver abajo) | 53,2 % → 54,3 % (51,5 %) | 0,557 → 0,552 | 360 min | (10, 0,5) | 1,00 |
+| Goleador | 9,0 % → 6,3 % (6,1 %) | 0,201 → 0,181 | 900 min | (10, 0,5) | 0,95 |
+| Tarjeta | 13,6 % → 15,5 % (15,7 %) | 0,455 → 0,427 | 1.350 min | (20, 1,0) | 1,10 |
+| Asistencia | 8,5 % → 7,9 % (6,9 %) | 0,258 → 0,242 | 1.350 min | — | 0,95 |
+| Marca o asiste | 21,5 % → 18,0 % (17,4 %) | 0,443 → 0,418 | 1.350 min | — | 0,95 |
+
+El factor rival se calcula en `hour-batch-prepare` (`hour_batch_players.opponent_factor`, con las
+observaciones de equipo de la preselección) y viaja en `player_evidence.opponent_factor`, así que el
+refresh usa el mismo número. Tarjeta, asistencia y G+A tocan el techo de la rejilla (1.350 min): con
+más datos podría convenir encoger más.
+
+### Contrato de faltas de jugador en Bwin (2026-12-07)
+
+"Jugador - Total de faltas (N+)" cuenta faltas **cometidas + recibidas**. Inferido sin red con 1.530
+cuotas de 22 partidos terminados (capturas de `prospective_trial/captures` cruzadas con la caché de
+API-Football, por id de jugador):
+
+| Línea | Implícita Bwin | Cometidas | Recibidas | Cometidas + recibidas |
+|---|---|---|---|---|
+| 1+ | 79,5 % | 53,9 % | 55,7 % | 77,6 % |
+| 2+ | 50,7 % | 23,4 % | 23,7 % | 51,7 % |
+| 3+ | 26,3 % | 10,0 % | 7,9 % | 27,6 % |
+
+`hour_batch_players.METRICS["PLAYER_FOULS_COMMITTED"]` suma `fouls.committed` y `fouls.drawn` (la
+familia conserva el nombre) y `config/player_props.json` se reajustó con ese contrato (fuera de
+muestra: 54,3 % predicho frente a 51,5 % real). No hay texto de reglas de Bwin que lo confirme: si el
+usuario lo verifica en las reglas, anotarlo aquí.
+
+
+## Cuotas de referencia: Pinnacle vía The Odds API (plan gratuito, 2026-12-07)
+
+**Para qué.** Solo se apuesta en Bwin, pero se puede **leer** el precio de Pinnacle y Betfair
+Exchange, las casas más afinadas. Si Bwin paga más que la probabilidad justa de Pinnacle (sin
+margen), es valor en Bwin. La cuota de cierre de Pinnacle es además la vara del CLV: dice si un
+pick temprano tenía ventaja sin esperar cientos de resultados. Decisión del usuario: plan gratuito
+hasta ver ganancia; pasar a pago (30 $/mes, 20.000 créditos e histórico) lo decide él.
+
+**Puesta en marcha.** El usuario crea una cuenta gratuita en the-odds-api.com y pone la clave en
+`config/.env` como `ODDS_API_KEY=...`. Luego, una vez:
+
+```bash
+.venv/bin/python tools/odds_api_cli.py sports --check-mapping
+```
+
+(gratis) valida que los `sport_key` de `config/odds_api.json` existen; corrige los que fallen.
+
+**Coste y topes.** Cada llamada pide una liga con `h2h` (1X2) y `totals` (goles a 90') para
+`pinnacle` y `betfair_ex_eu`: 2 créditos, y solo cobra si la liga tiene partidos. El plan gratuito
+da 500/mes; los topes de `config/odds_api.json` son 450/mes y 15/día (≈ 7 ligas al día). Cada
+llamada queda en la tabla `odds_api_calls` con lo que la API dice que queda; `budget` lo resume.
+Props, córners y tarjetas no se piden (en The Odds API, los props de fútbol solo están en casas de
+EE. UU.).
+
+**Rutina diaria.**
+1. Temprano (T-48h a T-20h): Bwin con `tools/horizon_scan.py` para D+1 y, a la vez,
+   `odds_api_cli.py plan --stage early` → `capture --stage early --confirm-external`.
+2. Cierre (T-2h a T-0): `capture --stage close --confirm-external`, a la vez que el refresh del lote.
+3. Sin red: `compare --min-ev 0.02` lista las cuotas de Bwin por encima del precio justo de
+   referencia (capturas a ≤ 3 h de distancia) y su EV frente al cierre (`ev_vs_close`).
+4. `value-report` mide, sobre resultados ya liquidados en `observations`, el acierto, el ROI plano
+   y el CLV de "apostar en Bwin cuando paga más que Pinnacle". Con ≥ 50 liquidadas y ROI y CLV > 0
+   marca `POSITIVO`; antes dice `SIN_DATOS`.
+5. Si `capture` corrió antes de que phase1 trajera los partidos, `rematch` (sin red) los casa luego.
+
+El casado con `fixtures` exige misma liga mapeada, kickoff a ± 3 h y los dos equipos (nombre
+normalizado, token o prefijo común de 4 letras). Solo cubre ligas con mercado en The Odds API (las
+grandes de Europa, copas europeas, MLS, Brasil…); las ligas menores del lote quedan sin referencia.
+Las capturas en crudo se guardan en `outputs/odds_api/raw/<fecha>/`.
+
+**Líneas asiáticas.** Pinnacle suele dar el total principal en línea asiática (3.0, 2.75, 3.75) y
+Bwin en x.5. `reference_fair` ajusta una λ de Poisson a la cuota justa de esa línea (liquidando como
+asiática: push devuelve; x.25/x.75 = medio stake en cada sublínea) y deriva las x.5 (`ref_method =
+poisson`); si Pinnacle ofrece la x.5, se usa directa. Poisson no recoge la sobredispersión de goles:
+trata el EV de esas filas con más cautela que el de 1X2. Betfair Exchange también devuelve `h2h_lay`
+aunque no se pida; se guarda sin `canonical_key` y no se usa. Primera captura real (2026-12-07,
+etapa early, Champions): 18 partidos, 2 créditos, Pinnacle con 1X2 y totales en los 18.

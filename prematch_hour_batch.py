@@ -2928,6 +2928,20 @@ def refresh(args, steps):
                 + numbers_doc.get("regla_ancla", ""))
             lines.extend(candidate_summary_lines(numbers_doc)
                          or ["- Ningún candidato tiene precio verificado con número del motor: consulta la tabla completa."])
+            board = numbers_doc.get("props_para_pick_secundario") or []
+            if board:
+                lines.extend(["", "### Props de jugador para el pick secundario (motor vs precio)", "",
+                              "Por familia, los props con más diferencia entre la p del motor (tasa por 90' del "
+                              "jugador encogida hacia su posición, con lo que concede el rival y calibrada fuera de "
+                              "muestra: `config/player_props.json`) y el precio sin margen. Una ventaja grande con "
+                              "pocos minutos de muestra es una racha, no un hecho. Léelos como entrenador: rol en "
+                              "el XI, rival directo, árbitro, minutos esperados.", ""])
+                for r in board:
+                    lines.append(
+                        f"- `{r['selection_id']}` · {r['mercado']} → {r['seleccion']} @ {r['cuota']} · motor "
+                        f"{r['p_motor']:.0%} vs precio {r['p_precio']:.0%} ({r['ventaja_pp']:+.1f} pp) · tasa/90 "
+                        f"{r.get('tasa_90')} ({r.get('minutos_muestra')} min) · rival ×{r.get('factor_rival')} · "
+                        f"u5 {r.get('u5_aciertos')}/5 · u3 {r.get('u3_aciertos')}/3 · pos {r.get('posicion')}")
         else:
             lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
                          "posible; decide entre NO_BET y la ratificación de la boleta.")
@@ -2969,7 +2983,14 @@ def refresh(args, steps):
             '`"paper_pivots": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
             "(máximo 3). Es solo registro en papel: no lleva stake, no cambia la decisión ni la regla de monotonía; "
             "sirve para medir si tus pivotes baten al mercado. Ejecuta `check-cierre-decision` con `--cierre-json` "
-            "para registrarlos en el ledger.",
+            "para registrarlos en el ledger. "
+            "Opcional también, **pick secundario** (prop de jugador arriesgado: goleador, tarjeta, tiros, faltas...), "
+            "aparte de la decisión principal y aunque esta sea NO_BET: "
+            '`"pick_secundario": [{"selection_id": "<prop de la tabla de props del motor>", "reason": "..."}]` '
+            "(máximo 2). Sin stake, a unidad fija (el importe lo decide el usuario), fuera de la monotonía; debe ser un "
+            "prop con número del motor. Elígelo por lectura de entrenador (rol en el XI, rival directo que regatea o "
+            "recibe faltas, árbitro, penaltis, minutos) y explica en `reason` por qué destaca; si ninguno destaca, "
+            "no lo pongas. Bwin anula el prop si el jugador no es titular.",
             "- **Bajas y herederos:** con el XI confirmado, di quién ocupa el puesto de cada baja habitual de la ficha "
             "(bloques 'Sin <jugador>') y si eso abre o cierra algún prop o mercado de córners/goles; cita la muestra "
             "'sin él' y su tamaño (MUESTRA_INSUFICIENTE no prueba nada).",

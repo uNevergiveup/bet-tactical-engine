@@ -15,7 +15,7 @@ class Phase3Tests(unittest.TestCase):
     def test_official_profiles_and_midnight_day(self):
         root=Path(__file__).resolve().parents[1]
         config,_,_=daily.trial.load_window_config(root)
-        for profile in ('normal','ampliada'):
+        for profile in ('normal',):
             _,start,end=daily.trial.resolve_window(config,profile)
             self.assertEqual((start.isoformat(),end.isoformat()),('15:00:00','03:00:00'))
             for at,expected in [('2026-11-08T00:00:00+01:00','2026-11-07'),('2026-11-08T02:59:59+01:00','2026-11-07'),('2026-11-08T03:00:00+01:00','2026-11-08')]:

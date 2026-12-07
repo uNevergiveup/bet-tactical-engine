@@ -38,7 +38,7 @@ class CSVTests(unittest.TestCase):
    self.assertEqual(len(rows),7);self.assertEqual(row['estado_final'],'NO_EVALUADO_POR_LIMITE');self.assertEqual(row['motivo_exclusion_o_pendiente'],'LEGACY_TOP5')
  def test_default_config_profiles(self):
   c,_,_=t.load_window_config(Path(__file__).resolve().parents[1])
-  expected={'normal':('15:00:00','03:00:00'),'ampliada':('15:00:00','03:00:00')}
+  expected={'normal':('15:00:00','03:00:00')}
   for name,hours in expected.items():
    _,start,end=t.resolve_window(c,name);self.assertEqual((str(start),str(end)),hours)
 

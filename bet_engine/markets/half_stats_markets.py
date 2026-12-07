@@ -10,6 +10,9 @@ Mercados:
 | CORNERS_HALF_MOST | Parte con más córners / <Equipo> - Parte con más córners | hs_c_half_most_{m,h,a}_{h1,h2,eq} |
 | CORNERS_RANGE_HALF | Número de córners - 1ª parte (0-6 o más) | hs_c_range_{h1,h2}_{a}_{b|plus} |
 | CORNERS_ODD_EVEN_HALF | Número de córners Par/Impar \\| 1ª parte | hs_c_odd_even_{h1,h2}_{odd,even} |
+| CORNERS_RANGE | Número de córners (0-13 o más) (90', 2026-12-07) | hs_c_range_ft_{a}_{b|plus} |
+| CORNERS_RANGE_TEAM | <Equipo> - Número de córners (0-7 o más) | hs_c_trange_{h,a}_{a}_{b|plus} |
+| CORNERS_ODD_EVEN | Número de córners Par/Impar \\| Tiempo reglamentario | hs_c_odd_even_ft_{odd,even} |
 | CORNERS_MOST(_H1/_H2) | Equipo con más córners \\| ... | hs_c_most_{ft,h1,h2}_{h,d,a} |
 | CARDS_MOST | Más tarjetas | hs_k_most_ft_{h,d,a} |
 | CORNERS_TOTAL_H1/H2, CORNERS_TEAM_H1/H2, CARDS_H1_MATCH | ya existían | h1_over_5_5_corners, h2_home_under_2_5_corners, h1_over_1_5_cards… |
@@ -45,6 +48,9 @@ SideOf = Callable[[str], "str | None"]
 
 _FAMILY_BY_PREFIX = (
     ("hs_c_half_most_", "CORNERS_HALF_MOST"),
+    ("hs_c_range_ft_", "CORNERS_RANGE"),
+    ("hs_c_trange_", "CORNERS_RANGE_TEAM"),
+    ("hs_c_odd_even_ft_", "CORNERS_ODD_EVEN"),
     ("hs_c_range_", "CORNERS_RANGE_HALF"),
     ("hs_c_odd_even_", "CORNERS_ODD_EVEN_HALF"),
     ("hs_c_most_ft_", "CORNERS_MOST"),
@@ -99,6 +105,18 @@ def classify(header: Any, selection: Any, side_of: SideOf) -> tuple[str, str] | 
     m = re.fullmatch(r"numero de corners par/impar \| ([12])a parte", h)
     if m and s in ("par", "impar"):
         key = f"hs_c_odd_even_h{m.group(1)}_{'even' if s == 'par' else 'odd'}"
+    # 90' (2026-12-07): total, por equipo y par/impar del partido.
+    m = re.fullmatch(r"(?:(.+?) - )?numero de corners \(0-\d+ o mas\)", h)
+    r = re.fullmatch(r"(\d+)\s*-\s*(\d+)|(\d+) o mas", s)
+    if m and r:
+        rng = f"{int(r.group(1))}_{int(r.group(2))}" if r.group(1) else f"{int(r.group(3))}_plus"
+        if m.group(1) is None:
+            key = f"hs_c_range_ft_{rng}"
+        else:
+            side = {"home": "h", "away": "a"}.get(side_of(m.group(1)) or "")
+            key = f"hs_c_trange_{side}_{rng}" if side else None
+    if re.fullmatch(r"numero de corners par/impar(?: \| tiempo reglamentario)?", h) and s in ("par", "impar"):
+        key = f"hs_c_odd_even_ft_{'even' if s == 'par' else 'odd'}"
     fam = family_of(key)
     return (fam, key) if fam else None
 
@@ -174,6 +192,15 @@ def outcome(key: str, facts: HalfFacts | None) -> bool | str:  # noqa: C901 - ta
         second = hc[2][0] if scope == "h" else hc[2][1] if scope == "a" else sum(hc[2])
         got = "h1" if first > second else "h2" if second > first else "eq"
         return got == pick
+    if fam in ("CORNERS_RANGE", "CORNERS_RANGE_TEAM", "CORNERS_ODD_EVEN"):
+        if facts.corners is None:
+            return NOT_SUPPORTED
+        h, a = facts.corners
+        if fam == "CORNERS_ODD_EVEN":
+            return ((h + a) % 2 == 1) == (p[5] == "odd")
+        total = h + a if fam == "CORNERS_RANGE" else (h if p[3] == "h" else a)
+        lo = int(p[4])
+        return total >= lo if p[5] == "plus" else lo <= total <= int(p[5])
     if fam == "CORNERS_RANGE_HALF":
         n = 1 if p[3] == "h1" else 2
         if n not in hc:
@@ -293,6 +320,14 @@ def probability(key: str, corners: HalfInputs | None, cards: HalfInputs | None) 
     if fam in ("CORNERS_MOST", "CARDS_MOST"):
         r = _compare(inp.pmf_home, inp.pmf_away)
         return r[key.split("_")[-1]], 0.0
+    if fam in ("CORNERS_RANGE", "CORNERS_RANGE_TEAM", "CORNERS_ODD_EVEN"):
+        p = key.split("_")
+        dist = (_conv(inp.pmf_home, inp.pmf_away) if fam != "CORNERS_RANGE_TEAM"
+                else list(inp.pmf_home if p[3] == "h" else inp.pmf_away))
+        if fam == "CORNERS_ODD_EVEN":
+            return sum(v for t, v in enumerate(dist) if (t % 2 == 1) == (p[5] == "odd")), 0.0
+        lo = int(p[4])
+        return sum(v for t, v in enumerate(dist) if (t >= lo if p[5] == "plus" else lo <= t <= int(p[5]))), 0.0
     jh, ja = _thin(inp.pmf_home, inp.share_home), _thin(inp.pmf_away, inp.share_away)
     if m:
         half, side, direction, whole, frac, _ = m.groups()
@@ -337,7 +372,7 @@ def group_id(key: str) -> str | None:
     p = key.split("_")
     if fam == "CORNERS_HALF_MOST":
         return f"{fam}:{p[4]}"
-    if fam == "CORNERS_RANGE_HALF":
+    if fam in ("CORNERS_RANGE_HALF", "CORNERS_RANGE_TEAM"):
         return f"{fam}:{p[3]}"
     if fam == "CORNERS_ODD_EVEN_HALF":
         return f"{fam}:{p[4]}"
@@ -349,7 +384,7 @@ def is_complete_group(keys: Sequence[str]) -> bool:
     if len(gids) != 1 or None in gids or len(set(keys)) != len(keys):
         return False
     fam = family_of(keys[0])
-    if fam == "CORNERS_RANGE_HALF":
+    if fam in ("CORNERS_RANGE_HALF", "CORNERS_RANGE", "CORNERS_RANGE_TEAM"):
         # Tramos contiguos desde 0 hasta "N o más", sin huecos ni solapes.
         spans = sorted((int(k.split("_")[4]), k.split("_")[5]) for k in keys)
         nxt = 0
@@ -360,7 +395,7 @@ def is_complete_group(keys: Sequence[str]) -> bool:
                 return (lo, hi) == spans[-1]
             nxt = int(hi) + 1
         return False
-    size = {"CORNERS_HALF_MOST": 3, "CORNERS_ODD_EVEN_HALF": 2}.get(fam, 3)
+    size = {"CORNERS_HALF_MOST": 3, "CORNERS_ODD_EVEN_HALF": 2, "CORNERS_ODD_EVEN": 2}.get(fam, 3)
     return len(keys) == size
 
 

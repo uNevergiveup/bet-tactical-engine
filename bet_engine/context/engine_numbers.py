@@ -57,8 +57,8 @@ RESULT_FAMILIES = frozenset({
     "DOUBLE_CHANCE_H2", "EUROPEAN_HANDICAP_1X2", "HANDICAP_1_2", "RESULT_AND_GOALS", "RESULT_AND_BTTS",
     "RESULT_AND_MULTIGOAL", "H1_RESULT_AND_TOTAL", "DOUBLE_CHANCE_AND_BTTS", "DOUBLE_CHANCE_AND_MULTIGOAL",
     "DOUBLE_CHANCE_AND_TOTAL", "BTTS_AND_ANY_WIN", "HT_FT", "HT_OR_FT", "HT_LEAD_NOT_WIN", "WIN_EITHER_HALF",
-    "WIN_BOTH_HALVES", "WIN_TO_NIL", "WINNING_MARGIN", "WIN_BY_EXACTLY", "TEAM_EXCLUDED", "COMEBACK_WIN",
-    "ANY_COMEBACK", "RESULT_AT_MINUTE", "MATCH_FLOW",
+    "WIN_BOTH_HALVES", "WIN_TO_NIL", "WIN_TO_NIL_HALF", "WINNING_MARGIN", "WIN_BY_EXACTLY", "TEAM_EXCLUDED", "COMEBACK_WIN",
+    "ANY_COMEBACK", "RESULT_AT_MINUTE", "MATCH_FLOW", "FIRST_TO_SCORE", "FIRST_TO_SCORE_H1", "FIRST_TO_SCORE_H2", "LEADS_AT_ANY_TIME",
 })
 
 # Límites del ajuste de contexto (CLAUDE.md §2, PICK_LLM). Un factor es un hecho de entrenador
@@ -274,6 +274,7 @@ def build_engine_numbers(
         })
     rows.extend(_prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decisions,
                            prop_estimates or {}))
+    secondary = secondary_pick_board(catalog_entries, max_margin, candidate_decisions, prop_estimates or {})
     rows.sort(key=lambda r: (not r["candidato"], str(r["familia"]), str(r["mercado"]), str(r["seleccion"])))
     return {
         "schema_version": SCHEMA_VERSION,
@@ -295,6 +296,7 @@ def build_engine_numbers(
             "`pp_para_pick_llm` dice cuántos puntos de contexto hacen falta y `pp_hasta_ev_minimo` el hueco "
             "del ancla sola (negativo si ya llega)."),
         "filas": rows,
+        "props_para_pick_secundario": secondary,
     }
 
 
@@ -363,6 +365,62 @@ def _prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decis
             "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
         })
     return rows
+
+
+SECONDARY_PER_FAMILY = 3
+SECONDARY_MAX_ODD = 15.0
+
+
+def secondary_pick_board(catalog_entries, max_margin, candidate_decisions, prop_estimates) -> list[dict[str, Any]]:
+    """Props de jugador para el pick secundario (2026-12-07, decisión del usuario): por familia, los
+    SECONDARY_PER_FAMILY con más diferencia entre la p del motor (tasa por 90' del jugador) y el precio
+    sin margen, aunque la p sea baja (goleador, tarjeta). Las muestras cortas ya no suben solas: el
+    encogimiento hacia la posición está ajustado fuera de muestra (`config/player_props.json`); antes
+    daban ventajas de +15 pp (Sevilla–Málaga, 2026-12-07). Ordenar por el extremo bajo de la banda
+    favorecía los props de p muy baja (banda estrecha), así que solo se muestra. Es una lista de lectura: el pick secundario
+    no lleva stake, va a unidad fija y se mide en el ledger (kind = PICK_SECUNDARIO)."""
+    by_family: dict[str, list[dict[str, Any]]] = {}
+    seen: set[str] = set()
+    for entry in catalog_entries:
+        sid = entry.get("selection_id")
+        if not sid or sid in seen or not is_player_prop(entry):
+            continue
+        odd = _num(entry.get("odd"))
+        if odd is None or odd <= 1.0 or odd > SECONDARY_MAX_ODD:
+            continue
+        qd = candidate_decisions.get(sid) or prop_estimates.get(sid) or {}
+        p_model = _num(qd.get("p_model"))
+        price, _ = prop_anchor(odd, max_margin)
+        if p_model is None or price is None:
+            continue
+        seen.add(sid)
+        windows = qd.get("recent_windows") or {}
+        by_family.setdefault(str(entry.get("market_family")), []).append({
+            "selection_id": sid,
+            "jugador": entry.get("target_entity") or entry.get("selection_literal"),
+            "familia": entry.get("market_family"),
+            "mercado": entry.get("market_header_literal"),
+            "seleccion": entry.get("selection_literal"),
+            "cuota": round(odd, 3),
+            "p_precio": price,
+            "p_motor": p_model,
+            "p_motor_banda": [_num(qd.get("p_low")), _num(qd.get("p_high"))],
+            "ventaja_pp": round((p_model - price) * 100.0, 1),
+            "ventaja_banda_baja_pp": (round((_num(qd.get("p_low")) - price) * 100.0, 1)
+                                      if _num(qd.get("p_low")) is not None else None),
+            "factor_rival": qd.get("opponent_factor"),
+            "bloqueos_motor": list(qd.get("blocking_reasons") or [])[:3],
+            "ev_motor": round(p_model * odd - 1.0, 4),
+            "tasa_90": qd.get("shrunk_rate_per90"),
+            "minutos_muestra": qd.get("usable_minutes"),
+            "u5_aciertos": (windows.get("last_5") or {}).get("hits"),
+            "u3_aciertos": (windows.get("last_3") or {}).get("hits"),
+            "posicion": qd.get("position"),
+        })
+    out: list[dict[str, Any]] = []
+    for fam in sorted(by_family):
+        out.extend(sorted(by_family[fam], key=lambda r: -r["ventaja_pp"])[:SECONDARY_PER_FAMILY])
+    return out
 
 
 def candidate_summary_lines(numbers: dict[str, Any]) -> list[str]:

@@ -1322,6 +1322,202 @@
       "national_tier": 2,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: manual"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 50,
+      "country": "England",
+      "names": [
+        "National League - North"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League - North"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 51,
+      "country": "England",
+      "names": [
+        "National League - South"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League - South"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 46,
+      "country": "England",
+      "names": [
+        "EFL Trophy"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · EFL Trophy"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 233,
+      "country": "Egypt",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Egypt · Premier League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 891,
+      "country": "Italy",
+      "names": [
+        "Coppa Italia Serie C"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Coppa Italia Serie C"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 638,
+      "country": "Denmark",
+      "names": [
+        "Kvindeliga"
+      ],
+      "gender": "F",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Denmark · Kvindeliga"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 1162,
+      "country": "World",
+      "names": [
+        "AGCFF Gulf Champions League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: World · AGCFF Gulf Champions League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 17,
+      "country": "World",
+      "names": [
+        "AFC Champions League Elite"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: World · AFC Champions League Elite"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 326,
+      "country": "Georgia",
+      "names": [
+        "Erovnuli Liga 2"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Georgia · Erovnuli Liga 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 282,
+      "country": "Peru",
+      "names": [
+        "Segunda División"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Peru · Segunda División"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 408,
+      "country": "Northern-Ireland",
+      "names": [
+        "Premiership"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Northern-Ireland · Premiership"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 288,
+      "country": "South-Africa",
+      "names": [
+        "Premier Soccer League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: South-Africa · Premier Soccer League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 1034,
+      "country": "Germany",
+      "names": [
+        "2. Frauen Bundesliga"
+      ],
+      "gender": "F",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · 2. Frauen Bundesliga"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 284,
+      "country": "Romania",
+      "names": [
+        "Liga II"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Romania · Liga II"
     }
   ]
 }

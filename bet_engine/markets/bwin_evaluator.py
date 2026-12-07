@@ -1043,7 +1043,7 @@ class BwinMarketEvaluator:
 
         # 5a) P8 fase 1: mercados derivados de goles (claves gd_*, bet_engine/markets/goal_derived.py).
         # Lo que solo depende del final usa la grilla FT; lo que depende de las mitades usa 1.ª × 2.ª
-        # parte independientes, con λ(2.ª) = λ(FT) − λ(1.ª) por equipo (mínimo 0,05).
+        # parte independientes, con λ(2.ª) de distributions.h2_goal_lambdas (λ(90') × fracción por sede).
         from math import exp, factorial
 
         from . import goal_derived
@@ -1058,8 +1058,10 @@ class BwinMarketEvaluator:
         gd_h2_center = None
         if gd_h1_fam is not None:
             gd_h1_center, gd_h1_grids = build_h1_dixon_coles_grids(gd_h1_fam)
-            gd_h2_center = _poisson_grid(max(0.05, goals_ft.lambda_home - gd_h1_fam.lambda_home),
-                                         max(0.05, goals_ft.lambda_away - gd_h1_fam.lambda_away))
+            from bet_engine.modeling.distributions import h2_goal_lambdas as _h2l
+
+            gd_h2_center = _poisson_grid(*_h2l(goals_ft.lambda_home, goals_ft.lambda_away, gd_h1_fam.lambda_home,
+                                               gd_h1_fam.lambda_away, bundle.league_id)[:2])
         for gd_key in sorted(k for k in odds if k.startswith("gd_")):
             gd_fam = goal_derived.family_of(gd_key)
             halves = goal_derived.needs_halves(gd_key)
@@ -1094,8 +1096,9 @@ class BwinMarketEvaluator:
         md_keys = sorted(k for k in odds if k.startswith("md_"))
         if md_keys and gd_h1_fam is not None:
             lh1, la1 = gd_h1_fam.lambda_home, gd_h1_fam.lambda_away
-            lh2 = max(0.05, goals_ft.lambda_home - lh1)
-            la2 = max(0.05, goals_ft.lambda_away - la1)
+            from bet_engine.modeling.distributions import h2_goal_lambdas as _h2l
+
+            lh2, la2, _ = _h2l(goals_ft.lambda_home, goals_ft.lambda_away, lh1, la1, bundle.league_id)
 
             def _ratio(low_high: float | None, center: float) -> float:
                 return (low_high / center) if low_high and center > 0 else 1.0
@@ -1175,6 +1178,101 @@ class BwinMarketEvaluator:
                     s_n=min(fam_est.home_sample_n, fam_est.away_sample_n) if fam_est else 0,
                     eff_w=_effective_n_for_family(fam_est, "total") if fam_est else None,
                     push_p=push, win_uncond=win if push > 0 else None,
+                )
+
+        # 5a''') Goles de la 2.ª parte (2026-12-07): total, por equipo, 1X2, doble oportunidad,
+        # ganador sin empate y ambos marcan. λ(2.ª) = λ(90') × fracción por sede ajustada fuera de
+        # muestra (`distributions.h2_goal_lambdas`, tools/evaluate_h2_goal_share.py); goles de cada
+        # equipo Poisson independientes. Banda: λ escaladas por la banda de GOALS_FT de cada equipo.
+        from . import half_goal_markets as hgm
+
+        h2_keys = sorted(k for k in odds if hgm.h2_market(k) is not None)
+        fts_keys = sorted(k for k in odds if hgm.first_to_score_period(k) is not None)
+        lead_keys = sorted(k for k in odds if hgm.parse_lead_key(k) is not None)
+        if (h2_keys or fts_keys or lead_keys) and goals_ft is not None:
+            from bet_engine.modeling.distributions import h2_goal_lambdas
+
+            h1_est = model.families.get("GOALS_H1")
+            lh2, la2, _ = h2_goal_lambdas(goals_ft.lambda_home, goals_ft.lambda_away,
+                                          h1_est.lambda_home if h1_est else None,
+                                          h1_est.lambda_away if h1_est else None, bundle.league_id)
+
+            def _h2_ratio(bound: float | None, center: float) -> float:
+                return (bound / center) if bound and center > 0 else 1.0
+
+            rh = (_h2_ratio(goals_ft.lambda_home_low, goals_ft.lambda_home),
+                  _h2_ratio(goals_ft.lambda_home_high, goals_ft.lambda_home))
+            ra = (_h2_ratio(goals_ft.lambda_away_low, goals_ft.lambda_away),
+                  _h2_ratio(goals_ft.lambda_away_high, goals_ft.lambda_away))
+
+            def _h2_grid(lh_v: float, la_v: float, n: int = 10) -> list[list[float]]:
+                from math import exp, factorial
+
+                ph = [exp(-lh_v) * lh_v ** k / factorial(k) for k in range(n + 1)]
+                pa = [exp(-la_v) * la_v ** k / factorial(k) for k in range(n + 1)]
+                return [[ph[i] * pa[j] for j in range(n + 1)] for i in range(n + 1)]
+
+            # 1er equipo en marcar: λ del periodo (90', 1.ª del motor, 2.ª por fracción) con la banda de GOALS_FT.
+            period_lambdas = {"ft": (goals_ft.lambda_home, goals_ft.lambda_away), "h2": (lh2, la2)}
+            if h1_est is not None:
+                period_lambdas["h1"] = (h1_est.lambda_home, h1_est.lambda_away)
+            # Va por delante en cualquier momento: 1.ª parte con las λ del motor y 2.ª con la fracción.
+            if h1_est is not None:
+                for lead_key in lead_keys:
+                    side, yes = hgm.parse_lead_key(lead_key)
+
+                    def _lead(fh: float, fa: float) -> float:
+                        p_led = hgm.lead_probability(side, [(h1_est.lambda_home * fh, h1_est.lambda_away * fa),
+                                                            (lh2 * fh, la2 * fa)])
+                        return p_led if yes else 1.0 - p_led
+
+                    vals = [max(0.0005, min(0.999, v)) for v in
+                            [_lead(1.0, 1.0)] + [_lead(fh, fa) for fh in rh for fa in ra]]
+                    _append_quoted_derived(
+                        fam="LEADS_AT_ANY_TIME", skey=lead_key, p_mod=round(vals[0], 4),
+                        p_lo=round(min(vals), 4), p_hi=round(max(vals), 4),
+                        settlement="LEADS_AT_ANY_TIME_GOAL_TIMELINE", s_n=sample_ft, eff_w=eff_ft)
+
+            for fts_key in fts_keys:
+                period, pick = hgm.first_to_score_period(fts_key)
+                if period not in period_lambdas:
+                    continue
+                plh, pla = period_lambdas[period]
+                p_c = hgm.first_to_score_probability(pick, plh, pla)
+                vals = [p_c] + [hgm.first_to_score_probability(pick, plh * fh, pla * fa) for fh in rh for fa in ra]
+                vals = [max(0.0005, min(0.999, v)) for v in vals]
+                _append_quoted_derived(
+                    fam=hgm.family_of(fts_key), skey=fts_key, p_mod=round(vals[0], 4),
+                    p_lo=round(min(vals), 4), p_hi=round(max(vals), 4),
+                    settlement="FIRST_TEAM_TO_SCORE_GOAL_TIMELINE", s_n=sample_ft, eff_w=eff_ft)
+
+            h2_center = _h2_grid(lh2, la2)
+            h2_grids = [h2_center] + [_h2_grid(lh2 * fh, la2 * fa) for fh in rh for fa in ra]
+            for h2_key in h2_keys:
+                spec = hgm.h2_market(h2_key)
+                if spec is None:
+                    continue
+                fam, pred, push_pred, settlement = spec
+                if push_pred is None:
+                    pm, pl, ph_ = _eval_grid_predicate(h2_grids, h2_center, pred)
+                    _append_quoted_derived(fam=fam, skey=h2_key, p_mod=pm, p_lo=pl, p_hi=ph_,
+                                           settlement=settlement, s_n=sample_ft, eff_w=eff_ft)
+                    continue
+                # Ganador sin empate: devolución si empatan la 2.ª parte.
+                def _win_push(g: list[list[float]]) -> tuple[float, float]:
+                    m_i = len(g) - 1
+                    w = sum(g[i][j] for i in range(m_i + 1) for j in range(m_i + 1) if pred(i, j))
+                    d = sum(g[i][j] for i in range(m_i + 1) for j in range(m_i + 1) if push_pred(i, j))
+                    return w, d
+
+                c_w, c_d = _win_push(h2_center)
+                conds = [w / max(1e-6, 1.0 - d) for w, d in map(_win_push, h2_grids)]
+                pc = round(max(0.001, min(0.999, c_w / max(1e-6, 1.0 - c_d))), 4)
+                _append_quoted_derived(
+                    fam=fam, skey=h2_key, p_mod=pc,
+                    p_lo=round(max(0.001, min(pc, min(conds))), 4), p_hi=round(min(0.999, max(pc, max(conds))), 4),
+                    settlement=settlement, s_n=sample_ft, eff_w=eff_ft, push_p=c_d, win_uncond=c_w,
+                    ev_lo_override=min(w * odds[h2_key] + d - 1.0 for w, d in map(_win_push, h2_grids)),
                 )
 
         # 5b) Trazabilidad explícita de selecciones parseadas en odds_map sin modelo válido (sin silencios)

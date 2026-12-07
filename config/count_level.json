@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.0-count-level",
+  "metrics": {
+    "corners": {
+      "home": 1.1058,
+      "away": 0.9272,
+      "leagues": {
+        "71": {
+          "factor": 0.9981,
+          "n_train": 176
+        },
+        "72": {
+          "factor": 1.0052,
+          "n_train": 208
+        },
+        "103": {
+          "factor": 1.0111,
+          "n_train": 85
+        },
+        "239": {
+          "factor": 0.9717,
+          "n_train": 57
+        }
+      },
+      "n_train": 532,
+      "train_until_utc": "2026-10-03T20:00:00+00:00",
+      "test_from_utc": "2026-10-03T20:00:00+00:00",
+      "k": 50.0,
+      "generated_utc": "2026-12-07T18:23:14.343692+00:00"
+    },
+    "on_target": {
+      "home": 1.093,
+      "away": 0.9435,
+      "leagues": {
+        "71": {
+          "factor": 1.0105,
+          "n_train": 176
+        },
+        "72": {
+          "factor": 0.9791,
+          "n_train": 208
+        },
+        "103": {
+          "factor": 1.0245,
+          "n_train": 85
+        },
+        "239": {
+          "factor": 1.011,
+          "n_train": 57
+        }
+      },
+      "n_train": 532,
+      "train_until_utc": "2026-10-03T20:00:00+00:00",
+      "test_from_utc": "2026-10-03T20:00:00+00:00",
+      "k": 50.0,
+      "generated_utc": "2026-12-07T18:23:14.343692+00:00"
+    },
+    "shots": {
+      "home": 1.1283,
+      "away": 0.9687,
+      "leagues": {
+        "71": {
+          "factor": 1.0009,
+          "n_train": 176
+        },
+        "72": {
+          "factor": 1.0083,
+          "n_train": 208
+        },
+        "103": {
+          "factor": 1.0096,
+          "n_train": 85
+        },
+        "239": {
+          "factor": 0.9731,
+          "n_train": 57
+        }
+      },
+      "n_train": 532,
+      "train_until_utc": "2026-10-03T20:00:00+00:00",
+      "test_from_utc": "2026-10-03T20:00:00+00:00",
+      "k": 50.0,
+      "generated_utc": "2026-12-07T18:23:14.343692+00:00"
+    },
+    "goals_h2": {
+      "home": 0.5787,
+      "away": 0.515,
+      "leagues": {},
+      "basis": "GOALS_FT_LAMBDA",
+      "n_train": 534,
+      "train_until_utc": "2026-10-03T21:30:00+00:00",
+      "test_from_utc": "2026-10-03T21:30:00+00:00",
+      "generated_utc": "2026-12-07T18:59:17.225175+00:00",
+      "generator_command": "PYTHONPATH=. .venv/bin/python tools/evaluate_h2_goal_share.py"
+    }
+  },
+  "generator_command": "PYTHONPATH=. .venv/bin/python tools/evaluate_count_level.py"
+}

@@ -350,6 +350,33 @@ class BatchAndLlmTests(ConsoleTestBase):
         self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
         self.assertTrue((self.packet / "events/1003/research/responses/gemini_701003_focused.md").is_file())
 
+    def test_llm_research_import_keeps_header(self) -> None:
+        requests = self.packet / "events/1003/research/requests"
+        requests.mkdir(parents=True)
+        (requests / "encargo_gemini_701003_focused.md").write_text("# Investigación\n", encoding="utf-8")
+        responses = self.packet / "events/1003/research/responses"
+        responses.mkdir(parents=True)
+        dest = responses / "gemini_701003_focused.md"
+        header = "fixture_id: 1003\nevent_id: 701003\nprovider: gemini\nresearch_mode: focused"
+        dest.write_text(header + "\n\n<!-- PREMATCH: INFORME PENDIENTE -->\n", encoding="utf-8")
+        report = self.root / "gemini.md"
+        report.write_text("# Informe pegado\ntexto", encoding="utf-8")
+        args = self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003", "--file", str(report))
+        code, doc, _ = run_json(args)
+        self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
+        text = dest.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(header + "\n\n# Informe pegado"))
+        # Un segundo pegado (la cabecera ya está) no la duplica.
+        report.write_text("# Otro informe", encoding="utf-8")
+        run_json(args)
+        text = dest.read_text(encoding="utf-8")
+        self.assertEqual(text.count("fixture_id: 1003"), 1)
+        self.assertIn("# Otro informe", text)
+        # Si el informe ya trae su cabecera, se respeta tal cual.
+        report.write_text(header + "\n\n# Con cabecera", encoding="utf-8")
+        run_json(args)
+        self.assertEqual(dest.read_text(encoding="utf-8").count("fixture_id: 1003"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

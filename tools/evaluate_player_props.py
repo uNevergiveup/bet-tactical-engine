@@ -1,0 +1,287 @@
+"""Backtest y ajuste fuera de muestra de los props de jugador (2026-12-07).
+
+Para cada titular de un partido terminado de la caché de API-Football predice P(estadística ≥ umbral)
+con `evaluate_player_prop_quant` (la misma función que producción) usando solo sus partidos
+anteriores de la misma liga, temporada y equipo, y lo compara con lo que pasó. Sin red.
+
+Ajusta en la primera mitad temporal (por fecha) y mide en la segunda:
+  1. priors por posición = tasa por 90' de los titulares de la liga (mitad de ajuste);
+  2. minutos de encogimiento hacia el prior, por familia;
+  3. ajuste por rival (`hour_batch_players.opponent_factor_from_rows`): k partidos y exponente.
+Escribe `config/player_props.json` solo con lo que mejora la log-loss fuera de muestra frente a la
+versión anterior (nulos como dato ausente, priors a mano, 180 min, sin rival).
+
+Uso: .venv/bin/python tools/evaluate_player_props.py [--write]
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import math
+import sys
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from bet_engine.context.hour_batch_players import (  # noqa: E402
+    METRICS, OPPONENT_METRIC, opponent_factor_from_rows, stat_value,
+)
+from bet_engine.markets import staking_and_policy as sp  # noqa: E402
+
+CACHE = ROOT / "outputs" / ".api_football_history_cache" / "fixtures"
+OUT_DIR = ROOT / "audit" / "iteracion_2_6_props"
+CONFIG = ROOT / "config" / "player_props.json"
+THRESHOLDS = {"PLAYER_SHOTS": (1, 2, 3), "PLAYER_ON_TARGET": (1, 2), "PLAYER_FOULS_COMMITTED": (1, 2, 3),
+              "PLAYER_SCORER": (1, 2), "PLAYER_CARDS": (1,), "PLAYER_ASSISTS": (1,), "PLAYER_GOAL_OR_ASSIST": (1,)}
+TEAM_STAT = {"Total Shots": "shots", "Shots on Goal": "on_target", "Fouls": "fouls", "Yellow Cards": "yellow"}
+SHRINK_GRID = (180.0, 360.0, 540.0, 900.0, 1350.0)
+OPP_GRID = ((10.0, 0.5), (10.0, 1.0), (5.0, 1.0), (20.0, 1.0))
+SCALE_GRID = (0.8, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15, 1.2)
+
+
+def _num(v):
+    if isinstance(v, str) and v.endswith("%"):
+        return None
+    return float(v) if isinstance(v, (int, float)) else (0.0 if v is None else None)
+
+
+def load_fixtures():
+    best = {}
+    for path in glob.glob(str(CACHE / "*.json")):
+        try:
+            doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fetched = str(doc.get("fetched_at_utc") or "")
+        for fx in doc.get("response") or []:
+            if not isinstance(fx, dict) or not fx.get("players"):
+                continue
+            fixture = fx.get("fixture") or {}
+            league = fx.get("league") or {}
+            if (fixture.get("status") or {}).get("short") != "FT" or "friendl" in str(league.get("name", "")).lower():
+                continue
+            fid = fixture.get("id")
+            if fid not in best or fetched > best[fid][0]:
+                best[fid] = (fetched, fx)
+    return [fx for _, fx in best.values()]
+
+
+def team_rows(fx):
+    """{team_id: {"own": {...}, "conceded": {...}}} con la estadística de equipo de la API."""
+    own = {}
+    for block in fx.get("statistics") or []:
+        tid = (block.get("team") or {}).get("id")
+        vals = {TEAM_STAT[s["type"]]: _num(s.get("value")) for s in block.get("statistics") or [] if s.get("type") in TEAM_STAT}
+        own[tid] = vals
+    teams = fx.get("teams") or {}
+    goals = fx.get("goals") or {}
+    ids = [(teams.get(s) or {}).get("id") for s in ("home", "away")]
+    for side, tid in zip(("home", "away"), ids):
+        own.setdefault(tid, {})["goals"] = goals.get(side)
+    return {tid: {"own": own.get(tid, {}), "conceded": own.get(ids[1] if tid == ids[0] else ids[0], {})} for tid in ids}
+
+
+def build_events(fixtures):
+    """Apariciones por (liga, temporada, equipo) con valores nuevos (nulo = 0) y antiguos (nulo = sin dato)."""
+    apps = defaultdict(list)       # (lg, season, team) -> [(kickoff, fid, pid, row)]
+    team_hist = defaultdict(list)  # (lg, season, team) -> [(kickoff, rows)]
+    for fx in fixtures:
+        league = fx["league"]
+        kickoff = datetime.fromisoformat(fx["fixture"]["date"].replace("Z", "+00:00"))
+        rows = team_rows(fx)
+        teams = fx.get("teams") or {}
+        ids = [(teams.get(s) or {}).get("id") for s in ("home", "away")]
+        for tid in ids:
+            team_hist[(league["id"], league["season"], tid)].append((kickoff, rows.get(tid)))
+        for block in fx["players"]:
+            tid = (block.get("team") or {}).get("id")
+            opp = ids[1] if tid == ids[0] else ids[0]
+            for p in block.get("players") or []:
+                stats = (p.get("statistics") or [{}])[0]
+                games = stats.get("games") or {}
+                minutes = games.get("minutes")
+                pid = (p.get("player") or {}).get("id")
+                if not isinstance(minutes, int) or minutes <= 0 or not pid:
+                    continue
+                new, old = {}, {}
+                for fam, (_, fields) in METRICS.items():
+                    vals = [stat_value(stats, b, k) for b, k in fields]
+                    new[fam] = sum(vals) if all(v is not None for v in vals) else None
+                    raw = [(stats.get(b) or {}).get(k) for b, k in fields]
+                    old[fam] = sum(raw) if all(isinstance(v, (int, float)) for v in raw) else None
+                apps[(league["id"], league["season"], tid)].append((kickoff, fx["fixture"]["id"], pid, {
+                    "minutes": minutes, "role": "SUBSTITUTE" if games.get("substitute") else "STARTER",
+                    "position": games.get("position"), "kickoff_utc": kickoff.isoformat(), "new": new, "old": old,
+                    "opp": opp}))
+    return apps, team_hist
+
+
+def cases(apps, team_hist):
+    """Cada titular con ≥ 4 partidos previos: (kickoff, familia, umbral, muestra previa, resultado, contexto rival)."""
+    out = []
+    for key, rows in apps.items():
+        lg, season, _ = key
+        rows.sort(key=lambda r: r[0])
+        by_player = defaultdict(list)
+        for kickoff, fid, pid, row in rows:
+            prev = by_player[pid]
+            if row["role"] == "STARTER" and len(prev) >= 4:
+                opp_hist = [r for k, r in team_hist.get((lg, season, row["opp"]), []) if k < kickoff and r]
+                own_hist = [r for k, r in team_hist.get(key, []) if k < kickoff and r]
+                for fam, ths in THRESHOLDS.items():
+                    actual = row["new"][fam]
+                    if actual is None:
+                        continue
+                    for th in ths:
+                        out.append((kickoff, fam, th, list(prev), int(actual >= th), opp_hist, own_hist))
+            prev.append(row)
+    out.sort(key=lambda c: c[0])
+    return out
+
+
+def evidence(prev, fam, th, mode):
+    sample, missing = [], 0
+    for r in prev:
+        v = r[mode][fam]
+        if v is None:
+            missing += 1
+            continue
+        sample.append({"role": r["role"], "minutes": r["minutes"], "value": v, "position": r["position"],
+                       "kickoff_utc": r["kickoff_utc"]})
+    return {"sample": sample, "threshold_at_least": th, "n_valid": len(sample),
+            "n_missing_metric_in_observed_appearances": missing}
+
+
+def opp_factor(case, fam, spec):
+    if not spec:
+        return 1.0
+    metric = OPPONENT_METRIC[fam]
+    _, _, _, _, _, opp_hist, own_hist = case
+    conceded = [(r.get("conceded") or {}).get(metric) for r in opp_hist]
+    league = [(r.get(k) or {}).get(metric) for r in opp_hist + own_hist for k in ("own", "conceded")]
+    return opponent_factor_from_rows(conceded, league, spec[0], spec[1])
+
+
+def predict(case, mode, params, opp_spec=None):
+    _, fam, th, prev, _, _, _ = case
+    sp.PLAYER_PROPS_OVERRIDE = params
+    res = sp.evaluate_player_prop_quant(evidence(prev, fam, th, mode), odd=2.0, market_family=fam,
+                                        opponent_factor=opp_factor(case, fam, opp_spec))
+    return res.get("p_model")
+
+
+def score(pairs):
+    pairs = [(p, y) for p, y in pairs if p is not None]
+    if not pairs:
+        return {"n": 0}
+    ll = -sum(y * math.log(max(p, 1e-6)) + (1 - y) * math.log(max(1 - p, 1e-6)) for p, y in pairs) / len(pairs)
+    br = sum((p - y) ** 2 for p, y in pairs) / len(pairs)
+    return {"n": len(pairs), "logloss": round(ll, 5), "brier": round(br, 5),
+            "mean_p": round(sum(p for p, _ in pairs) / len(pairs), 4), "mean_y": round(sum(y for _, y in pairs) / len(pairs), 4)}
+
+
+def fit_priors(train):
+    """Tasa por 90' de los titulares por familia y posición en la mitad de ajuste (nulo = 0)."""
+    acc = defaultdict(lambda: [0.0, 0.0])
+    seen = set()
+    for case in train:
+        _, fam, th, prev, _, _, _ = case
+        for r in prev:
+            key = (fam, r["kickoff_utc"], id(r))
+            if key in seen or r["role"] != "STARTER" or r["new"][fam] is None:
+                continue
+            seen.add(key)
+            pos = str(r["position"] or "")[:1].upper() or "DEFAULT"
+            for p in (pos, "DEFAULT"):
+                acc[(fam, p)][0] += r["new"][fam]
+                acc[(fam, p)][1] += r["minutes"]
+    out = defaultdict(dict)
+    for (fam, pos), (ev, mins) in acc.items():
+        if mins >= 900:
+            out[fam][pos] = round(ev / mins * 90.0, 4)
+    return dict(out)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--write", action="store_true")
+    args = ap.parse_args()
+    fixtures = load_fixtures()
+    apps, team_hist = build_events(fixtures)
+    allc = cases(apps, team_hist)
+    cut = allc[len(allc) // 2][0]
+    train = [c for c in allc if c[0] < cut]
+    test = [c for c in allc if c[0] >= cut]
+    print(f"partidos {len(fixtures)} · casos {len(allc)} · corte {cut.isoformat()} · ajuste {len(train)} · prueba {len(test)}")
+    priors = fit_priors(train)
+    report = {"generated_from": "tools/evaluate_player_props.py", "cut_utc": cut.isoformat(),
+              "n_fixtures": len(fixtures), "families": {}}
+    config = {"families": {}}
+    for fam in THRESHOLDS:
+        tr = [c for c in train if c[1] == fam]
+        te = [c for c in test if c[1] == fam]
+        base_params = {}
+        p_old = [predict(c, "old", base_params) for c in te]
+        p_null0 = [predict(c, "new", base_params) for c in te]
+        best_k, best_ll = None, None
+        for k in SHRINK_GRID:
+            params = {"families": {fam: {"priors": priors.get(fam), "shrink_minutes": k}}}
+            s = score((predict(c, "new", params), c[4]) for c in tr)
+            if best_ll is None or s["logloss"] < best_ll:
+                best_k, best_ll = k, s["logloss"]
+        params = {"families": {fam: {"priors": priors.get(fam), "shrink_minutes": best_k}}}
+        best_opp, best_opp_ll = None, best_ll
+        for spec in OPP_GRID:
+            s = score((predict(c, "new", params, spec), c[4]) for c in tr)
+            if s["logloss"] < best_opp_ll - 1e-5:
+                best_opp, best_opp_ll = spec, s["logloss"]
+        # Escala de nivel por familia (la tasa encogida no recoge del todo los minutos ni el reparto).
+        best_scale, best_scale_ll = 1.0, best_opp_ll
+        for scale in SCALE_GRID:
+            trial = {"families": {fam: {**params["families"][fam], "rate_scale": scale}}}
+            s = score((predict(c, "new", trial, best_opp), c[4]) for c in tr)
+            if s["logloss"] < best_scale_ll - 1e-5:
+                best_scale, best_scale_ll = scale, s["logloss"]
+        params = {"families": {fam: {**params["families"][fam], "rate_scale": best_scale}}}
+        p_fit = [predict(c, "new", params, best_opp) for c in te]
+        p_noopp = [predict(c, "new", params) for c in te]  # con escala, sin rival
+        # Misma muestra para todas: la versión anterior se queda sin número cuando los nulos le
+        # vacían la muestra, y compararla en otro conjunto no diría nada.
+        common = [i for i in range(len(te)) if None not in (p_old[i], p_null0[i], p_fit[i], p_noopp[i])]
+        ys = [te[i][4] for i in common]
+        old, null0, fitted, no_opp = (score(zip([ps[i] for i in common], ys)) for ps in (p_old, p_null0, p_fit, p_noopp))
+        fitted["n_sin_numero_anterior"] = sum(1 for i in range(len(te)) if p_old[i] is None and p_fit[i] is not None)
+        fam_doc = {"anterior": old, "nulos_como_cero": null0, "ajustado_sin_rival": no_opp, "ajustado": fitted,
+                   "shrink_minutes": best_k, "opponent": best_opp, "rate_scale": best_scale, "priors": priors.get(fam)}
+        report["families"][fam] = fam_doc
+        print(f"{fam:<24} anterior {old.get('logloss')} ({old.get('mean_p')} vs {old.get('mean_y')}) · nulos=0 "
+              f"{null0.get('logloss')} · ajustado {no_opp.get('logloss')} · +rival {fitted.get('logloss')} "
+              f"({fitted.get('mean_p')} vs {fitted.get('mean_y')}) · K={best_k} rival={best_opp} escala={best_scale}")
+        if fitted.get("logloss") is not None and fitted["logloss"] < old["logloss"]:
+            entry = {"priors": priors.get(fam), "shrink_minutes": best_k, "rate_scale": best_scale}
+            use_opp = best_opp and fitted["logloss"] < no_opp["logloss"]
+            if not use_opp:
+                fam_doc["ajustado"] = no_opp
+            entry["test_logloss"] = fam_doc["ajustado"]["logloss"]
+            entry["test_logloss_anterior"] = old["logloss"]
+            config["families"][fam] = entry
+            if use_opp:
+                config.setdefault("opponent", {})[fam] = {"k_matches": best_opp[0], "beta": best_opp[1]}
+    sp.PLAYER_PROPS_OVERRIDE = None
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "BACKTEST_PROPS.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    config.update({"cut_utc": cut.isoformat(), "source": "tools/evaluate_player_props.py",
+                   "note": "nulos de API-Football = 0; priors de titulares por posición; encogimiento y rival fuera de muestra"})
+    if args.write:
+        CONFIG.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"escrito {CONFIG}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

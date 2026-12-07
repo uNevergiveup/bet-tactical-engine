@@ -1,0 +1,135 @@
+{
+  "schema_version": "1.0-calibration-accreditation",
+  "family": "ON_TARGET_COLLECTIVE",
+  "competition_type": "DOMESTIC_LEAGUE",
+  "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
+  "generated_utc": "2026-12-07T19:02:45.039417+00:00",
+  "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family ON_TARGET_COLLECTIVE",
+  "code_hashes": {
+    "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
+    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7"
+  },
+  "corpus_sources": [
+    {
+      "path": "audit/iteracion_2_4_counts/PREDICCIONES_OOS_ON_TARGET.csv",
+      "sha256": "d91564c8fd79256364e4ad0e85da682f2b064d4e950041c400b2194a59cc1cb1"
+    }
+  ],
+  "oos_window": {
+    "start_utc": "2026-10-03T21:05:00+00:00",
+    "end_utc": "2026-12-06T22:00:00+00:00"
+  },
+  "leakage_violations": 0,
+  "aggregate": {
+    "oos_n": 532,
+    "oos_selections": 7448,
+    "ece": 0.016576,
+    "brier": 0.198498,
+    "baseline_brier": 0.207301,
+    "log_loss": 0.581675,
+    "baseline_log_loss": 0.602349,
+    "brier_improvement_mean": 0.008802,
+    "brier_improvement_ci95_low": 0.005393,
+    "brier_improvement_ci95_high": 0.012315
+  },
+  "by_stratum": {
+    "AO2.5": {
+      "n": 532,
+      "pred_mean": 0.7391,
+      "obs_rate": 0.7519,
+      "ece": 0.0143
+    },
+    "AO3.5": {
+      "n": 532,
+      "pred_mean": 0.5622,
+      "obs_rate": 0.5959,
+      "ece": 0.0427
+    },
+    "AO4.5": {
+      "n": 532,
+      "pred_mean": 0.3907,
+      "obs_rate": 0.3929,
+      "ece": 0.0337
+    },
+    "AO5.5": {
+      "n": 532,
+      "pred_mean": 0.2502,
+      "obs_rate": 0.2387,
+      "ece": 0.0343
+    },
+    "HO2.5": {
+      "n": 532,
+      "pred_mean": 0.8651,
+      "obs_rate": 0.8722,
+      "ece": 0.0071
+    },
+    "HO3.5": {
+      "n": 532,
+      "pred_mean": 0.7372,
+      "obs_rate": 0.718,
+      "ece": 0.0233
+    },
+    "HO4.5": {
+      "n": 532,
+      "pred_mean": 0.5839,
+      "obs_rate": 0.5677,
+      "ece": 0.0365
+    },
+    "HO5.5": {
+      "n": 532,
+      "pred_mean": 0.4302,
+      "obs_rate": 0.3966,
+      "ece": 0.0627
+    },
+    "O10.5": {
+      "n": 532,
+      "pred_mean": 0.3538,
+      "obs_rate": 0.3327,
+      "ece": 0.034
+    },
+    "O11.5": {
+      "n": 532,
+      "pred_mean": 0.2608,
+      "obs_rate": 0.2312,
+      "ece": 0.0343
+    },
+    "O6.5": {
+      "n": 532,
+      "pred_mean": 0.7932,
+      "obs_rate": 0.8026,
+      "ece": 0.0164
+    },
+    "O7.5": {
+      "n": 532,
+      "pred_mean": 0.6903,
+      "obs_rate": 0.7068,
+      "ece": 0.0211
+    },
+    "O8.5": {
+      "n": 532,
+      "pred_mean": 0.5762,
+      "obs_rate": 0.5808,
+      "ece": 0.0118
+    },
+    "O9.5": {
+      "n": 532,
+      "pred_mean": 0.461,
+      "obs_rate": 0.4455,
+      "ece": 0.042
+    }
+  },
+  "by_league": {},
+  "method": "Walk-forward (on_target) con el camino del motor en vivo (enhance_match_model + fuerza del rival a la fecha) sobre caché de API-Football + api_fixture_stats + preselection enriquecidos; liga nacional, >= 10 partidos previos por equipo; nivel por sede y liga de config/count_level.json y solo partidos posteriores a su ajuste. Referencia: tasa observada por línea y sede. IC por bootstrap de partidos.",
+  "market_comparison": {
+    "schema_version": "1.0-market-benchmark",
+    "family": "ON_TARGET_COLLECTIVE",
+    "competition_type": "DOMESTIC_LEAGUE",
+    "generated_utc": "2026-12-07T19:02:46+00:00",
+    "source": "ledger observations liquidadas; mercado = cuota de apertura sin margen (proporcional)",
+    "n_pairs": 0,
+    "n_fixtures": 0,
+    "n_pairs_no_complementarios": 0,
+    "min_fixtures_for_verdict": 30
+  }
+}

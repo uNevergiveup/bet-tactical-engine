@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import goal_derived, half_stats_markets, minute_derived
+from . import goal_derived, half_goal_markets, half_stats_markets, minute_derived, player_settlement
 from .goal_grid_settlement import NOT_SUPPORTED, PUSH, settle_goal_grid_selection
 
 # Familia de mitad → (familia de tiempo completo equivalente, mitad).
@@ -38,13 +38,14 @@ HALF_FAMILIES = {
     "1X2_H1": ("MATCH_RESULT_1X2", "h1"), "1X2_H2": ("MATCH_RESULT_1X2", "h2"),
     "DOUBLE_CHANCE_H1": ("DOUBLE_CHANCE", "h1"), "DOUBLE_CHANCE_H2": ("DOUBLE_CHANCE", "h2"),
     "BTTS_H1": ("BTTS", "h1"), "BTTS_H2": ("BTTS", "h2"),
-    "DNB_H1": ("DRAW_NO_BET", "h1"),
+    "DNB_H1": ("DRAW_NO_BET", "h1"), "DNB_H2": ("DRAW_NO_BET", "h2"),
 }
 CORNER_FAMILIES = frozenset({"CORNERS_TOTAL", "CORNERS_TEAM", "CORNERS_BOTH_TEAMS", "CORNERS_MOST"})
 CARD_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY", "CARDS_BOTH_TEAMS", "CARDS_MOST"})
 # P8 fase 1: mercados derivados de goles (goal_derived), con marcador final y descanso.
 SUPPORTED_FAMILIES = (frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES | goal_derived.FAMILIES
-                      | minute_derived.FAMILIES | half_stats_markets.FAMILIES)
+                      | minute_derived.FAMILIES | half_stats_markets.FAMILIES
+                      | half_goal_markets.TIMELINE_FAMILIES | player_settlement.FAMILIES)
 
 _COUNT_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 _BOTH_RE = re.compile(r"^\s*(\d+)\s*\+\s*·\s*(s[ií]|no)\s*$", re.I)
@@ -65,6 +66,7 @@ class MatchFacts:
     goals: tuple[tuple[str, int, int | None], ...] | None = None  # (lado, elapsed, extra), 90' (P8 fase 2)
     half_corners: dict[int, tuple[int, int]] | None = None   # {1: (l, v), 2: (l, v)} (P8 fase 3)
     half_cards: dict[int, tuple[int, int, int, int]] | None = None  # {mitad: (amar. l, roj. l, amar. v, roj. v)}
+    players: dict[str, Any] | None = None  # titulares, goleadores y amonestados a 90' (player_settlement)
 
     def half_facts(self) -> "half_stats_markets.HalfFacts":
         cards = None
@@ -217,6 +219,20 @@ def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int,
                 or (facts.hg, facts.ag) != (hg, ag)):
             return NOT_SUPPORTED
         return minute_derived.outcome(str(canonical_key), facts.goals, hg, ag, status=facts.status)
+    if half_goal_markets.first_to_score_period(canonical_key) is not None:
+        if (half_goal_markets.family_of(canonical_key) != str(market_family or "").upper() or facts is None
+                or (facts.hg, facts.ag) != (hg, ag) or facts.status != "FT"):
+            return NOT_SUPPORTED
+        return half_goal_markets.settle_first_to_score(str(canonical_key), facts.goals)
+    if half_goal_markets.parse_lead_key(canonical_key) is not None:
+        if (str(market_family or "").upper() != "LEADS_AT_ANY_TIME" or facts is None
+                or (facts.hg, facts.ag) != (hg, ag) or facts.status != "FT"):
+            return NOT_SUPPORTED
+        return half_goal_markets.settle_lead(str(canonical_key), facts.goals)
+    if str(market_family or "").upper() in player_settlement.FAMILIES:
+        if facts is None or (facts.hg, facts.ag) != (hg, ag):  # eventos > 90' ya excluidos (prórroga)
+            return NOT_SUPPORTED
+        return player_settlement.settle(market_family, canonical_key, literal, facts.players)
     outcome = settle_goal_grid_selection(market_family, canonical_key, hg=hg, ag=ag)
     if outcome != NOT_SUPPORTED or facts is None:
         return outcome

@@ -1,0 +1,120 @@
+{
+  "families": {
+    "PLAYER_SHOTS": {
+      "priors": {
+        "D": 0.4957,
+        "DEFAULT": 0.9696,
+        "M": 1.1756,
+        "F": 2.1373,
+        "G": 0.0025
+      },
+      "shrink_minutes": 360.0,
+      "rate_scale": 1.0,
+      "test_logloss": 0.48143,
+      "test_logloss_anterior": 0.49408
+    },
+    "PLAYER_ON_TARGET": {
+      "priors": {
+        "D": 0.1663,
+        "DEFAULT": 0.4106,
+        "M": 0.5069,
+        "F": 0.9974,
+        "G": 0.0008
+      },
+      "shrink_minutes": 540.0,
+      "rate_scale": 0.95,
+      "test_logloss": 0.3732,
+      "test_logloss_anterior": 0.39168
+    },
+    "PLAYER_FOULS_COMMITTED": {
+      "priors": {
+        "D": 1.7679,
+        "DEFAULT": 2.0493,
+        "M": 2.5467,
+        "F": 2.6368,
+        "G": 0.1973
+      },
+      "shrink_minutes": 360.0,
+      "rate_scale": 1.0,
+      "test_logloss": 0.55195,
+      "test_logloss_anterior": 0.55746
+    },
+    "PLAYER_SCORER": {
+      "priors": {
+        "D": 0.0485,
+        "DEFAULT": 0.1285,
+        "M": 0.1468,
+        "F": 0.3605,
+        "G": 0.0008
+      },
+      "shrink_minutes": 900.0,
+      "rate_scale": 0.95,
+      "test_logloss": 0.18137,
+      "test_logloss_anterior": 0.2012
+    },
+    "PLAYER_CARDS": {
+      "priors": {
+        "D": 0.1952,
+        "DEFAULT": 0.1736,
+        "M": 0.1951,
+        "F": 0.148,
+        "G": 0.0483
+      },
+      "shrink_minutes": 1350.0,
+      "rate_scale": 1.1,
+      "test_logloss": 0.42683,
+      "test_logloss_anterior": 0.45523
+    },
+    "PLAYER_ASSISTS": {
+      "priors": {
+        "D": 0.0509,
+        "DEFAULT": 0.0949,
+        "M": 0.1349,
+        "F": 0.1558,
+        "G": 0.0051
+      },
+      "shrink_minutes": 1350.0,
+      "rate_scale": 0.95,
+      "test_logloss": 0.24214,
+      "test_logloss_anterior": 0.25828
+    },
+    "PLAYER_GOAL_OR_ASSIST": {
+      "priors": {
+        "D": 0.0994,
+        "DEFAULT": 0.2234,
+        "M": 0.2817,
+        "F": 0.5162,
+        "G": 0.0059
+      },
+      "shrink_minutes": 1350.0,
+      "rate_scale": 0.95,
+      "test_logloss": 0.41809,
+      "test_logloss_anterior": 0.44289
+    }
+  },
+  "opponent": {
+    "PLAYER_SHOTS": {
+      "k_matches": 5.0,
+      "beta": 1.0
+    },
+    "PLAYER_ON_TARGET": {
+      "k_matches": 10.0,
+      "beta": 0.5
+    },
+    "PLAYER_FOULS_COMMITTED": {
+      "k_matches": 10.0,
+      "beta": 0.5
+    },
+    "PLAYER_SCORER": {
+      "k_matches": 10.0,
+      "beta": 0.5
+    },
+    "PLAYER_CARDS": {
+      "k_matches": 10.0,
+      "beta": 0.5
+    }
+  },
+  "cut_utc": "2026-10-28T18:00:00+00:00",
+  "source": "tools/evaluate_player_props.py",
+  "note": "nulos de API-Football = 0; priors de titulares por posición; encogimiento y rival fuera de muestra"
+}

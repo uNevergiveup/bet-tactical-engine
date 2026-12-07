@@ -649,6 +649,9 @@ def build_player_fouls_duel_context(
                     "odd": e.get("odd"),
                     "implied_break_even_prob": str(imp) if imp is not None else None,
                     "historical_descriptive_rate": hist_rate,
+                    # Bwin liquida cometidas + recibidas (inferido 2026-12-07); esta tasa es solo de
+                    # cometidas, así que se queda corta frente a la línea comercial.
+                    "contract_note": "BWIN_CUENTA_COMETIDAS_MAS_RECIBIDAS; tasa histórica = solo cometidas",
                     "settlement_status": e.get("settlement_status"),
                     "predictive_probability_status": "PREDICTIVE_PROBABILITY_NOT_ACCREDITED",
                     "lineup_dependency": "VERIFIED" if lineup_status in {"LINEUPS_API_CONFIRMED", "LINEUPS_EXTERNAL_CONFIRMED", "LINEUPS_MANUAL_VERIFIED"} else "LINEUP_DEPENDENCY_PENDING",

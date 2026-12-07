@@ -1,0 +1,181 @@
+{
+  "generated_utc": "2026-12-07T18:23:14.343692+00:00",
+  "metric": "cards",
+  "cut_utc": "2026-10-03T21:30:00+00:00",
+  "k": 50.0,
+  "min_league_n": 20,
+  "fit": {
+    "home": 0.9409,
+    "away": 1.0065,
+    "leagues": {
+      "71": {
+        "factor": 1.0504,
+        "n_train": 170
+      },
+      "72": {
+        "factor": 0.9365,
+        "n_train": 208
+      },
+      "103": {
+        "factor": 0.9565,
+        "n_train": 84
+      },
+      "239": {
+        "factor": 1.0767,
+        "n_train": 57
+      }
+    },
+    "n_train": 525
+  },
+  "test_without": {
+    "n": 523,
+    "brier_mean": 0.178999,
+    "lines": {
+      "p_over_2.5": {
+        "brier": 0.12096,
+        "pred": 0.8438,
+        "obs": 0.8528
+      },
+      "p_over_3.5": {
+        "brier": 0.19573,
+        "pred": 0.6985,
+        "obs": 0.7189
+      },
+      "p_over_4.5": {
+        "brier": 0.23601,
+        "pred": 0.5315,
+        "obs": 0.5392
+      },
+      "p_over_5.5": {
+        "brier": 0.22654,
+        "pred": 0.3722,
+        "obs": 0.3843
+      },
+      "p_over_6.5": {
+        "brier": 0.18711,
+        "pred": 0.2411,
+        "obs": 0.2524
+      },
+      "p_home_over_0.5": {
+        "brier": 0.07992,
+        "pred": 0.8928,
+        "obs": 0.912
+      },
+      "p_home_over_1.5": {
+        "brier": 0.20268,
+        "pred": 0.6731,
+        "obs": 0.7094
+      },
+      "p_home_over_2.5": {
+        "brier": 0.24114,
+        "pred": 0.4278,
+        "obs": 0.4608
+      },
+      "p_home_over_3.5": {
+        "brier": 0.1797,
+        "pred": 0.2338,
+        "obs": 0.2371
+      },
+      "p_away_over_0.5": {
+        "brier": 0.04465,
+        "pred": 0.9033,
+        "obs": 0.956
+      },
+      "p_away_over_1.5": {
+        "brier": 0.19288,
+        "pred": 0.6938,
+        "obs": 0.7266
+      },
+      "p_away_over_2.5": {
+        "brier": 0.23905,
+        "pred": 0.4501,
+        "obs": 0.457
+      },
+      "p_away_over_3.5": {
+        "brier": 0.18062,
+        "pred": 0.2509,
+        "obs": 0.2467
+      }
+    },
+    "pred_home": 2.42,
+    "real_home": 2.501,
+    "pred_away": 2.511,
+    "real_away": 2.608
+  },
+  "test_with": {
+    "n": 523,
+    "brier_mean": 0.182157,
+    "lines": {
+      "p_over_2.5": {
+        "brier": 0.12261,
+        "pred": 0.831,
+        "obs": 0.8528
+      },
+      "p_over_3.5": {
+        "brier": 0.20013,
+        "pred": 0.6828,
+        "obs": 0.7189
+      },
+      "p_over_4.5": {
+        "brier": 0.24156,
+        "pred": 0.5173,
+        "obs": 0.5392
+      },
+      "p_over_5.5": {
+        "brier": 0.23149,
+        "pred": 0.3626,
+        "obs": 0.3843
+      },
+      "p_over_6.5": {
+        "brier": 0.19093,
+        "pred": 0.2367,
+        "obs": 0.2524
+      },
+      "p_home_over_0.5": {
+        "brier": 0.08149,
+        "pred": 0.8784,
+        "obs": 0.912
+      },
+      "p_home_over_1.5": {
+        "brier": 0.20746,
+        "pred": 0.6453,
+        "obs": 0.7094
+      },
+      "p_home_over_2.5": {
+        "brier": 0.24681,
+        "pred": 0.3996,
+        "obs": 0.4608
+      },
+      "p_home_over_3.5": {
+        "brier": 0.18227,
+        "pred": 0.2139,
+        "obs": 0.2371
+      },
+      "p_away_over_0.5": {
+        "brier": 0.04488,
+        "pred": 0.9046,
+        "obs": 0.956
+      },
+      "p_away_over_1.5": {
+        "brier": 0.19457,
+        "pred": 0.6993,
+        "obs": 0.7266
+      },
+      "p_away_over_2.5": {
+        "brier": 0.24147,
+        "pred": 0.4602,
+        "obs": 0.457
+      },
+      "p_away_over_3.5": {
+        "brier": 0.18237,
+        "pred": 0.2625,
+        "obs": 0.2467
+      }
+    },
+    "pred_home": 2.311,
+    "real_home": 2.501,
+    "pred_away": 2.562,
+    "real_away": 2.608
+  },
+  "improves_out_of_sample": false
+}

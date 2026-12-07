@@ -22,6 +22,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterable
 
+from bet_engine.markets import player_settlement
 from bet_engine.markets.stats_settlement import MatchFacts
 
 CACHE_SUBDIR = Path(".api_football_history_cache") / "fixtures"
@@ -104,7 +105,8 @@ def detail_summary(fx: dict) -> dict[str, Any] | None:
     return {"fixture_id": fixture.get("id"), "status": status, "fulltime": list(ft),
             "halftime": list(ht) if ht else None,
             "team_ids": {s: (teams.get(s) or {}).get("id") for s in ("home", "away")},
-            "team_stats": team_stats_from_detail(fx), "goals": goal_timeline(fx)}
+            "team_stats": team_stats_from_detail(fx), "goals": goal_timeline(fx),
+            "players": player_settlement.player_summary(fx)}
 
 
 def scan_cache(outputs_root: Path, fixture_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
@@ -219,7 +221,8 @@ def build_facts(score: dict[str, int], summary: dict[str, Any] | None, *,
                       reds=pair("red") or ((0, 0) if pair("yellow") else None),
                       team_names=dict(team_names or {}),
                       goals=tuple((g[0], int(g[1]), g[2]) for g in goals) if isinstance(goals, list) else None,
-                      half_corners=half_corners, half_cards=half_cards)
+                      half_corners=half_corners, half_cards=half_cards,
+                      players=summary.get("players") if isinstance(summary.get("players"), dict) else None)
 
 
 class FactsLookup:
@@ -235,12 +238,14 @@ class FactsLookup:
         missing = ids - set(self.summaries)
         # Resúmenes de final_scores anteriores a P8 fase 2 no traen la línea de goles: se completa
         # desde la caché si el marcador coincide.
-        no_goals = {f for f, s in self.summaries.items() if "goals" not in s}
+        # Igual con goleadores y tarjetas por jugador (2026-12-07).
+        no_goals = {f for f, s in self.summaries.items() if "goals" not in s or "players" not in s}
         cached = scan_cache(self.outputs_root, missing | no_goals)
         for fid in no_goals:
             extra = cached.pop(fid, None)
             if extra and extra.get("fulltime") == self.summaries[fid].get("fulltime"):
-                self.summaries[fid] = {**self.summaries[fid], "goals": extra.get("goals")}
+                self.summaries[fid] = {**self.summaries[fid], "goals": extra.get("goals"),
+                                       "players": extra.get("players")}
         self.summaries.update({f: s for f, s in cached.items() if f in missing})
 
     def _from_final_scores(self, ids: set[int]) -> dict[int, dict[str, Any]]:

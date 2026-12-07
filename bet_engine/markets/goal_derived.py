@@ -33,6 +33,8 @@ SideOf = Callable[[str], "str | None"]
 # Prefijo de clave → familia. El orden importa (prefijos más largos primero).
 _FAMILY_BY_PREFIX = (
     ("gd_half_most_goals_", "HALF_MOST_GOALS"),
+    ("gd_half_win_to_nil_", "WIN_TO_NIL_HALF"),
+    ("gd_clean_sheet_", "CLEAN_SHEET"),
     ("gd_goals_odd_even_", "GOALS_ODD_EVEN"),
     ("gd_exact_total_", "EXACT_TOTAL_GOALS"),
     ("gd_multigoal_", "MULTIGOAL_MATCH"),
@@ -63,7 +65,7 @@ FAMILIES = frozenset(f for _, f in _FAMILY_BY_PREFIX)
 # su precio sin margen se puede sacar del propio encabezado.
 PARTITION_FAMILIES = frozenset({
     "HALF_MOST_GOALS", "GOALS_ODD_EVEN", "EXACT_TOTAL_GOALS", "WINNING_MARGIN", "WIN_BY_EXACTLY",
-    "HT_FT", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "TEAM_TO_SCORE", "WIN_TO_NIL", "RESULT_AND_BTTS",
+    "HT_FT", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "TEAM_TO_SCORE", "WIN_TO_NIL", "WIN_TO_NIL_HALF", "CLEAN_SHEET", "RESULT_AND_BTTS",
     "BTTS_AND_ANY_WIN", "BTTS_AND_TOTAL", "WIN_BOTH_HALVES", "H1_RESULT_AND_TOTAL",
 })
 MAX_HALF_GOALS = 7  # truncado por equipo y mitad al enumerar 1.ª × 2.ª parte
@@ -161,6 +163,10 @@ def _classify_key(header: str, sel: str, side_of: SideOf) -> str | None:  # noqa
         m = re.fullmatch(r"(.+?)\s+(si|no)", sel)
         rng = _range(m.group(1)) if m else None
         return f"gd_multigoal_{scope}_{rng}_{_yn(m.group(2))}" if rng else None
+    # 2026-12-07: "gana sin recibir goles" / "gana a cero" por mitad (antes sin mapear).
+    m = re.fullmatch(r"(.+?) gana (?:sin recibir goles|a cero)", base)
+    if m and scope in ("h1", "h2") and _yn(sel) and _code(m.group(1), side_of) in ("h", "a"):
+        return f"gd_half_win_to_nil_{scope}_{_code(m.group(1), side_of)}_{_yn(sel)}"
     if scope != "ft":
         return None
 
@@ -220,9 +226,12 @@ def _classify_key(header: str, sel: str, side_of: SideOf) -> str | None:  # noqa
     m = re.fullmatch(r"(.+?) marca", base)
     if m and yn and _code(m.group(1), side_of) in ("h", "a"):
         return f"gd_team_scores_{_code(m.group(1), side_of)}_{yn}"
-    m = re.fullmatch(r"(.+?) gana sin recibir goles", base)
+    m = re.fullmatch(r"(.+?) gana (?:sin recibir goles|a cero)", base)
     if m and yn and _code(m.group(1), side_of) in ("h", "a"):
         return f"gd_win_to_nil_{_code(m.group(1), side_of)}_{yn}"
+    m = re.fullmatch(r"(.+?) mantiene la porteria a cero", base)
+    if m and yn and _code(m.group(1), side_of) in ("h", "a"):
+        return f"gd_clean_sheet_{_code(m.group(1), side_of)}_{yn}"
     m = re.fullmatch(r"(.+?) no cuenta", base)
     if m:
         excluded = _code(m.group(1), side_of)
@@ -325,7 +334,7 @@ def needs_halves(key: str) -> bool:
     """True si la regla necesita el marcador al descanso."""
     fam = family_of(key)
     if fam in ("HALF_MOST_GOALS", "HT_FT", "HT_OR_FT", "WIN_BOTH_HALVES", "WIN_EITHER_HALF",
-               "HT_LEAD_NOT_WIN", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "H1_RESULT_AND_TOTAL"):
+               "HT_LEAD_NOT_WIN", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "H1_RESULT_AND_TOTAL", "WIN_TO_NIL_HALF"):
         return True
     scope_index = {"GOALS_ODD_EVEN": 4, "EXACT_TOTAL_GOALS": 3, "MULTIGOAL_MATCH": 2}.get(fam)
     if scope_index is not None:
@@ -417,6 +426,15 @@ def outcome(key: str, fh: int, fa: int, hh: int | None = None, ha: int | None = 
         side = parts[4]
         hit = (fh > 0 and fa == 0) if side == "h" else (fa > 0 and fh == 0)
         return hit == (parts[5] == "yes")
+    if fam == "WIN_TO_NIL_HALF":  # gd_half_win_to_nil_{h1|h2}_{h|a}_{yes|no}
+        if hh is None or ha is None:
+            return NOT_SUPPORTED
+        gh, ga = (hh, ha) if parts[5] == "h1" else (fh - hh, fa - ha)
+        hit = (gh > 0 and ga == 0) if parts[6] == "h" else (ga > 0 and gh == 0)
+        return hit == (parts[7] == "yes")
+    if fam == "CLEAN_SHEET":  # gd_clean_sheet_{h|a}_{yes|no}: el rival no marca
+        conceded = fa if parts[3] == "h" else fh
+        return (conceded == 0) == (parts[4] == "yes")
     if fam == "TEAM_EXCLUDED":
         excluded, pick = parts[2], parts[3]
         if r == excluded:
@@ -525,6 +543,10 @@ def _group_id(key: str) -> str | None:
         return f"{fam}:{p[3]}"
     if fam == "WIN_TO_NIL":
         return f"{fam}:{p[4]}"
+    if fam == "WIN_TO_NIL_HALF":
+        return f"{fam}:{p[5]}:{p[6]}"
+    if fam == "CLEAN_SHEET":
+        return f"{fam}:{p[3]}"
     return fam
 
 

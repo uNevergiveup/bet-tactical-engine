@@ -82,14 +82,11 @@ class ConfigProfileTests(unittest.TestCase):
     def test_default_profile(self):
         name,start,end=resolve_window(DEFAULT_WINDOW_CONFIG)
         self.assertEqual((name,start,end),('normal',time(15),time(3)))
-    def test_extended_profile(self):
-        name,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'ampliada')
-        self.assertEqual((name,start,end),('ampliada',time(15),time(3)))
     def test_override_end(self):
         name,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'normal',end_override=time(4))
         self.assertEqual((name,start,end),('normal',time(15),time(4)))
     def test_override_start(self):
-        _,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'ampliada',start_override=time(19))
+        _,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'normal',start_override=time(19))
         self.assertEqual((start,end),(time(19),time(3)))
     def test_unknown_profile(self):
         with self.assertRaises(TrialError): resolve_window(DEFAULT_WINDOW_CONFIG,'inexistente')
@@ -107,7 +104,7 @@ class ConfigProfileTests(unittest.TestCase):
             x,used,path=load_window_config(root)
             self.assertTrue(used)
             self.assertEqual(path,cfg)
-            self.assertEqual(resolve_window(x,'ampliada')[2],time(3))
+            self.assertEqual(resolve_window(x,'normal')[2],time(3))
     def test_no_file_uses_bundled_default(self):
         with TemporaryDirectory() as td:
             x,used,_=load_window_config(Path(td))
@@ -140,13 +137,13 @@ class ConfigProfileTests(unittest.TestCase):
             with self.assertRaises(TrialError):load_window_config(root)
     def test_show_config_no_producers_required(self):
         with TemporaryDirectory() as td:
-            self.assertEqual(main(['--root',td,'--date','2026-11-01','--window','ampliada','--show-config']),0)
+            self.assertEqual(main(['--root',td,'--date','2026-11-01','--window','normal','--show-config']),0)
     def test_show_config_from_installed_file(self):
         with TemporaryDirectory() as td:
             root=Path(td);dump(root/'config/prematch_windows.json',DEFAULT_WINDOW_CONFIG)
             self.assertEqual(main(['--root',td,'--date','2026-11-01','--window','normal','--show-config']),0)
     def test_profile_ends_night_next_day(self):
-        _,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'ampliada')
+        _,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'normal')
         _,finish=local_window(date(2026,11,1),start,end)
         self.assertEqual(finish.isoformat(),'2026-11-02T03:00:00+01:00')
     def test_prepared_scan_window_different_folders(self):

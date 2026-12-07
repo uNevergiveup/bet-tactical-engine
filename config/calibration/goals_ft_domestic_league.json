@@ -3,10 +3,10 @@
   "family": "GOALS_FT",
   "competition_type": "DOMESTIC_LEAGUE",
   "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
-  "generated_utc": "2026-12-05T21:16:08.428914+00:00",
+  "generated_utc": "2026-12-07T19:02:43.822846+00:00",
   "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_calibration_artifact.py",
   "code_hashes": {
-    "bet_engine/modeling/distributions.py": "07b9bda2600d7163cea4c87b12f62bb620d7be56d789e0d089f8c377ce17f2aa"
+    "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf"
   },
   "corpus_sources": [
     {
@@ -43,27 +43,28 @@
     "schema_version": "1.0-market-benchmark",
     "family": "GOALS_FT",
     "competition_type": "DOMESTIC_LEAGUE",
-    "generated_utc": "2026-12-06T16:32:06+00:00",
+    "generated_utc": "2026-12-07T19:02:46+00:00",
     "source": "ledger observations liquidadas; mercado = cuota de apertura sin margen (proporcional)",
-    "n_pairs": 221,
-    "n_fixtures": 38,
+    "n_pairs": 367,
+    "n_fixtures": 61,
+    "n_pairs_no_complementarios": 0,
     "min_fixtures_for_verdict": 30,
     "window": {
       "start_utc": "2026-12-03T21:00:00+00:00",
-      "end_utc": "2026-12-06T01:00:00+00:00"
+      "end_utc": "2026-12-06T22:00:00+00:00"
     },
-    "brier_market": 0.167111,
-    "brier_model_raw": 0.172875,
-    "gain_raw": -0.005764,
+    "brier_market": 0.16055,
+    "brier_model_raw": 0.164918,
+    "gain_raw": -0.004368,
     "gain_raw_ci95": [
-      -0.018247,
-      0.006853
+      -0.012397,
+      0.003733
     ],
-    "brier_model_eff": 0.168141,
-    "gain_eff": -0.00103,
+    "brier_model_eff": 0.161313,
+    "gain_eff": -0.000763,
     "gain_eff_ci95": [
-      -0.007456,
-      0.005125
+      -0.005273,
+      0.003649
     ]
   }
 }

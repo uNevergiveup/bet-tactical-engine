@@ -967,7 +967,7 @@ def main(argv=None):
     parser.add_argument('--check-final-odds',action='store_true',help='Con --review: exigir una captura cercana al kickoff y fresca')
     parser.add_argument('--review-min-lead',type=int,default=REVIEW_MIN_LEAD_MINUTES,
                         help='Margen mínimo para revalidar un handoff ya preparado (>=5; no cambia la preparación T-45)')
-    parser.add_argument('--window', choices=['normal','ampliada'])
+    parser.add_argument('--window', choices=['normal'])
     parser.add_argument('--competition-scope',choices=['adult-open','domestic-top-tier','top-tier-and-senior-cups'],default='adult-open',
                         help='adult-open: todas las competiciones adultas; top-tier-and-senior-cups: 1a division M/F y copas absolutas; domestic-top-tier: filtro legado')
     parser.add_argument('--dry-run', '--show-config', dest='dry_run', action='store_true')

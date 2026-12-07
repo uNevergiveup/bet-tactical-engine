@@ -30,6 +30,7 @@ from bet_engine.modeling.distributions import (
     _gamma_rate_bounds,
     build_count_pmf,
     convolve_pmfs,
+    count_level_factors,
 )
 
 FAMILY = "CARDS"
@@ -81,6 +82,13 @@ def build_cards_family(bundle: MatchObservationBundle, *, history_limit: int = 2
     if nh == 0 and na == 0:
         return None
     lh, la = est_h["lambda"], est_a["lambda"]
+    vh, va = est_h["variance"], est_a["variance"]
+    # Nivel por sede y liga (distributions.COUNT_LEVEL_PATH, 2026-12-07); varianza reescalada (φ igual).
+    fh, fa = count_level_factors(METRIC, bundle.league_id)
+    if (fh, fa) != (1.0, 1.0):
+        lh, la = lh * fh, la * fa
+        vh = vh * fh if vh is not None else None
+        va = va * fa if va is not None else None
     n_eff_h, n_eff_a = est_h["n_eff"], est_a["n_eff"]
     wh, wa = est_h["warnings"], est_a["warnings"]
     eff_n = min(n_eff_h, n_eff_a) if min(nh, na) > 0 else float(min(nh, na))
@@ -88,8 +96,8 @@ def build_cards_family(bundle: MatchObservationBundle, *, history_limit: int = 2
     n_post_a = max(1.0, (n_eff_a + 8.0) * (0.85 if "COMPETITION_MIX_FALLBACK" in wa else 1.0))
     lh_low, lh_high = _gamma_rate_bounds(lh, n_post_h, est_h["phi"])
     la_low, la_high = _gamma_rate_bounds(la, n_post_a, est_a["phi"])
-    pmf_h, m_h, disp_h = build_count_pmf(lh, est_h["variance"], nh, max_k=30)
-    pmf_a, m_a, disp_a = build_count_pmf(la, est_a["variance"], na, max_k=30)
+    pmf_h, m_h, disp_h = build_count_pmf(lh, vh, nh, max_k=30)
+    pmf_a, m_a, disp_a = build_count_pmf(la, va, na, max_k=30)
     pmf_tot = convolve_pmfs(pmf_h, pmf_a)
     return FamilyDistributionEstimate(
         family=FAMILY,

@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0-calibration-accreditation",
+  "family": "GOALS_H2",
+  "competition_type": "DOMESTIC_LEAGUE",
+  "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
+  "generated_utc": "2026-12-07T19:02:45.886974+00:00",
+  "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family GOALS_H2",
+  "code_hashes": {
+    "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
+    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7",
+    "tools/evaluate_h2_goal_share.py": "d982a213fcbfdbc8f968f47cb89152baa1ea88ab582a1830f447dee3541da124"
+  },
+  "corpus_sources": [
+    {
+      "path": "audit/iteracion_2_5_h2/PREDICCIONES_OOS_H2.csv",
+      "sha256": "309cdcce738e595370f4ee3b0ce781753a89828d15e91202fe3cdfa825945326"
+    }
+  ],
+  "oos_window": {
+    "start_utc": "2026-10-04T19:00:00+00:00",
+    "end_utc": "2026-12-06T22:00:00+00:00"
+  },
+  "leakage_violations": 0,
+  "aggregate": {
+    "oos_n": 532,
+    "oos_selections": 1596,
+    "ece": 0.029769,
+    "brier": 0.187114,
+    "baseline_brier": 0.191417,
+    "log_loss": 0.55769,
+    "baseline_log_loss": 0.568286,
+    "brier_improvement_mean": 0.004303,
+    "brier_improvement_ci95_low": 0.000888,
+    "brier_improvement_ci95_high": 0.007542
+  },
+  "by_stratum": {
+    "O0.5": {
+      "n": 532,
+      "pred_mean": 0.7799,
+      "obs_rate": 0.7801,
+      "ece": 0.0232
+    },
+    "O1.5": {
+      "n": 532,
+      "pred_mean": 0.4508,
+      "obs_rate": 0.4323,
+      "ece": 0.0305
+    },
+    "O2.5": {
+      "n": 532,
+      "pred_mean": 0.2009,
+      "obs_rate": 0.1955,
+      "ece": 0.0371
+    }
+  },
+  "by_league": {},
+  "method": "2.ª parte: λ(90') del motor en vivo (walk-forward, enhance_match_model + fuerza del rival) × fracción por sede ajustada en la primera mitad temporal (config/count_level.json goals_h2); goles Poisson independientes; solo partidos posteriores al ajuste. Referencia: tasa observada por línea y sede. IC por bootstrap de partidos.",
+  "market_comparison": {
+    "schema_version": "1.0-market-benchmark",
+    "family": "GOALS_H2",
+    "competition_type": "DOMESTIC_LEAGUE",
+    "generated_utc": "2026-12-07T19:02:46+00:00",
+    "source": "ledger observations liquidadas; mercado = cuota de apertura sin margen (proporcional)",
+    "n_pairs": 0,
+    "n_fixtures": 0,
+    "n_pairs_no_complementarios": 0,
+    "min_fixtures_for_verdict": 30
+  }
+}

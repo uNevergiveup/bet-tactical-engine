@@ -14,9 +14,14 @@ from prematch_cache_record import acquisition_before, historical_available, temp
 METRICS = {
     "PLAYER_SHOTS": ("total_shots", (("shots", "total"),)),
     "PLAYER_ON_TARGET": ("shots_on_target", (("shots", "on"),)),
-    "PLAYER_FOULS_COMMITTED": ("fouls_committed", (("fouls", "committed"),)),
+    # Bwin "Jugador - Total de faltas (N+)" cuenta faltas COMETIDAS + RECIBIDAS (inferido el 2026-12-07:
+    # 1.530 cuotas de 22 partidos terminados; implícita 79,5/50,7/26,3 % en 1+/2+/3+ frente a 77,6/51,7/
+    # 27,6 % de cometidas + recibidas y 53,9/23,4/10,0 % de solo cometidas). La familia conserva su nombre.
+    "PLAYER_FOULS_COMMITTED": ("fouls_committed_plus_drawn", (("fouls", "committed"), ("fouls", "drawn"))),
     "PLAYER_ASSISTS": ("assists", (("goals", "assists"),)),
-    "PLAYER_CARDS": ("yellow_cards_proxy", (("cards", "yellow"),)),
+    # Bwin "Recibe una tarjeta": amarilla o roja (2026-12-07; antes solo amarillas y sin precio).
+    "PLAYER_CARDS": ("cards_yellow_or_red", (("cards", "yellow"), ("cards", "red"))),
+    "PLAYER_SCORER": ("goals", (("goals", "total"),)),
     "PLAYER_GOAL_OR_ASSIST": ("goals_plus_assists", (("goals", "total"), ("goals", "assists"))),
 }
 
@@ -202,6 +207,19 @@ def _appearances(records, match, cutoff):
     return players, sources, coaches
 
 
+def stat_value(stats, block, key):
+    """Valor de una estadística de jugador con minutos. API-Football escribe el cero como `0` o
+    como `null` según el partido (nunca mezcla ambos en el mismo partido: 2.200 partidos de la
+    caché, 2026-12-07), así que `null` dentro de un bloque presente es 0. Tratarlo como dato
+    ausente dejaba en la muestra solo los partidos con el suceso e inflaba la tasa. Bloque ausente
+    = sin dato."""
+    block_doc = stats.get(block)
+    if not isinstance(block_doc, dict):
+        return None
+    value = block_doc.get(key)
+    return 0 if value is None else _count(value)
+
+
 def _count(value):
     return value if type(value) in (int, float) and isfinite(value) and value >= 0 else None
 
@@ -244,7 +262,7 @@ def link_player_props(entries, history, match, cutoff):
             metric, fields = METRICS[family]
             sample = []
             for game in sorted(games.values(), key=lambda item: item["kickoff_utc"], reverse=True):
-                values = [_count((game["stats"].get(block) or {}).get(key)) for block, key in fields]
+                values = [stat_value(game["stats"], block, key) for block, key in fields]
                 if all(value is not None for value in values):
                     row_out = {k: v for k, v in game.items() if k not in {"name", "stats"}}
                     micro = _extract_player_micro(game["stats"], metric)
@@ -266,6 +284,58 @@ def link_player_props(entries, history, match, cutoff):
                 }
                 if side in coaches:
                     ev_doc["recent_coach_in_sample"] = coaches[side]
+                from bet_engine.markets.staking_and_policy import player_props_params
+
+                ev_doc["opponent_factor"] = round(
+                    opponent_factor(match, side, family, cutoff, player_props_params().get("opponent")), 4)
                 linked[entry["selection_id"]] = ev_doc
         coverage[family][status] += 1
     return linked, {"priced_player_options": len(props), "by_family": coverage}, list(sources.values())
+
+
+# 2026-12-07: ajuste por rival de los props de jugador. Lo que concede el rival por partido en la
+# estadística de equipo de la familia (remates, a puerta, faltas, amarillas, goles) frente a la media
+# de la liga, encogido con `k_matches` partidos de la media y elevado a `beta`; ambos ajustados fuera
+# de muestra (`tools/evaluate_player_props.py` → `config/player_props.json`).
+OPPONENT_METRIC = {
+    "PLAYER_SHOTS": "shots", "PLAYER_ON_TARGET": "on_target", "PLAYER_FOULS_COMMITTED": "fouls",  # faltas del rival
+    "PLAYER_CARDS": "yellow", "PLAYER_SCORER": "goals", "PLAYER_ASSISTS": "goals", "PLAYER_GOAL_OR_ASSIST": "goals",
+}
+
+
+def opponent_factor_from_rows(opp_conceded, league_values, k_matches, beta):
+    """`opp_conceded`: valores por partido que concede el rival; `league_values`: valores de la liga
+    (producción y concesión de los partidos de ambos equipos) para la media."""
+    league = [v for v in league_values if v is not None]
+    opp = [v for v in opp_conceded if v is not None]
+    if not league or not beta:
+        return 1.0
+    mean = sum(league) / len(league)
+    if mean <= 0:
+        return 1.0
+    shrunk = (sum(opp) + k_matches * mean) / (len(opp) + k_matches)
+    return (shrunk / mean) ** beta
+
+
+def opponent_factor(match, side, family, cutoff, params):
+    """Factor para un jugador del lado `side` con las observaciones de equipo de la preselección."""
+    metric = OPPONENT_METRIC.get(family)
+    spec = (params or {}).get(family) or {}
+    if not metric or not spec.get("beta") or side not in ("home", "away"):
+        return 1.0
+    obs = match.get("statistical_observations") or {}
+    other = "away" if side == "home" else "home"
+
+    def rows(s):
+        out = []
+        for row in obs.get(s) or []:
+            kickoff = temporal_stamp(row.get("kickoff_utc"))
+            if (row.get("status") == "FT" and kickoff is not None and kickoff < cutoff
+                    and (row.get("league_id"), row.get("season")) == (match.get("league_id"), match.get("season"))):
+                out.append(row)
+        return out
+
+    opp_rows = rows(other)
+    conceded = [_count((r.get("conceded") or {}).get(metric)) for r in opp_rows]
+    league = [_count((r.get(k) or {}).get(metric)) for s in ("home", "away") for r in rows(s) for k in ("own", "conceded")]
+    return opponent_factor_from_rows(conceded, league, float(spec.get("k_matches", 10)), float(spec["beta"]))

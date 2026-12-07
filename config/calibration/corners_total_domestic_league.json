@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0-calibration-accreditation",
+  "family": "CORNERS_TOTAL",
+  "competition_type": "DOMESTIC_LEAGUE",
+  "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
+  "generated_utc": "2026-12-07T19:02:44.639041+00:00",
+  "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family CORNERS_TOTAL",
+  "code_hashes": {
+    "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
+    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7"
+  },
+  "corpus_sources": [
+    {
+      "path": "audit/iteracion_2_3_corners/PREDICCIONES_OOS_CORNERS.csv",
+      "sha256": "9fbca85af6b045d40603e1a012a6fab9c52762e2aa61c370a8c2e5435bccb7f0"
+    }
+  ],
+  "oos_window": {
+    "start_utc": "2026-10-03T21:05:00+00:00",
+    "end_utc": "2026-12-06T22:00:00+00:00"
+  },
+  "leakage_violations": 0,
+  "aggregate": {
+    "oos_n": 532,
+    "oos_selections": 3192,
+    "ece": 0.021655,
+    "brier": 0.213666,
+    "baseline_brier": 0.221249,
+    "log_loss": 0.61645,
+    "baseline_log_loss": 0.633509,
+    "brier_improvement_mean": 0.007583,
+    "brier_improvement_ci95_low": 0.002503,
+    "brier_improvement_ci95_high": 0.012925
+  },
+  "by_stratum": {
+    "O10.5": {
+      "n": 532,
+      "pred_mean": 0.4522,
+      "obs_rate": 0.4699,
+      "ece": 0.0476
+    },
+    "O11.5": {
+      "n": 532,
+      "pred_mean": 0.3613,
+      "obs_rate": 0.3628,
+      "ece": 0.0257
+    },
+    "O12.5": {
+      "n": 532,
+      "pred_mean": 0.281,
+      "obs_rate": 0.2914,
+      "ece": 0.0209
+    },
+    "O7.5": {
+      "n": 532,
+      "pred_mean": 0.7432,
+      "obs_rate": 0.7707,
+      "ece": 0.0325
+    },
+    "O8.5": {
+      "n": 532,
+      "pred_mean": 0.6489,
+      "obs_rate": 0.6786,
+      "ece": 0.0356
+    },
+    "O9.5": {
+      "n": 532,
+      "pred_mean": 0.5498,
+      "obs_rate": 0.5639,
+      "ece": 0.0243
+    }
+  },
+  "by_league": {},
+  "method": "Walk-forward (corners) con el camino del motor en vivo (enhance_match_model + fuerza del rival a la fecha) sobre caché de API-Football + api_fixture_stats + preselection enriquecidos; liga nacional, >= 10 partidos previos por equipo; nivel por sede y liga de config/count_level.json y solo partidos posteriores a su ajuste. Referencia: tasa observada por línea y sede. IC por bootstrap de partidos.",
+  "market_comparison": {
+    "schema_version": "1.0-market-benchmark",
+    "family": "CORNERS_TOTAL",
+    "competition_type": "DOMESTIC_LEAGUE",
+    "generated_utc": "2026-12-07T19:02:46+00:00",
+    "source": "ledger observations liquidadas; mercado = cuota de apertura sin margen (proporcional)",
+    "n_pairs": 244,
+    "n_fixtures": 42,
+    "n_pairs_no_complementarios": 0,
+    "min_fixtures_for_verdict": 30,
+    "window": {
+      "start_utc": "2026-12-04T17:00:00+00:00",
+      "end_utc": "2026-12-06T22:00:00+00:00"
+    },
+    "brier_market": 0.226543,
+    "brier_model_raw": 0.224243,
+    "gain_raw": 0.0023,
+    "gain_raw_ci95": [
+      -0.006599,
+      0.011447
+    ],
+    "brier_model_eff": 0.224243,
+    "gain_eff": 0.0023,
+    "gain_eff_ci95": [
+      -0.006599,
+      0.011447
+    ]
+  }
+}

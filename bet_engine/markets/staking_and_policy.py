@@ -14,8 +14,10 @@ Principios de diseño:
 
 from __future__ import annotations
 
+import json
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 DEFAULT_BANKROLL: float = 1000.0
@@ -70,9 +72,42 @@ _PLAYER_PRIOR_PER90: dict[str, dict[str, float]] = {
     "PLAYER_FOULS_COMMITTED": {"F": 1.25, "M": 1.55, "D": 1.35, "G": 0.10, "DEFAULT": 1.40},
     "PLAYER_GOAL_OR_ASSIST": {"F": 0.46, "M": 0.27, "D": 0.13, "G": 0.01, "DEFAULT": 0.28},
     "PLAYER_ASSISTS": {"F": 0.18, "M": 0.16, "D": 0.08, "G": 0.01, "DEFAULT": 0.14},
+    # 2026-12-07: goleador (goles por 90') y tarjeta (amarilla o roja por 90'), referencias de ligas top.
+    "PLAYER_SCORER": {"F": 0.36, "M": 0.12, "D": 0.04, "G": 0.0, "DEFAULT": 0.15},
+    "PLAYER_CARDS": {"F": 0.13, "M": 0.20, "D": 0.21, "G": 0.04, "DEFAULT": 0.18},
 }
 _PLAYER_SHRINK_MINUTES: float = 180.0  # Equivalente a 2 partidos completos de 90'
 _PLAYER_NB_DISPERSION: float = 9.0
+# 2026-12-07: priors por posición y encogimiento por familia ajustados fuera de muestra con la caché
+# de API-Football (`tools/evaluate_player_props.py` → `config/player_props.json`). Sin el archivo se
+# usan los valores de arriba. `PLAYER_PROPS_OVERRIDE` es para tests.
+PLAYER_PROPS_CONFIG = Path(__file__).resolve().parents[2] / "config" / "player_props.json"
+PLAYER_PROPS_OVERRIDE: dict[str, Any] | None = None
+_player_props_cache: dict[str, Any] | None = None
+
+
+def player_props_params() -> dict[str, Any]:
+    global _player_props_cache
+    if PLAYER_PROPS_OVERRIDE is not None:
+        return PLAYER_PROPS_OVERRIDE
+    if _player_props_cache is None:
+        try:
+            _player_props_cache = json.loads(PLAYER_PROPS_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _player_props_cache = {}
+    return _player_props_cache
+
+
+def _player_rate_scale(fam: str) -> float:
+    params = (player_props_params().get("families") or {}).get(fam) or {}
+    return float(params.get("rate_scale", 1.0))
+
+
+def _player_prior_and_shrink(fam: str, position: str) -> tuple[float, float]:
+    params = (player_props_params().get("families") or {}).get(fam) or {}
+    priors = params.get("priors") or _PLAYER_PRIOR_PER90.get(fam, _PLAYER_PRIOR_PER90["PLAYER_SHOTS"])
+    prior = priors.get(position, priors.get("DEFAULT", 0.0))
+    return float(prior), float(params.get("shrink_minutes", _PLAYER_SHRINK_MINUTES))
 
 
 def is_cross_league_club_competition(league_name: str | None, country: str | None = None) -> bool:
@@ -244,23 +279,17 @@ def evaluate_player_prop_quant(
     lineup_confirmed: bool = False,
     min_acceptable_odd: float | None = None,
     settlement_verified: bool = True,
+    opponent_factor: float | None = None,
 ) -> dict[str, Any]:
     """Modela tasa por 90' con regularización Empirical Bayes y distribución Binomial Negativa
     para props de jugador (Tiros, SOT, Faltas, G+A), exigiendo titularidad oficial al cierre.
+    `opponent_factor` multiplica la tasa esperada por lo que concede el rival frente a la media de
+    la liga (`hour_batch_players.opponent_factor`; 1.0 = sin ajuste).
     """
     fam = str(market_family or "").upper()
     if not player_evidence or odd is None or odd <= 1.0:
         return {
             "status": "SIN_EVIDENCIA_SUFICIENTE_JUGADOR",
-            "bet_authorized": False,
-            "correlation_axis": correlation_axis_for_family(fam),
-            "p_model": None,
-            "ev_model": None,
-        }
-
-    if fam == "PLAYER_CARDS":
-        return {
-            "status": "NO_ACCIONABLE_TARJETAS_SOLO_PROXY_AMARILLAS",
             "bet_authorized": False,
             "correlation_axis": correlation_axis_for_family(fam),
             "p_model": None,
@@ -290,13 +319,15 @@ def evaluate_player_prop_quant(
 
     positions = [str(g.get("position") or "").strip().upper()[:1] for g in usable if g.get("position")]
     dom_pos = max(set(positions), key=positions.count) if positions else "DEFAULT"
-    fam_priors = _PLAYER_PRIOR_PER90.get(fam, _PLAYER_PRIOR_PER90["PLAYER_SHOTS"])
-    prior_per90 = fam_priors.get(dom_pos, fam_priors["DEFAULT"])
+    prior_per90, shrink_minutes = _player_prior_and_shrink(fam, dom_pos)
+    if opponent_factor is None:
+        opponent_factor = player_evidence.get("opponent_factor")
+    opp = max(0.5, min(1.6, float(opponent_factor or 1.0))) * _player_rate_scale(fam)
 
     raw_per90 = (total_events / total_mins) * 90.0
     shrunk_per90 = (
-        (total_mins * raw_per90 + _PLAYER_SHRINK_MINUTES * prior_per90)
-        / (total_mins + _PLAYER_SHRINK_MINUTES)
+        (total_mins * raw_per90 + shrink_minutes * prior_per90)
+        / (total_mins + shrink_minutes)
     )
     avg_starter_mins = (
         sum(float(g["minutes"]) for g in starters) / len(starters)
@@ -304,16 +335,16 @@ def evaluate_player_prop_quant(
         else (total_mins / len(usable))
     )
     expected_mins = max(65.0, min(90.0, avg_starter_mins))
-    expected_rate = shrunk_per90 * (expected_mins / 90.0)
+    expected_rate = shrunk_per90 * (expected_mins / 90.0) * opp
 
     # Intervalo aproximado Gamma sobre la tasa posterior (penalizando ausencias en el borde inferior)
     conservative_mins = total_mins + (n_missing * 60.0 if n_missing > 0 else 0.0)
     conservative_shrunk_per90 = (
-        (total_events * 90.0 + _PLAYER_SHRINK_MINUTES * prior_per90)
-        / (conservative_mins + _PLAYER_SHRINK_MINUTES)
+        (total_events * 90.0 + shrink_minutes * prior_per90)
+        / (conservative_mins + shrink_minutes)
     )
-    conservative_expected_rate = conservative_shrunk_per90 * (expected_mins / 90.0)
-    eff_matches_90 = (total_mins + _PLAYER_SHRINK_MINUTES) / 90.0
+    conservative_expected_rate = conservative_shrunk_per90 * (expected_mins / 90.0) * opp
+    eff_matches_90 = (total_mins + shrink_minutes) / 90.0
     alpha_post = max(1.0, expected_rate * eff_matches_90)
     se_rate = expected_rate / math.sqrt(alpha_post)
     rate_lo = max(0.05, min(expected_rate, conservative_expected_rate) - 1.28 * se_rate)
@@ -417,6 +448,7 @@ def evaluate_player_prop_quant(
             "raw_rate_per90": round(raw_per90, 3),
             "shrunk_rate_per90": round(shrunk_per90, 3),
             "expected_match_rate": round(expected_rate, 3),
+            "opponent_factor": round(opp, 3),
             "p_model": p_mod,
             "p_low": p_lo,
             "p_high": p_hi,
@@ -456,6 +488,7 @@ def evaluate_player_prop_quant(
         "raw_rate_per90": round(raw_per90, 3),
         "shrunk_rate_per90": round(shrunk_per90, 3),
         "expected_match_rate": round(expected_rate, 3),
+        "opponent_factor": round(opp, 3),
         "p_model": p_mod,
         "p_low": p_lo,
         "p_high": p_hi,

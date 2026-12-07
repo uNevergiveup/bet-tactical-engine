@@ -777,7 +777,7 @@ def main(argv=None):
     p.add_argument('--evaluation-budget',type=int,default=0)
     p.add_argument('--discovery-budget',type=int,default=0)
     p.add_argument('--date',help='Forzar fecha de inicio Madrid; por defecto ventana operativa actual')
-    p.add_argument('--window',help='Perfil de config/prematch_windows.json: normal, ampliada u otro personalizado')
+    p.add_argument('--window',help='Perfil de config/prematch_windows.json (por defecto: normal)')
     p.add_argument('--config',type=Path,help='Ruta opcional a JSON de perfiles (por defecto config/prematch_windows.json)')
     p.add_argument('--start',type=parse_clock,help='Sobrescribe inicio HH:MM del perfil sin modificar JSON')
     p.add_argument('--end',type=parse_clock,help='Sobrescribe fin HH:MM del perfil sin modificar JSON')

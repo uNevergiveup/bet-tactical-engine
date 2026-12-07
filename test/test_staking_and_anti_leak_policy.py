@@ -21,6 +21,16 @@ from bet_engine.markets.staking_and_policy import (
 )
 
 
+def setUpModule() -> None:
+    # Estas pruebas fijan reglas de bloqueo y stake con los priors a mano de siempre; la calibración
+    # de `config/player_props.json` se prueba aparte (test_player_secondary_pick).
+    staking_and_policy.PLAYER_PROPS_OVERRIDE = {}
+
+
+def tearDownModule() -> None:
+    staking_and_policy.PLAYER_PROPS_OVERRIDE = None
+
+
 class TestStakingAndAntiLeakPolicy(unittest.TestCase):
     def test_devigging_extracts_fair_probs_and_overround(self) -> None:
         odds = {

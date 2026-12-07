@@ -21,6 +21,20 @@ def _eval(**kw):
     )
 
 
+def setUpModule() -> None:
+    # Reglas de stake/compuerta con los priors a mano de siempre; la calibración de
+    # `config/player_props.json` se prueba en test_player_secondary_pick.
+    from bet_engine.markets import staking_and_policy as _sp
+
+    _sp.PLAYER_PROPS_OVERRIDE = {}
+
+
+def tearDownModule() -> None:
+    from bet_engine.markets import staking_and_policy as _sp
+
+    _sp.PLAYER_PROPS_OVERRIDE = None
+
+
 class PropsExploratoryTests(unittest.TestCase):
     def test_flag_true_bloquea_prop(self) -> None:
         with patch.object(staking_and_policy, "PROPS_EXPLORATORY_ONLY", True):

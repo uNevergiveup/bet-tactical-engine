@@ -2342,6 +2342,14 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
                        + "; ".join(block["context_factors_en_precio_ignorados"]))
     if block.get("context_factors_sin_en_precio"):
         pivot_note += "\nAVISO hay context_factors sin `en_precio`: se toman como no recogidos por la cuota"
+    if block.get("pick_secundario"):
+        if not args.cierre_json:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_SECUNDARIO_REQUIRES_CIERRE_JSON")
+            return 1
+        rc, sec_note = _register_secondary_picks(args, row, block, response_path)
+        if rc:
+            return rc
+        pivot_note += sec_note
     if pivots:
         if not args.cierre_json:
             print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PAPER_PIVOTS_REQUIRE_CIERRE_JSON")
@@ -2511,6 +2519,55 @@ def _register_llm_adjustment(args: argparse.Namespace, row: dict, block: dict, r
         pivots=[item], response_path=str(response_path), kind=llm_pivots.KIND_ADJUSTMENT)
     return (f"\nAJUSTE_LLM registrado (sin stake) {counts}: ancla {anchor['p']} ({anchor.get('fuente')}) "
             f"{block['context_pp_total']:+g} pp = p {p_adjusted}")
+
+
+def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
+    """Pick secundario (decisión del usuario, 2026-12-07): prop de jugador arriesgado además de la
+    decisión principal. Sin stake ni monotonía; exige que sea un prop del catálogo con número del
+    motor (tabla `props_para_pick_secundario` o fila de `numeros_motor.json`) para poder medir si el
+    criterio del analista bate al precio. No exige titular: Bwin anula el prop si no sale de inicio.
+    Se registra en `llm_pivots` con kind = PICK_SECUNDARIO (p_model = motor, p_anchor = precio)."""
+    from bet_engine.context.engine_numbers import is_player_prop
+    from bet_engine.ledger import llm_pivots
+
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_SECUNDARIO_CATALOG_NOT_FOUND({catalog_path})")
+        return 1, ""
+    entries = _read_json(catalog_path).get("entries") or []
+    resolved, errors = llm_pivots.resolve_pivots(block["pick_secundario"], entries, [])
+    if errors:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(errors)}")
+        return 1, ""
+    cierre_dir = args.cierre_json.expanduser().resolve().parent
+    numbers_path = Path(row.get("engine_numbers") or cierre_dir / str(args.fixture_id) / "numeros_motor.json")
+    numbers = _read_json(numbers_path) if numbers_path.is_file() else {}
+    board = {r["selection_id"]: r for r in numbers.get("props_para_pick_secundario") or []}
+    rows = {r["selection_id"]: r for r in numbers.get("filas") or []}
+    by_id = {e.get("selection_id"): e for e in entries}
+    lines = []
+    for pick in resolved:
+        entry = by_id.get(pick["selection_id"]) or {}
+        if not is_player_prop(entry):
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_SECUNDARIO_NO_ES_PROP_DE_JUGADOR("
+                  f"{pick['selection_id']})")
+            return 1, ""
+        info = board.get(pick["selection_id"]) or {}
+        fila = rows.get(pick["selection_id"]) or {}
+        p_motor = info.get("p_motor", fila.get("p_motor"))
+        if p_motor is None:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_SECUNDARIO_SIN_NUMERO_DEL_MOTOR("
+                  f"{pick['selection_id']})")
+            return 1, ""
+        pick.update({"p_model": p_motor, "p_anchor": info.get("p_precio", (fila.get("ancla") or {}).get("p")),
+                     "anchor_source": "PRECIO_PROP"})
+        lines.append(f"{pick['market_header_literal']} → {pick['selection_literal']} @ {pick['odd_at_pivot']} "
+                     f"(motor {p_motor:.0%})")
+    counts = llm_pivots.record_pivots(
+        _ledger_db(args), fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),
+        llm_decision=block["decision"], vetoed_selection_id=None, pivots=resolved,
+        response_path=str(response_path), kind="PICK_SECUNDARIO")
+    return 0, f"\nPICK_SECUNDARIO registrado (sin stake, unidad fija) {counts}: " + "; ".join(lines)
 
 
 def _register_paper_pivots(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:

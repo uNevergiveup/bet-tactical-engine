@@ -13,6 +13,7 @@ Uso:
   .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
   .venv/bin/python tools/ledger_cli.py runs [--limit 20]
   .venv/bin/python tools/ledger_cli.py pivots-report [--format table|json]
+  .venv/bin/python tools/ledger_cli.py odds-bands [--since YYYY-MM-DD] [--family F] [--min-p-model 0.70] [--split-model] [--odd-field odd_last|odd_open] [--format table|json]
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import cache_sync, lifecycle, llm_pivots, metrics, paper_settlement, placed_bets, store, sync  # noqa: E402
+from bet_engine.ledger import cache_sync, lifecycle, llm_pivots, metrics, odds_bands, paper_settlement, placed_bets, store, sync  # noqa: E402
 from bet_engine.ledger.match_facts import FactsLookup  # noqa: E402
 
 _QUERY_VIEWS = (
@@ -199,6 +200,30 @@ def _format_table(cols: list[str], rows: list[dict[str, Any]]) -> str:
     return "\n".join([header, sep, *body])
 
 
+def _pct(value: float | None, *, signed: bool = False) -> str:
+    if value is None:
+        return "-"
+    return f"{100.0 * value:+.1f} %" if signed else f"{100.0 * value:.1f} %"
+
+
+def _odds_band_rows(report: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]]]:
+    cols = ["tramo", "motor", "n", "partidos", "acierto", "exigido", "ventaja_pp", "roi_plano"]
+    labels = {odds_bands.MODEL_VALUE: "con valor", odds_bands.MODEL_NO_VALUE: "sin valor",
+              odds_bands.MODEL_MISSING: "sin número"}
+
+    def line(band: str, motor: str, s: dict[str, Any]) -> dict[str, Any]:
+        return {"tramo": band, "motor": motor, "n": s["n"], "partidos": s["fixtures"], "acierto": _pct(s["hit_rate"]),
+                "exigido": _pct(s["implied"]), "ventaja_pp": f"{s['edge_pp']:+.1f}",
+                "roi_plano": _pct(s["roi_flat"], signed=True)}
+
+    rows: list[dict[str, Any]] = []
+    for entry in report["bands"]:
+        rows.append(line(entry["band"], "todas", entry))
+        for verdict, summary in entry.get("by_model", {}).items():
+            rows.append(line("", labels[verdict], summary))
+    return cols, rows
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ledger SQLite del proyecto (Capa 1 completa)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -279,6 +304,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Picks propios del LLM (PICK_LLM), pivotes en papel y ajustes de contexto: acierto, ROI, CLV, Brier")
     pv.add_argument("--format", choices=("table", "json"), default="table")
     pv.add_argument("--db", type=Path, default=None)
+
+    ob = sub.add_parser("odds-bands",
+                        help="Acierto real vs 1/cuota y ROI plano por tramo de cuota (¿compensa lo muy probable?)")
+    ob.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
+    ob.add_argument("--family", default=None, help="Solo esta market_family (p. ej. GOALS_FT)")
+    ob.add_argument("--min-p-model", type=float, default=None,
+                    help="Solo filas con probabilidad del motor >= este valor (p. ej. 0.70)")
+    ob.add_argument("--split-model", action="store_true",
+                    help="Parte cada tramo según el motor viera EV >= 3 %% o no")
+    ob.add_argument("--odd-field", choices=("odd_last", "odd_open"), default="odd_last")
+    ob.add_argument("--format", choices=("table", "json"), default="table")
+    ob.add_argument("--db", type=Path, default=None)
 
     rn = sub.add_parser("runs", help="Últimas ejecuciones de prematch_steps.py con su estado y su log")
     rn.add_argument("--limit", type=int, default=20)
@@ -366,6 +403,23 @@ def main(argv: list[str] | None = None) -> int:
                   f"acierto de dirección: {adj['direction_hit_rate']}")
             print(f"Brier ancla: {adj['brier_anchor']} · Brier ancla ajustada: {adj['brier_adjusted']}")
             print(f"Estado: {adj['gate']}\n")
+        return 0
+    if args.command == "odds-bands":
+        report = odds_bands.odds_band_report(
+            db, since=args.since, family=args.family, min_p_model=args.min_p_model,
+            split_model=args.split_model, odd_field=args.odd_field)
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        if report["status"] != "OK":
+            print("No hay observaciones liquidadas con esos filtros.")
+            return 0
+        print(_format_table(*_odds_band_rows(report)))
+        total = report["total"]
+        print(f"\nTotal: {total['n']} selecciones de {total['fixtures']} partidos · acierto {_pct(total['hit_rate'])} · "
+              f"exigido {_pct(total['implied'])} · ROI plano {_pct(total['roi_flat'], signed=True)}")
+        print("Acierto < exigido = el precio ya recoge (y supera) esa probabilidad: apostar ahí pierde a la larga. "
+              "Filas correlacionadas (varias por partido): mira 'partidos' antes de sacar conclusiones.")
         return 0
     if args.command == "ingest-shortlist":
         print(json.dumps(

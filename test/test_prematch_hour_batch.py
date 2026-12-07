@@ -196,17 +196,21 @@ class HourBatchTests(TestCase):
             self.cli("hour-batch-prepare", "--fixture-id", str(self.fid), "--confirm-external", "--export-gemini")
         directory, packet = self.packet()
         match = packet["fixtures"][0]
-        [prop] = [option for option in match["priced_and_linked_options"] if option["target_scope"] == "PLAYER"]
+        # 2026-12-07: `null` dentro de un bloque presente es 0 (API-Football escribe el cero así en
+        # parte de los partidos), así que el partido con tiros = None cuenta y a puerta también tiene muestra.
+        props = {o["market_family"]: o for o in match["priced_and_linked_options"] if o["target_scope"] == "PLAYER"}
+        self.assertEqual(set(props), {"PLAYER_SHOTS", "PLAYER_ON_TARGET"})
+        prop = props["PLAYER_SHOTS"]
         evidence = prop["player_evidence"]
-        self.assertEqual((evidence["player_id"], evidence["n_valid"], evidence["hits"], evidence["valid_minutes"]), (501, 3, 2, 120))
-        self.assertEqual(evidence["n_missing_metric_in_observed_appearances"], 1)
+        self.assertEqual((evidence["player_id"], evidence["n_valid"], evidence["hits"], evidence["valid_minutes"]), (501, 4, 2, 160))
+        self.assertEqual(evidence["n_missing_metric_in_observed_appearances"], 0)
         self.assertEqual(prop["settlement_status"], "SETTLEMENT_UNVERIFIED")
         self.assertIsNone(prop["accredited_p_model"])
         self.assertEqual([source["path"] for source in match["player_history_sources"]], [str(cache)])
         coverage = match["player_prop_coverage"]["by_family"]
         self.assertEqual(coverage["PLAYER_SHOTS"], {"DESCRIPTIVE_XI_PENDING": 1, "PLAYER_ID_NOT_RESOLVED_FROM_HISTORY": 1,
                                                     "PERIOD_NOT_SUPPORTED": 1})
-        self.assertEqual(coverage["PLAYER_ON_TARGET"], {"INSUFFICIENT_OBSERVED_SAMPLE": 1})
+        self.assertEqual(coverage["PLAYER_ON_TARGET"], {"DESCRIPTIVE_XI_PENDING": 1})
         portable = steps._read_json(directory / "mercados_gemini.json")["fixtures"][0]
         self.assertIn(prop, portable["priced_and_linked_options"])
         self.assertNotIn("player_history_sources", portable)

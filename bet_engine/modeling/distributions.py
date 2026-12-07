@@ -13,9 +13,12 @@ Garantías matemáticas y de diseño:
 
 from __future__ import annotations
 
+import json
 import math
 import statistics
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from bet_engine.context.observation_store import (
@@ -42,6 +45,60 @@ MODEL_VERSION = "CoherentMatchModeler_2.2_goal_rate_recal"
 # Solo afecta a la métrica "goals" (GOALS_FT y todo lo que deriva de su rejilla: 1X2, ambos
 # marcan, goles por equipo, hándicaps). {"stretch": 1.0, "level": 1.0} reproduce el baseline.
 GOAL_RATE_RECALIBRATION: dict[str, float] = {"stretch": 1.25, "level": 1.04}
+
+# Nivel de las métricas de conteo por sede y liga (2026-12-07). El estimador encoge cada equipo
+# hacia un prior común del estrato y reparte mal la sede: en 1.065 partidos fuera de muestra daba al
+# local 5,5 córners (5,9 reales) y al visitante 4,9 (4,5), 14,3 remates al local (16,0) y en ligas de
+# muchos córners (Brasil, Noruega) se quedaba corto; inflaba los "Menos de" y los mercados por equipo.
+# λ_local' = λ_local · factor_local · factor_liga y λ_visitante' = λ_visitante · factor_visitante ·
+# factor_liga, ajustados en la primera mitad temporal y comprobados en la segunda por
+# tools/evaluate_count_level.py, que solo escribe una métrica si mejora fuera de muestra.
+# Fichero ausente o métrica sin entrada = comportamiento anterior.
+COUNT_LEVEL_PATH = Path(__file__).resolve().parents[2] / "config" / "count_level.json"
+# Solo para backtests: {métrica: {"home", "away", "leagues": {liga: factor}}}; None = leer el fichero.
+COUNT_LEVEL_OVERRIDE: dict[str, dict[str, Any]] | None = None
+
+
+@lru_cache(maxsize=4)
+def _count_level_file(path: str, mtime: float) -> dict[str, dict[str, Any]]:
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    out = {}
+    for metric, block in (doc.get("metrics") or {}).items():
+        out[metric] = {"home": float(block.get("home", 1.0)), "away": float(block.get("away", 1.0)),
+                       "leagues": {int(k): float(v["factor"] if isinstance(v, dict) else v)
+                                   for k, v in (block.get("leagues") or {}).items()}}
+    return out
+
+
+def count_level_factors(metric: str, league_id: Any) -> tuple[float, float]:
+    """(factor local, factor visitante) de una métrica de conteo; (1, 1) si no hay ajuste."""
+    table = COUNT_LEVEL_OVERRIDE
+    if table is None:
+        path = COUNT_LEVEL_PATH
+        table = _count_level_file(str(path), path.stat().st_mtime) if path.is_file() else {}
+    block = table.get(metric)
+    if not block:
+        return 1.0, 1.0
+    try:
+        league = float(block.get("leagues", {}).get(int(league_id), 1.0))
+    except (TypeError, ValueError):
+        league = 1.0
+    return float(block.get("home", 1.0)) * league, float(block.get("away", 1.0)) * league
+
+
+def h2_goal_lambdas(ft_home: float, ft_away: float, h1_home: float | None, h1_away: float | None,
+                    league_id: Any = None) -> tuple[float, float, str]:
+    """λ de goles de la 2.ª parte (local, visitante, método).
+
+    Con fracción ajustada fuera de muestra (`metrics.goals_h2` de config/count_level.json,
+    `tools/evaluate_h2_goal_share.py`): λ(90') × fracción por sede. Sin ella: λ(90') − λ(1.ª)
+    (mínimo 0,05), como los derivados por mitades."""
+    fh, fa = count_level_factors("goals_h2", league_id)
+    if (fh, fa) != (1.0, 1.0):
+        return ft_home * fh, ft_away * fa, "FT_SHARE"
+    if h1_home is None or h1_away is None:
+        return ft_home * 0.55, ft_away * 0.55, "FT_SHARE_DEFAULT"
+    return max(0.05, ft_home - h1_home), max(0.05, ft_away - h1_away), "FT_MINUS_H1"
 
 
 def poisson_pmf(k: int, lam: float) -> float:
@@ -721,6 +778,13 @@ class CoherentMatchModeler:
                 lh, la = recalibrate_goal_rate(lh_raw, h_prior), recalibrate_goal_rate(la_raw, a_prior)
                 vh = vh * lh / lh_raw if vh is not None else None
                 va = va * la / la_raw if va is not None else None
+            else:
+                # Nivel por sede y liga (ver COUNT_LEVEL_PATH); varianza reescalada para conservar φ.
+                fh, fa = count_level_factors(metric_key, bundle.league_id)
+                if (fh, fa) != (1.0, 1.0):
+                    lh, la = lh * fh, la * fa
+                    vh = vh * fh if vh is not None else None
+                    va = va * fa if va is not None else None
             wh, wa = est_h["warnings"], est_a["warnings"]
 
             eff_n = min(n_eff_h, n_eff_a) if min(nh, na) > 0 else float(min(nh, na))

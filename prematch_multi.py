@@ -984,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
     s=sub.add_parser('status',help='Manifiestos multi, o el handoff diario con --date (sin manifest.json)')
     s.add_argument('--event-id',action='append')
     s.add_argument('--date',help='YYYY-MM-DD, hoy o mañana. Lee outputs/discovery de prematch_daily; no exige manifest')
-    s.add_argument('--window',choices=['normal','ampliada'])
+    s.add_argument('--window',choices=['normal'])
     args=parser.parse_args(argv)
     if args.action in ('prepare','retry-scraper','retry-context'):
         from prematch_execution_control import require_external_confirmation

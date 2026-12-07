@@ -452,6 +452,23 @@ def _latest_refresh(packet: Path, fixture_id: int | None = None, refresh_id: str
     return None
 
 
+def _prefinalist_ids(packet: Path) -> list[int]:
+    """fixture_id de los prefinalistas elegidos (únicos, en orden); [] si aún no hay prefinalistas.json válido."""
+    try:
+        doc = json.loads((packet / "prefinalistas.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    ids: list[int] = []
+    for c in (doc.get("candidates") or []) if isinstance(doc, dict) else []:
+        try:
+            fid = int(c.get("fixture_id"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if fid not in ids:
+            ids.append(fid)
+    return ids
+
+
 def _batch_state(folder: Path) -> dict[str, Any]:
     packet, lote = _latest_packet(folder)
     info: dict[str, Any] = {"state": "SIN_PREPARAR", "packet_dir": None, "prefinalistas": False,
@@ -460,7 +477,10 @@ def _batch_state(folder: Path) -> dict[str, Any]:
     if packet is None:
         return info
     info.update(state="PREPARADO", packet_dir=str(packet), packet_fixtures=len(lote.get("fixtures") or []),
-                prefinalistas=(packet / "prefinalistas.json").is_file())
+                prefinalistas=(packet / "prefinalistas.json").is_file(),
+                teams={str(f.get("fixture_id")): {"home": f.get("home"), "away": f.get("away")}
+                       for f in (lote.get("fixtures") or []) if f.get("fixture_id") is not None})
+    info["prefinalist_ids"] = _prefinalist_ids(packet)
     info["research_requests"] = len(list(packet.glob("events/*/research/requests/encargo_*.md")))
     info["research_responses"] = len(list(packet.glob("events/*/research/responses/*.md")))
     if info["research_requests"]:
@@ -619,6 +639,37 @@ def cmd_llm_export(args: argparse.Namespace, steps) -> int:
     return 0
 
 
+_HEADER_LINE = re.compile(r"^[a-z_]+:\s*\S.*$")
+
+
+def _leading_header(text: str) -> str:
+    """Bloque inicial de líneas `clave: valor` (cabecera del encargo) hasta la primera línea que no lo es."""
+    lines: list[str] = []
+    for line in text.lstrip("\ufeff").splitlines():
+        if _HEADER_LINE.match(line):
+            lines.append(line)
+        elif not lines and not line.strip():
+            continue
+        else:
+            break
+    return "\n".join(lines) if any(l.startswith("fixture_id:") for l in lines) else ""
+
+
+def _has_research_header(path: Path) -> bool:
+    return bool(_leading_header(path.read_text(encoding="utf-8-sig")))
+
+
+def _research_header(dest: Path) -> str:
+    """Cabecera de la respuesta esperada: la del archivo actual o, si ya se perdió, la de su copia .bak más reciente."""
+    candidates = [dest, *sorted(dest.parent.glob(dest.name + ".*.bak"), reverse=True)]
+    for c in candidates:
+        if c.is_file():
+            header = _leading_header(c.read_text(encoding="utf-8-sig"))
+            if header:
+                return header
+    return ""
+
+
 def _install_file(source: Path, dest: Path, now: datetime) -> Path | None:
     """Copia `source` a `dest`; si ya había otra respuesta distinta la conserva como copia `.bak`."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -671,7 +722,17 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
         return 0
 
     if stage == "research":
-        backup = _install_file(source, dest, now)
+        header = _research_header(dest)
+        if header and not _has_research_header(source):
+            # El informe pegado no trae la cabecera del encargo: se antepone la del archivo que sustituye.
+            merged = source.with_name(source.name + ".merged")
+            merged.write_text(header + "\n\n" + source.read_text(encoding="utf-8").lstrip("\n"), encoding="utf-8")
+            try:
+                backup = _install_file(merged, dest, now)
+            finally:
+                merged.unlink(missing_ok=True)
+        else:
+            backup = _install_file(source, dest, now)
         print(f"[llm-import] informe de research guardado en {dest}")
         record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, {**paths, "backup": backup},
                data={"stage": stage})

@@ -9,12 +9,18 @@ Modos (se pueden combinar; se piden en este orden hasta agotar `--max-calls`):
 
 - `--ledger`: partidos del ledger con mercados de córners/tarjetas por mitad, ya jugados (≥ 3 h
   tras el inicio) y sin datos por mitad. Sirve para liquidar.
+- `--league-season LIGA:TEMPORADA` (repetible, 2026-12-07): temporada completa de una liga, para el
+  corpus del backtest de córners (`tools/backtest_corners_calibration.py`). Una llamada `fixtures`
+  por liga y temporada (si no está en caché) y luego una por partido terminado sin datos por mitad,
+  liga a liga en el orden dado: es mejor completar una temporada que dejar varias a medias.
 - `--fixture-id ID` (repetible) o `--pending`: historial de los dos equipos de esos partidos
   (los ≥ pendientes del ledger con `--pending`): sus últimos 10 partidos terminados en la caché de
   API-Football antes del inicio, sin datos por mitad. Sirve para el reparto por equipo del modelo.
 
   PYTHONPATH=. .venv/bin/python tools/fetch_half_stats.py --ledger --pending --dry-run
   PYTHONPATH=. .venv/bin/python tools/fetch_half_stats.py --ledger --pending --max-calls 60 --confirm-external
+  PYTHONPATH=. .venv/bin/python tools/fetch_half_stats.py --league-season 71:2026 --league-season 72:2026 \
+      --max-calls 1000 --confirm-external
 """
 
 from __future__ import annotations
@@ -108,12 +114,56 @@ def history_targets(targets: list[int], fixtures: dict[int, dict], have: set[int
     return plan
 
 
+def parse_league_season(value: str) -> tuple[int, int]:
+    try:
+        league, season = (int(x) for x in str(value).split(":"))
+    except ValueError as exc:
+        raise SystemExit(f"--league-season espera LIGA:TEMPORADA, no {value!r}") from exc
+    return league, season
+
+
+def league_season_targets(client, seasons: list[tuple[int, int]], have: set[int]) -> dict:
+    """{"por_liga": {"liga:temporada": [partidos terminados sin datos por mitad, por fecha]}, "sin_lista": [...]}.
+    Pide (o lee de la caché) `fixtures?league=&season=`; con un cliente sin red, solo la caché."""
+    out, missing = {}, []
+    for league, season in seasons:
+        key = f"{league}:{season}"
+        try:
+            result = client.get("fixtures", league=league, season=season)
+        except Exception:  # noqa: BLE001 - sin caché en modo offline o presupuesto agotado
+            missing.append(key)
+            continue
+        rows = [fx for fx in result.response or [] if isinstance(fx, dict)
+                and ((fx.get("fixture") or {}).get("status") or {}).get("short") in _FINISHED]
+        rows.sort(key=lambda fx: str(fx["fixture"].get("date")))
+        out[key] = [int(fx["fixture"]["id"]) for fx in rows if int(fx["fixture"]["id"]) not in have]
+    return {"por_liga": out, "sin_lista": missing}
+
+
+def _confirm_env(argv) -> None:
+    import hashlib
+    import os
+
+    os.environ["PREMATCH_EXTERNAL_CONFIRMATION"] = hashlib.sha256(
+        json.dumps({"explicit_cli": sys.argv[1:] if argv is None else argv}).encode()).hexdigest()
+
+
+def _client(outputs: Path, *, offline: bool, max_calls: int):
+    from config.constants import FOOTBALL_BASE_URL, REQUEST_TIMEOUT
+    from prematch_phase1 import Phase1ApiClient
+
+    return Phase1ApiClient(outputs / ".api_football_history_cache", offline=offline, max_new_calls=max_calls,
+                           base_url=FOOTBALL_BASE_URL, timeout=REQUEST_TIMEOUT)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path, default=None)
     parser.add_argument("--ledger", action="store_true", help="partidos jugados del ledger con mercados de mitad")
     parser.add_argument("--pending", action="store_true", help="historial de los partidos pendientes del ledger")
     parser.add_argument("--fixture-id", type=int, action="append", default=[], help="historial de este partido")
+    parser.add_argument("--league-season", action="append", default=[], metavar="LIGA:TEMPORADA",
+                        help="temporada completa de una liga (corpus de córners)")
     parser.add_argument("--max-calls", type=int, default=0)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--confirm-external", action="store_true")
@@ -130,9 +180,25 @@ def main(argv: list[str] | None = None) -> int:
     plan = history_targets(targets, cache_fixtures(outputs), have) if targets else {}
     for ids in plan.values():
         queue.extend(i for i in ids if i not in queue)
+    seasons = [parse_league_season(v) for v in args.league_season]
+    if seasons:
+        # Sin --confirm-external o en --dry-run solo se mira la caché (las listas no pedidas no cuentan).
+        offline = args.dry_run or not args.confirm_external or args.max_calls < 1
+        if not offline:
+            _confirm_env(argv)
+        lister = _client(outputs, offline=offline, max_calls=max(args.max_calls, 0))
+        season_plan = league_season_targets(lister, seasons, have)
+        for ids in season_plan["por_liga"].values():
+            queue.extend(i for i in ids if i not in queue)
+        list_calls = lister.new_calls
+    else:
+        season_plan, list_calls = None, 0
     report = {"cache_cargada": ingested, "jugados_sin_mitades": len(played) if args.ledger else None,
               "historial_por_partido": {str(k): len(v) for k, v in plan.items()},
-              "llamadas_previstas": len(queue)}
+              "llamadas_previstas": len(queue),
+              **({"temporadas": {k: len(v) for k, v in season_plan["por_liga"].items()},
+                  "temporadas_sin_lista": season_plan["sin_lista"], "llamadas_listas": list_calls}
+                 if season_plan else {})}
     if args.dry_run or not queue:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
@@ -142,17 +208,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_calls < 1:
         print(json.dumps({**report, "error": "falta --max-calls > 0"}, ensure_ascii=False, indent=2))
         return 2
-    import hashlib
-    import os
-
-    os.environ["PREMATCH_EXTERNAL_CONFIRMATION"] = hashlib.sha256(
-        json.dumps({"explicit_cli": sys.argv[1:] if argv is None else argv}).encode()).hexdigest()
-    from config.constants import FOOTBALL_BASE_URL, REQUEST_TIMEOUT
-    from prematch_phase1 import Phase1ApiClient
-
-    client = Phase1ApiClient(outputs / ".api_football_history_cache", offline=False, max_new_calls=args.max_calls,
-                             base_url=FOOTBALL_BASE_URL, timeout=REQUEST_TIMEOUT)
+    _confirm_env(argv)
+    remaining = args.max_calls - list_calls
+    if remaining < 1:
+        print(json.dumps({**report, "error": "presupuesto agotado en las listas de temporada"}, ensure_ascii=False, indent=2))
+        return 0
+    client = _client(outputs, offline=False, max_calls=remaining)
     result = half_stats.fetch_half_stats(client, queue, db)
+    result["llamadas_nuevas"] = result.get("llamadas_nuevas", 0) + list_calls
     print(json.dumps({**report, **{k: (len(v) if isinstance(v, list) and k != "errores" else v)
                                    for k, v in result.items()}}, ensure_ascii=False, indent=2))
     return 0

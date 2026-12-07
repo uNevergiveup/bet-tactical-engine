@@ -46,6 +46,20 @@ def _goals_ft(**overrides):
     return evaluate_collective_quant_policy(**kwargs)
 
 
+def setUpModule() -> None:
+    # Reglas de stake/compuerta con los priors a mano de siempre; la calibración de
+    # `config/player_props.json` se prueba en test_player_secondary_pick.
+    from bet_engine.markets import staking_and_policy as _sp
+
+    _sp.PLAYER_PROPS_OVERRIDE = {}
+
+
+def tearDownModule() -> None:
+    from bet_engine.markets import staking_and_policy as _sp
+
+    _sp.PLAYER_PROPS_OVERRIDE = None
+
+
 class TestExtremeModelMarketDivergence(unittest.TestCase):
     def test_reference_case_still_authorized(self) -> None:
         self.assertTrue(_goals_ft()["bet_authorized"])

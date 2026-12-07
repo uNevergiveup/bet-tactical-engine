@@ -43,8 +43,12 @@ REQUIRED_KEYS = frozenset({"decision", "selection_id", "stake_pct", "veto_reason
 # Clave opcional (2026-12-05): mercados alternativos que el cierre prefiere, solo en papel. Nunca
 # llevan stake ni cuentan para la regla de monotonía; se registran en `llm_pivots` para medir si
 # los pivotes del LLM ganan dinero y baten a la cuota de cierre (bet_engine/ledger/llm_pivots.py).
-OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors"})
+OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors", "pick_secundario"})
 MAX_PAPER_PIVOTS = 3
+# Pick secundario (decisión del usuario, 2026-12-07): un prop de jugador "arriesgado" (goleador,
+# tarjeta, tiros...) además de la decisión principal. Sin stake, a unidad fija, no cuenta para la
+# monotonía ni cambia la decisión; se registra en `llm_pivots` con kind = PICK_SECUNDARIO.
+MAX_SECONDARY_PICKS = 2
 
 _JSON_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.IGNORECASE | re.DOTALL)
 
@@ -141,6 +145,14 @@ def validate_decision_block(
             normalized["context_factors_en_precio_ignorados"] = ignored
         if any(f.get("en_precio_declarado") is False for f in factors):
             normalized["context_factors_sin_en_precio"] = True
+    if "pick_secundario" in block and block["pick_secundario"] not in (None, []):
+        raw = block["pick_secundario"]
+        raw = [raw] if isinstance(raw, dict) else raw
+        picks, reason = _validate_paper_pivots(raw, selection_id, limit=MAX_SECONDARY_PICKS,
+                                               label="PICK_SECUNDARIO")
+        if reason:
+            return False, reason, None
+        normalized["pick_secundario"] = picks
     if "paper_pivots" in block:
         pivots, reason = _validate_paper_pivots(block["paper_pivots"], selection_id)
         if reason:
@@ -149,20 +161,21 @@ def validate_decision_block(
     return True, None, normalized
 
 
-def _validate_paper_pivots(raw: Any, selection_id: str | None) -> tuple[list[dict[str, str]], str | None]:
-    """`[{"selection_id": "...", "reason": "..."}]`, a lo sumo MAX_PAPER_PIVOTS, sin repetir ni
-    coincidir con la selección decidida (un pivote es por definición OTRO mercado)."""
-    if not isinstance(raw, list) or len(raw) > MAX_PAPER_PIVOTS:
-        return [], f"DECISION_BLOCK_INVALID_PAPER_PIVOTS(lista de 0 a {MAX_PAPER_PIVOTS})"
+def _validate_paper_pivots(raw: Any, selection_id: str | None, *, limit: int = MAX_PAPER_PIVOTS,
+                           label: str = "PAPER_PIVOTS") -> tuple[list[dict[str, str]], str | None]:
+    """`[{"selection_id": "...", "reason": "..."}]`, a lo sumo `limit`, sin repetir ni coincidir con
+    la selección decidida (un pivote o un pick secundario es por definición OTRO mercado)."""
+    if not isinstance(raw, list) or len(raw) > limit:
+        return [], f"DECISION_BLOCK_INVALID_{label}(lista de 0 a {limit})"
     out: list[dict[str, str]] = []
     for item in raw:
         if not isinstance(item, dict):
-            return [], "DECISION_BLOCK_INVALID_PAPER_PIVOTS(cada pivote es un objeto)"
+            return [], f"DECISION_BLOCK_INVALID_{label}(cada elemento es un objeto)"
         sid, reason = item.get("selection_id"), item.get("reason")
         if not isinstance(sid, str) or not sid.strip() or not isinstance(reason, str) or not reason.strip():
-            return [], "DECISION_BLOCK_INVALID_PAPER_PIVOTS(selection_id y reason no vacíos)"
+            return [], f"DECISION_BLOCK_INVALID_{label}(selection_id y reason no vacíos)"
         if sid == selection_id or any(p["selection_id"] == sid for p in out):
-            return [], f"DECISION_BLOCK_INVALID_PAPER_PIVOTS(repetido o igual a la selección decidida: {sid})"
+            return [], f"DECISION_BLOCK_INVALID_{label}(repetido o igual a la selección decidida: {sid})"
         out.append({"selection_id": sid.strip(), "reason": reason.strip()})
     return out, None
 
