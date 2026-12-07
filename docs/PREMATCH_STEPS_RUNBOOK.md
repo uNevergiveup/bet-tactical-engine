@@ -885,3 +885,94 @@ Los manifiestos congelados de los experimentos (2B.2A y 2B3B) conservan el hash 
 | `1647047` Atlético Mineiro–Boca Juniors | En ambos filtros guardados figura elegible. Ambos históricos apuntan a una versión anterior del filtro. El fixture falta en los dos históricos y rankings, aunque cada ranking coincide con su propio histórico. En la primera corrida consta un vínculo manual pendiente y en la segunda consta el evento observado sin vinculación verificada. Regenerar el listado era insuficiente. Primero verificar el vínculo, después adquirir el histórico y actualizar el ranking según el margen de cada operación. |
 | `1649495` Inter Miami–Columbus Crew | El manifiesto de la primera corrida resuelve `cuotas_bwin_7912617_20261121T221211Z.txt`. El TXT dice 23:12:28 Madrid y su huella se comprobó. La copia canónica y el catálogo previo corresponden a la captura de la tarde. Pedir una ruta fija del scraper fue un error de la instrucción operativa. La dependencia de la ruta manual en `market-catalog` y el uso por el modelo de la copia canónica eran defectos del flujo. |
 | Márgenes | La sugerencia `model --min-lead 5` era inválida en la práctica. El CLI ocultaba el suelo aplicando un máximo interno. Ahora lo valida al recibir los argumentos. |
+
+## 7. Contrato para la consola local (`--json`, `day-run`, `batch-list`, `llm-export`, `llm-import`)
+
+Capa añadida el 2026-12-07 (rama `feat/console-contract`, módulo `prematch_console.py`) para que una
+interfaz local (`bet-console`) pueda orquestar el motor llamando a la CLI y leyendo JSON. El motor
+sigue siendo la fuente de verdad; sin `--json` todos los comandos de siempre se comportan igual.
+
+### `--json` en cualquier comando
+
+`--json` puede ir en cualquier posición. El comando corre igual, pero los mensajes humanos van a
+**stderr** (y al log de `outputs/logs`) y en **stdout** sale **un único objeto JSON**:
+
+```json
+{"schema_version": "1.0-console-contract", "command": "status", "ok": true, "exit_code": 0,
+ "status": "COMPLETED", "reason": "NEXT:discover", "error": null, "hint": null,
+ "counts": {...}, "paths": {...}, "next_action": {"command": "...", "hint": "..."},
+ "fixtures": {"<fixture_id>": {"status": "...", "reason": "..."}}, "warnings": [...],
+ "steps": [...], "data": {...}}
+```
+
+| Código | Significado | Ejemplos |
+|---:|---|---|
+| 0 | ok | etapa completada, listado escrito |
+| 2 | **necesita acción manual** (`status = NEEDS_MANUAL`) | cola Bwin pendiente en `bwin-list`, competiciones en REVIEW o falta `--confirm-external` en `day-run`, respuesta del LLM que no valida en `llm-import` |
+| 1 | error | artefacto ausente, argumentos inválidos, excepción |
+
+- `data` trae el `steps/<paso>.json` del paso cuando existe (p. ej. `status` incluye
+  `artifacts_present`, `next_suggested_command` y `manual_pending` con REVIEW y cola Bwin guardada).
+- En `hour-batch-*` se parsea la salida: `fixtures` (estado por partido), `paths` (todas las líneas
+  `  nombre[ FID]: /ruta`) y `warnings`.
+- Sin `--json`, los errores controlados siguen devolviendo 2 como antes (compatibilidad).
+
+### `day-run`: fase 1 idempotente con paradas manuales
+
+```bash
+"$PY" prematch_steps.py day-run --date 2026-12-07 --start 15:00 --end 03:00 --json
+"$PY" prematch_steps.py day-run --date 2026-12-07 --start 15:00 --end 03:00 --confirm-external --json
+```
+
+Encadena `discover → filter → bwin-scan → bwin-list → stats-fetch → patterns` con las funciones
+existentes y termina escribiendo `ranking_fase1.md`. Sin `--eval-dir` reutiliza la primera corrida de
+fase 1 de esa fecha o crea una nueva `<ventana>_fase1_<stamp>` con `phase1_run.json` (así
+`phase1-list --first-run` la encuentra). Cada etapa se **salta** si ya está hecha:
+
+| Etapa | Se salta si | Red |
+|---|---|---|
+| discover | existe `fixtures.json` | sí |
+| filter | `fixtures_major.json` es más reciente que `fixtures.json` y que el registro de competiciones | no |
+| bwin-scan | existe `bwin_scan_reconciliation.json` (o no hay elegibles) | sí |
+| stats-fetch | todos los verificados con margen ≥ 45' tienen histórico en `preselection.json` | sí |
+| patterns | el ranking apunta al sha256 del `preselection.json` actual | no |
+
+Se detiene con `NEEDS_MANUAL` (exit 2 con `--json`) e indica el comando para seguir cuando:
+
+- una etapa con red es necesaria y falta `--confirm-external` (`CONFIRM_EXTERNAL_REQUIRED:<etapa>`);
+- hay competiciones en REVIEW (`REVIEW_COMPETITIONS_PENDING:filter`, lista en `data.review_competitions`):
+  clasifícalas con `registry-add` o sigue sin ellas con `--allow-review`;
+- hay partidos sin vínculo Bwin verificado (`BWIN_QUEUE_PENDING:bwin-list`, lista en `data.bwin_queue`):
+  `bwin-bind` + `bwin-verify --confirm-external`, o sigue sin ellos con `--allow-bwin-pending`.
+
+### `batch-list`: lotes por hora y su estado (sin red)
+
+```bash
+"$PY" prematch_steps.py batch-list --eval-dir "$RUN" --json
+```
+
+Una fila por hora `HH:00` de la ventana con partidos (o con carpeta `hour_batches/` ya creada), con la
+**misma semántica de tramo que `--hour`** (dos horas; desde las 23:00 hasta el final de la ventana):
+`fixtures`, `verified`, `starts_this_hour`, `first_kickoff_madrid`, `past` y `state`:
+`SIN_PREPARAR` → `PREPARADO` (hay `lote.json`) → `RESEARCH` (hay encargos de investigación) →
+`CIERRE` (hay `refresh/*/cierre.json`; `cierres_llm/cierres_total` cuenta respuestas guardadas).
+Los tramos se solapan (16:00 incluye la hora de 17:00 igual que `--hour 16:00`).
+
+### `llm-export` / `llm-import`: el LLM sigue siendo manual
+
+```bash
+"$PY" prematch_steps.py llm-export --eval-dir "$RUN" --hour 21:00 --content | pbcopy          # preselección
+"$PY" prematch_steps.py llm-export --eval-dir "$RUN" --hour 21:00 --fixture-id "$FID" --json  # cierre o research
+"$PY" prematch_steps.py llm-import --eval-dir "$RUN" --hour 21:00 --fixture-id "$FID" --file respuesta.md --json
+```
+
+`--stage auto` (por defecto) elige: sin `--fixture-id` → `preseleccion` (`encargo_analista_codex_argon.md`
+→ `prefinalistas.json`); con `--fixture-id` → `cierre` si hay refresh de ese partido
+(`revision_final_codex_argon.md` → `resultado_cierre_llm.md`), si no `research`
+(`research/requests/encargo_gemini_*.md` → `research/responses/`). Usa el paquete más reciente del lote
+y el refresh más reciente (o `--refresh-id`).
+
+`llm-import` copia la respuesta a la ruta esperada (si ya había otra distinta la conserva como
+`<nombre>.<stamp>.bak`) y valida: en cierre ejecuta **`check-cierre-decision`** con el `cierre.json` del
+refresh (y `--db` si se indica; registra PICK_LLM/AJUSTE_LLM/pivotes como siempre); en preselección
+comprueba que es JSON con `candidates`. Si no valida → `NEEDS_MANUAL` + `INVALIDO_FORMATO` (exit 2).

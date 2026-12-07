@@ -127,6 +127,9 @@ def _print_step_summary(
     counts: dict[str, Any],
     paths: dict[str, Path | str | None],
 ) -> None:
+    import prematch_console  # contrato --json de la consola: registra el resultado, no imprime nada
+
+    prematch_console.record(step, status, reason, counts, paths)
     print(f"[{step}] status={status} | reason={reason}")
     if counts:
         print("  counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
@@ -1539,16 +1542,20 @@ def cmd_phase1_list(args: argparse.Namespace) -> int:
     else:
         day = df.parse_day(args.date) if args.date else now.astimezone(trial.TZ).date()
         eval_dir = _first_phase1_run(args.root.expanduser().resolve(), day, now)
+    import prematch_console
+
     if args.show_run:
+        prematch_console.record("phase1-list", "COMPLETED", "RUN_FOUND", {}, {"eval_dir": eval_dir})
         print(eval_dir)
         return 0
     print(f"  RUN: {eval_dir}")
     cutoff_suffix = f"_{now:%Y%m%dT%H%M%SZ}_replay" if args.asof else ""
-    _write_phase1_list(
+    report = _write_phase1_list(
         eval_dir,
         now_utc=now, min_lead=args.min_lead,
         filename=f"segunda_eleccion{cutoff_suffix}.md", excluded_ids=frozenset(args.exclude_fixture_id),
     )
+    prematch_console.record("phase1-list", "COMPLETED", "LIST_WRITTEN", {}, {"eval_dir": eval_dir, "report_md": report})
     return 0
 
 
@@ -2860,6 +2867,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_lr.add_argument("--output-dir", type=Path)
     p_lr.set_defaults(func=cmd_lineup_refresh)
 
+    import prematch_console  # day-run, batch-list, llm-export, llm-import (consola local)
+
+    prematch_console.add_parsers(sub, common, sys.modules[__name__])
+
     return parser
 
 
@@ -3950,7 +3961,21 @@ def _validate_cli(args):
         raise StepError("FIXTURE_UPDATE_EXTERNAL_REQUIRES_APPLY_AND_REAL_CLOCK")
 
 
-def main(argv: list[str] | None = None) -> int:
+def _dispatch(argv: list[str]) -> int:
+    """Parsea, valida y ejecuta un subcomando; deja pasar las excepciones (las trata quien llama)."""
+    args = build_parser().parse_args(argv)
+    _validate_cli(args)
+    return int(args.func(args))
+
+
+def main(argv: list[str] | None = None, *, json_out: Any = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--json" in argv:
+        # Contrato de la consola: un único objeto JSON en stdout, logs humanos en stderr y
+        # exit 0 ok / 2 acción manual / 1 error (ver prematch_console.py).
+        import prematch_console
+
+        return prematch_console.run_json([a for a in argv if a != "--json"], _dispatch, out=json_out)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -3970,6 +3995,11 @@ def cli(argv: list[str] | None = None) -> int:
     mode, clean = resolve_mode(raw_argv)
     if not clean or "-h" in clean or "--help" in clean:
         return main(clean)
+    json_out = None
+    if "--json" in clean:
+        # Con --json todo lo humano (y el log amigable) va a stderr; stdout queda para el JSON.
+        mode, json_out = "raw", sys.stdout
+        sys.stdout = sys.stderr
     command = next((a for a in clean if not a.startswith("-")), "prematch_steps")
     root = Path(__file__).resolve().parent
     db_path = None
@@ -3981,9 +4011,11 @@ def cli(argv: list[str] | None = None) -> int:
         db_path = None
     with logged_run(command, clean, mode=mode, log_root=root / "outputs" / "logs", db_path=db_path) as ctx:
         try:
-            ctx["exit_code"] = main(clean)
+            ctx["exit_code"] = main(clean, json_out=json_out)
         except SystemExit as exc:  # argparse --help / errores de uso
             ctx["exit_code"] = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 2)
+    if json_out is not None:
+        sys.stdout = json_out
     return int(ctx["exit_code"])
 
 
