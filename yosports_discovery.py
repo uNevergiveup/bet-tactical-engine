@@ -178,18 +178,22 @@ class KambiCapture:
 
 
 def open_sportsbook(page, timeout: int) -> None:
-    """Carga yosports.es y espera al cliente Kambi (#KambiBC)."""
+    """Carga yosports.es y espera al cliente Kambi (#KambiBC).
+
+    Un navegador nuevo ve la portada de bienvenida (sin sportsbook) hasta que
+    existe la cookie ``splash_page=1``, la misma que deja la web al pulsar
+    "Apuestas". ``cookies_policy=2`` equivale a "RECHAZAR" en el banner.
+    """
+    page.context.add_cookies([
+        {"name": "splash_page", "value": "1", "domain": "www.yosports.es", "path": "/"},
+        {"name": "cookies_policy", "value": "2", "domain": "www.yosports.es", "path": "/"},
+    ])
     page.goto(yk.SITE + "/", wait_until="domcontentloaded", timeout=timeout)
-    reject = page.get_by_role("button", name="RECHAZAR")
     try:
-        reject.click(timeout=5000)
+        page.locator("#KambiBC").wait_for(timeout=15000)
     except Exception:
-        pass
-    try:
-        page.locator("#KambiBC").wait_for(timeout=10000)
-    except Exception:
-        # En una visita sin cookie puede salir la portada; "Apuestas" abre el sportsbook.
-        page.get_by_text("Apuestas", exact=True).first.click(timeout=5000)
+        # Si la web cambia la cookie, el enlace visible "Apuestas" abre el sportsbook.
+        page.locator("a.quick_menu_apuestas:visible").first.click(timeout=5000)
         page.locator("#KambiBC").wait_for(timeout=timeout)
 
 
