@@ -1,0 +1,17 @@
+{
+  "equipos": 642,
+  "listados_nuevos": 642,
+  "listados_sin_datos": 0,
+  "partidos_a_pedir": 5596,
+  "lotes_detalle": 280,
+  "lotes_pedidos": 280,
+  "llamadas_nuevas_total": 922,
+  "fallos": [],
+  "n_fallos": 0,
+  "listados_fallidos": [],
+  "ledger": {
+    "fixture_stats_upserted": 3082,
+    "player_stats_upserted": 59986,
+    "cache_upserted": 842
+  }
+}

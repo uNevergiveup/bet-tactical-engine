@@ -136,6 +136,24 @@ def atomic_json(path: Path, value: Any) -> str:
     return sha_bytes(blob)
 
 
+def immutable_cache_json(path: Path, document: dict) -> Path:
+    """Publish a new cache version atomically; never replace an acquired snapshot."""
+    import tempfile
+    import uuid
+    path.parent.mkdir(parents=True,exist_ok=True)
+    stamp=parse_dt(document['fetched_at_utc']).astimezone(UTC).strftime('%Y%m%dT%H%M%S%fZ')
+    blob=(json.dumps(document,ensure_ascii=False,indent=2,sort_keys=True)+'\n').encode()
+    with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.'+path.stem,suffix='.tmp',delete=False) as handle:
+        temporary=Path(handle.name);handle.write(blob);handle.flush();os.fsync(handle.fileno())
+    candidate=path
+    try:
+        while True:
+            try:os.link(temporary,candidate);return candidate
+            except FileExistsError:
+                candidate=path.with_name(path.stem+'__'+stamp+'__'+uuid.uuid4().hex[:12]+'.json')
+    finally:temporary.unlink(missing_ok=True)
+
+
 def parse_clock(value: str) -> clock_time:
     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
         raise argparse.ArgumentTypeError("Hora requerida HH:MM")
@@ -177,12 +195,24 @@ class Phase1ApiClient:
                  key: str | None = None, base_url: str = "https://v3.football.api-sports.io",
                  timeout: int = 20, transport: Transport | None = None,
                  clock: Callable[[], datetime] = now_utc,
-                 sleeper: Callable[[float], None] = time.sleep):
+                 sleeper: Callable[[float], None] = time.sleep,
+                 min_interval_seconds: float = 1.0, journal_path: Path | None = None,
+                 db_path: Path | None = None):
+        if min_interval_seconds < 0:
+            raise ValueError('API_MIN_INTERVAL_INVALID')
+        self.min_interval_seconds = min_interval_seconds
+        self.next_request_at = 0.0
+        self.journal_path = Path(journal_path) if journal_path else None
         if max_new_calls < 0:
             raise ValueError("max_new_calls debe ser >=0")
         if not offline and max_new_calls < 1:
             raise ValueError("--online exige --max-api-calls > 0")
         self.cache_dir = cache_dir
+        self.db_path: Path | None = (
+            Path(db_path)
+            if db_path is not None
+            else (self.cache_dir.parent / "ledger" / "ledger.sqlite" if self.cache_dir.parent.name == "outputs" else None)
+        )
         self.offline = offline
         self.max_new_calls = max_new_calls
         self.key = key or os.environ.get("FOOTBALL_API_KEY") or os.environ.get("API_FOOTBALL_KEY")
@@ -195,6 +225,7 @@ class Phase1ApiClient:
         self.sleeper = sleeper
         self.new_calls = 0
         self.cache_hits = 0
+        self.db_cache_hits = 0
         self.cache_misses = 0
         self.retries = 0
         self.errors = 0
@@ -206,8 +237,17 @@ class Phase1ApiClient:
         token, _ = cache_token(endpoint, params)
         return self.cache_dir / endpoint.replace("/", "_") / f"{token}.json"
 
+    def journal(self, event):
+        if self.journal_path is None:return
+        self.journal_path.parent.mkdir(parents=True,exist_ok=True)
+        with self.journal_path.open('a') as handle:
+            handle.write(json.dumps({'at_utc':self.clock().isoformat(),'http_attempt_number':self.new_calls,**event})+'\n')
+            handle.flush();os.fsync(handle.fileno())
+
     def _http_transport(self, endpoint: str, params: dict[str, str], headers: dict[str, str],
                         timeout: int) -> tuple[int, dict[str, str], dict[str, Any]]:
+        from prematch_execution_control import require_external_confirmation
+        require_external_confirmation()
         url = f"{self.base_url}/{endpoint}?{urlencode(list(params.items()))}"
         request = Request(url, headers=headers)
         try:
@@ -221,8 +261,21 @@ class Phase1ApiClient:
                 payload = {"errors": {"http": str(exc)}}
             return int(exc.code), dict(exc.headers.items()) if exc.headers else {}, payload
 
-    def _read_cache(self, endpoint: str, params: dict[str, str]) -> ApiResult | None:
+    def _read_cache(self, endpoint: str, params: dict[str, str], *, skip_paths: set[str] | None = None) -> ApiResult | None:
         path = self.path_for(endpoint, params)
+        versions=list(path.parent.glob(path.stem+'__*.json'))
+        if path.is_file():versions.append(path)
+        def acquired(candidate):
+            try:return parse_dt(json.loads(candidate.read_text()).get('fetched_at_utc')) or datetime.min.replace(tzinfo=UTC)
+            except (OSError,ValueError,TypeError,AttributeError):return datetime.min.replace(tzinfo=UTC)
+        for candidate in sorted(versions,key=lambda p:(acquired(p),str(p)),reverse=True):
+            if skip_paths and str(candidate.resolve()) in skip_paths:
+                continue
+            result=self._read_cache_file(endpoint,params,candidate)
+            if result is not None:return result
+        return None
+
+    def _read_cache_file(self, endpoint, params, path):
         if not path.is_file():
             return None
         try:
@@ -265,7 +318,112 @@ class Phase1ApiClient:
                                 "error": str(exc)})
             return None
 
-    def _read_legacy_cache(self, endpoint: str, params: dict[str, str]) -> ApiResult | None:
+    def _record_cache_in_db(self, path: Path, *, source_kind: str) -> None:
+        if self.db_path is None:
+            return
+        try:
+            from bet_engine.ledger.cache_sync import record_cache_file
+
+            record_cache_file(self.db_path, path, source_kind=source_kind)
+        except Exception:
+            pass
+
+    def _read_legacy_candidate(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        path: Path,
+        source: str,
+    ) -> ApiResult | None:
+        if not path.is_file():
+            return None
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            context_fetched = None
+            if source == 'legacy_generate_context':
+                from prematch_cache_record import unpack_record
+                document, context_fetched = unpack_record(document)
+            if not isinstance(document, dict) or not isinstance(document.get("response"), list):
+                raise ValueError("LEGACY_RESPONSE_NOT_LIST")
+            if source == "legacy_generate_context":
+                if document.get("get") != endpoint or normalized_params(document.get("parameters") or {})[0] != params:
+                    raise ValueError("LEGACY_CACHE_IDENTITY_MISMATCH")
+                if document.get("errors"):
+                    raise ValueError("LEGACY_API_ERRORS")
+                raw = document
+                fetched = context_fetched
+            else:
+                raw = {"response": document["response"], "paging": {"current": 1, "total": 1}}
+                fetched = parse_dt(document.get("retrieved_at_utc"))
+                if fetched is None:
+                    raise ValueError("LEGACY_TIMESTAMP_INVALID")
+            if fetched > self.clock() + timedelta(seconds=10):
+                raise ValueError("LEGACY_TIMESTAMP_FUTURE")
+            response = document["response"]
+            completeness = response_completeness(endpoint, response, raw)
+            ttl = (EMPTY_TTL_SECONDS if not response else
+                   PARTIAL_TTL_SECONDS if completeness.startswith("PARTIAL_") else
+                   TTL_SECONDS.get(endpoint, 86400))
+            if (self.clock() - fetched).total_seconds() > ttl:
+                return None
+            self.cache_hits += 1
+            meta = {"path": str(path.resolve()), "sha256": sha_file(path),
+                    "endpoint": endpoint, "params": params,
+                    "fetched_at_utc": fetched.isoformat(), "completeness": completeness,
+                    "source": source}
+            self.used_cache_files[str(path.resolve())] = meta
+            self.ledger.append({"endpoint": endpoint, "parameters": params,
+                                "status": "LEGACY_CACHE_HIT", "legacy_source": source,
+                                "cache_path": str(path.resolve()), "cache_sha256": meta["sha256"],
+                                "fetched_at_utc": fetched.isoformat(), "completeness": completeness})
+            return ApiResult(endpoint, params, response, source, path, fetched.isoformat(), completeness, raw)
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            self.ledger.append({"endpoint": endpoint, "parameters": params,
+                                "status": "LEGACY_CACHE_REJECTED", "legacy_source": source,
+                                "cache_path": str(path.resolve()), "error": str(exc)})
+            return None
+
+    def _read_db_cache(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        query: str,
+        checked_paths: set[str],
+    ) -> ApiResult | None:
+        if self.db_path is None or not self.db_path.is_file():
+            return None
+        try:
+            from bet_engine.ledger.store import lookup_api_cache_entries
+
+            rows = lookup_api_cache_entries(self.db_path, endpoint, query)
+        except Exception:
+            return None
+        for row in rows:
+            fp = str(row.get("file_path") or "")
+            if not fp:
+                continue
+            path = Path(fp)
+            if not path.is_file():
+                continue
+            resolved = str(path.resolve())
+            checked_paths.add(resolved)
+            kind = str(row.get("source_kind") or "phase1")
+            if kind == "phase1":
+                res = self._read_cache_file(endpoint, params, path)
+            else:
+                res = self._read_legacy_candidate(endpoint, params, path, kind)
+            if res is not None:
+                self.db_cache_hits += 1
+                return res
+        return None
+
+    def _read_legacy_cache(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        *,
+        skip_paths: set[str] | None = None,
+    ) -> ApiResult | None:
         """Read, never rewrite, compatible generate_context/preselection caches."""
         data_cache = self.cache_dir.parent / "data" / "cache"
         _, query = normalized_params(params)
@@ -278,60 +436,28 @@ class Phase1ApiClient:
         for path, source in candidates:
             if not path.is_file():
                 continue
-            try:
-                document = json.loads(path.read_text(encoding="utf-8"))
-                context_fetched = None
-                if source == 'legacy_generate_context':
-                    from prematch_cache_record import unpack_record
-                    document, context_fetched = unpack_record(document)
-                if not isinstance(document, dict) or not isinstance(document.get("response"), list):
-                    raise ValueError("LEGACY_RESPONSE_NOT_LIST")
-                if source == "legacy_generate_context":
-                    if document.get("get") != endpoint or normalized_params(document.get("parameters") or {})[0] != params:
-                        raise ValueError("LEGACY_CACHE_IDENTITY_MISMATCH")
-                    if document.get("errors"):
-                        raise ValueError("LEGACY_API_ERRORS")
-                    raw = document
-                    fetched = context_fetched
-                else:
-                    raw = {"response": document["response"], "paging": {"current": 1, "total": 1}}
-                    fetched = parse_dt(document.get("retrieved_at_utc"))
-                    if fetched is None:
-                        raise ValueError("LEGACY_TIMESTAMP_INVALID")
-                if fetched > self.clock() + timedelta(seconds=10):
-                    raise ValueError("LEGACY_TIMESTAMP_FUTURE")
-                response = document["response"]
-                completeness = response_completeness(endpoint, response, raw)
-                ttl = (EMPTY_TTL_SECONDS if not response else
-                       PARTIAL_TTL_SECONDS if completeness.startswith("PARTIAL_") else
-                       TTL_SECONDS.get(endpoint, 86400))
-                if (self.clock() - fetched).total_seconds() > ttl:
-                    continue
-                self.cache_hits += 1
-                meta = {"path": str(path.resolve()), "sha256": sha_file(path),
-                        "endpoint": endpoint, "params": params,
-                        "fetched_at_utc": fetched.isoformat(), "completeness": completeness,
-                        "source": source}
-                self.used_cache_files[str(path.resolve())] = meta
-                self.ledger.append({"endpoint": endpoint, "parameters": params,
-                                    "status": "LEGACY_CACHE_HIT", "legacy_source": source,
-                                    "cache_path": str(path.resolve()), "cache_sha256": meta["sha256"],
-                                    "fetched_at_utc": fetched.isoformat(), "completeness": completeness})
-                return ApiResult(endpoint, params, response, source, path, fetched.isoformat(), completeness, raw)
-            except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-                self.ledger.append({"endpoint": endpoint, "parameters": params,
-                                    "status": "LEGACY_CACHE_REJECTED", "legacy_source": source,
-                                    "cache_path": str(path.resolve()), "error": str(exc)})
+            if skip_paths and str(path.resolve()) in skip_paths:
+                continue
+            result = self._read_legacy_candidate(endpoint, params, path, source)
+            if result is not None:
+                self._record_cache_in_db(path, source_kind=source)
+                return result
         return None
 
     def get(self, endpoint: str, **params: Any) -> ApiResult:
         if endpoint not in ENDPOINTS:
             raise ValueError(f"ENDPOINT_NOT_ALLOWED: {endpoint}")
         ordered, query = normalized_params(params)
-        cached = self._read_cache(endpoint, ordered)
+        checked_paths: set[str] = set()
+        db_hit = self._read_db_cache(endpoint, ordered, query, checked_paths)
+        if db_hit is not None:
+            return db_hit
+        cached = self._read_cache(endpoint, ordered, skip_paths=checked_paths)
         if cached is not None:
+            if cached.cache_path is not None:
+                self._record_cache_in_db(cached.cache_path, source_kind="phase1")
             return cached
-        legacy = self._read_legacy_cache(endpoint, ordered)
+        legacy = self._read_legacy_cache(endpoint, ordered, skip_paths=checked_paths)
         if legacy is not None:
             return legacy
         self.cache_misses += 1
@@ -347,18 +473,26 @@ class Phase1ApiClient:
                 self.ledger.append({"endpoint": endpoint, "parameters": ordered,
                                     "status": "BUDGET_EXHAUSTED", "attempt": attempt})
                 raise BudgetExhausted(f"BUDGET_MAX_CALLS_{self.max_new_calls}")
+            pause = self.next_request_at - time.monotonic()
+            if pause > 0:
+                self.sleeper(pause)
+            self.next_request_at = time.monotonic() + self.min_interval_seconds
             self.new_calls += 1
             self.http_calls_by_endpoint[endpoint] += 1
+            self.journal({'status':'HTTP_ATTEMPT_RESERVED','endpoint':endpoint,'parameters':ordered})
             try:
                 status, response_headers, payload = self.transport(endpoint, ordered, headers, self.timeout)
-                if status == 429 or status >= 500:
+                self.journal({'status':'HTTP_RESPONSE','endpoint':endpoint,'http_status':status,
+                              'provider_errors_present':bool(payload.get('errors')) if isinstance(payload,dict) else True})
+                body_rate_limit = isinstance(payload, dict) and isinstance(payload.get('errors'), dict) and bool(payload['errors'].get('rateLimit'))
+                if status == 429 or status >= 500 or body_rate_limit:
                     last_error = f"HTTP_{status}"
                     if attempt == 3:
                         break
                     self.retries += 1
-                    retry = response_headers.get("Retry-After") or response_headers.get("retry-after") or attempt
+                    retry = response_headers.get("Retry-After") or response_headers.get("retry-after") or (60 if status == 429 or body_rate_limit else attempt)
                     try:
-                        pause = min(30.0, max(0.0, float(retry)))
+                        pause = max(0.0, float(retry))
                     except (TypeError, ValueError):
                         pause = float(attempt)
                     self.sleeper(pause)
@@ -391,11 +525,13 @@ class Phase1ApiClient:
                             "payload_sha256": sha_bytes(canonical_json(payload)),
                             "raw_payload": payload, "response": response}
                 path = self.path_for(endpoint, ordered)
-                atomic_json(path, document)
+                path = immutable_cache_json(path, document)
+                self._record_cache_in_db(path, source_kind="phase1")
                 meta = {"path": str(path.resolve()), "sha256": sha_file(path), "endpoint": endpoint,
                         "params": ordered, "fetched_at_utc": acquired.isoformat(),
                         "completeness": completeness, "source": "api"}
                 self.used_cache_files[str(path.resolve())] = meta
+                self.journal({'status':'SNAPSHOT_COMMITTED','endpoint':endpoint,'cache_path':meta['path'],'sha256':meta['sha256']})
                 self.ledger.append({"endpoint": endpoint, "parameters": ordered,
                                     "status": "API_FETCH", "attempt": attempt,
                                     "http_status": status, "cache_path": str(path.resolve()),
@@ -612,9 +748,9 @@ def merge_bwin_snapshots(paths: list[Path]) -> dict[str, Any]:
             }}
 
 
-def api_fixture_verification(fixture: dict[str, Any], *, now: datetime | None = None) -> tuple[str, str]:
+def api_fixture_verification(fixture: dict[str, Any], *, now: datetime | None = None, data_only: bool = False) -> tuple[str, str]:
     """Validate the API fixture independently of any bookmaker observation."""
-    if fixture.get("category_status") != "ELIGIBLE":
+    if not data_only and fixture.get("category_status") != "ELIGIBLE":
         return "API_FIXTURE_PENDING_CATEGORY", "CATEGORY_NOT_ELIGIBLE_FOR_AUTOMATIC_DEEP_ACQUISITION"
     if not all(isinstance(fixture.get(key), int) and not isinstance(fixture.get(key), bool) and fixture.get(key) > 0
                for key in ("fixture_id", "home_id", "away_id", "league_id", "season")):
@@ -622,7 +758,7 @@ def api_fixture_verification(fixture: dict[str, Any], *, now: datetime | None = 
     if fixture["home_id"] == fixture["away_id"] or not str(fixture.get("home") or "").strip() or not str(fixture.get("away") or "").strip():
         return "API_FIXTURE_UNVERIFIED", "HOME_AWAY_IDENTITY_OR_LOCALITY_INVALID"
     gender = str(fixture.get("gender") or "UNKNOWN").upper()
-    if gender not in {"M", "F"}:
+    if not data_only and gender not in {"M", "F"}:
         return "API_FIXTURE_PENDING_CATEGORY", "GENDER_NOT_VERIFIED_BY_API_DISCOVERY"
     kickoff = parse_dt(fixture.get("kickoff_utc") or fixture.get("kickoff_madrid"))
     if kickoff is None:
@@ -632,7 +768,22 @@ def api_fixture_verification(fixture: dict[str, Any], *, now: datetime | None = 
     reference = (now or now_utc()).astimezone(UTC)
     if kickoff <= reference:
         return "API_FIXTURE_UNVERIFIED", "API_FIXTURE_KICKOFF_NOT_FUTURE"
+    if data_only:
+        return "API_DATA_IDS_VERIFIED", "SPORTING_DATA_ONLY_NO_COMMERCIAL_CATEGORY_CERTIFICATION"
     return "API_FIXTURE_VERIFIED", "API_IDS_LOCALITY_COMPETITION_SEASON_KICKOFF_VERIFIED"
+
+
+def all_data_candidates(fixtures_doc):
+    rows = []
+    for fixture in fixtures_doc['fixtures']:
+        status, reason = api_fixture_verification(fixture, data_only=True)
+        if status != 'API_DATA_IDS_VERIFIED':
+            continue
+        rows.append({**fixture, 'api_fixture_id': fixture['fixture_id'],
+                     'home_team_id': fixture['home_id'], 'away_team_id': fixture['away_id'],
+                     'bwin_binding_status': 'UNVERIFIED', 'data_identity_status': status,
+                     'data_identity_reason': reason})
+    return rows
 
 
 def identity_map(fixtures_doc: dict[str, Any], bwin_doc: dict[str, Any]) -> dict[str, Any]:
@@ -686,14 +837,16 @@ def identity_map(fixtures_doc: dict[str, Any], bwin_doc: dict[str, Any]) -> dict
         if event and len(event_usage[event]) > 1:
             base.update(identity_status="AMBIGUOUS", reason="BWIN_EVENT_REUSED_BY_MULTIPLE_API_FIXTURES")
             pending.append(base); continue
-        if fixture.get("category_status") == "REVIEW":
-            base.update(identity_status="AMBIGUOUS", reason="CATEGORY_REQUIRES_REVIEW")
-            pending.append(base); continue
         status = observed.get("status")
         identity = observed.get("identity_status")
         if status == "IDENTITY_VERIFIED_AUTOMATICALLY" and identity == "NAME_AND_ABSOLUTE_TIME_MATCH":
             inspection = observed.get("inspection") or {}
             bwin_start = parse_dt(inspection.get("event_start_machine_readable"))
+            if inspection.get('time_evidence_type') == 'SCOPED_PREMATCH_HEADER':
+                from bwin_discovery import displayed_header_kickoff
+                rebuilt = displayed_header_kickoff(inspection.get('displayed_time_evidence') or {})
+                if rebuilt is None or rebuilt != bwin_start:
+                    bwin_start = None
             api_start = parse_dt(fixture.get("kickoff_utc") or fixture.get("kickoff_madrid"))
             event_same = str(inspection.get("event_id_from_url") or "") == event
             time_diff = (abs((bwin_start - api_start).total_seconds()) / 60
@@ -703,8 +856,7 @@ def identity_map(fixtures_doc: dict[str, Any], bwin_doc: dict[str, Any]) -> dict
                 "AWAY_HOME_CONFLICT", "AWAY_HOME_TOKEN_CONFLICT"}
             category_evidence = observed.get("category_compatibility")
             expected_gender = str(fixture.get("gender") or "UNKNOWN").upper()
-            category_ok = ((expected_gender == "F" and category_evidence == "FEMALE_CORROBORATED") or
-                           (expected_gender == "M" and category_evidence == "COMPATIBLE_OR_UNKNOWN"))
+            category_ok = category_evidence not in {"GENDER_CONFLICT", "NON_ADULT_CONFLICT"}
             competition_scores = [value for value in
                                   (observed.get("competition_similarity"),
                                    inspection.get("competition_match_score"))
@@ -718,8 +870,14 @@ def identity_map(fixtures_doc: dict[str, Any], bwin_doc: dict[str, Any]) -> dict
                                                 "category_compatible": category_ok,
                                                 "competition_match_score": competition_score,
                                                 "competition_compatible": competition_ok}
+            base["identity_warnings"] = list(observed.get("identity_warnings") or [])
+            if not competition_ok:
+                base["identity_warnings"].append("COMPETITION_METADATA_NOT_CORROBORATED")
+            if fixture.get("category_status") == "REVIEW":
+                base["identity_warnings"].append("CLASSIFICATION_PENDING")
+            base["identity_warnings"] = list(dict.fromkeys(base["identity_warnings"]))
             if (event_same and title_ok and time_diff is not None and time_diff <= 15 and
-                    order_ok and category_ok and competition_ok):
+                    order_ok and category_ok):
                 base.update(identity_status="IDENTITY_VERIFIED", reason="BWIN_EVENT_ID_NAMES_AND_ABSOLUTE_TIME",
                             bwin_binding_status="VERIFIED")
                 verified.append(base)
@@ -810,6 +968,9 @@ def final_historical_rows(rows: list[Any], target_kickoff: datetime, target_id: 
         if (not isinstance(fid, int) or fid == target_id or team_id not in ids or
                 started is None or started >= target_kickoff or status not in FINAL_STATES):
             continue
+        from prematch_cache_record import historical_available
+        if not historical_available(row, target_kickoff):
+            continue
         selected[fid] = row
     return sorted(selected.values(), key=lambda x: (str((x.get("fixture") or {}).get("date")),
                                                      int((x.get("fixture") or {}).get("id") or 0)), reverse=True)[:limit]
@@ -864,8 +1025,10 @@ def player_metric_coverage(player_rows: list[Any]) -> dict[str, int]:
 
 
 class DeepCollector:
-    def __init__(self, client: Phase1ApiClient, *, history: int, cutoff: datetime):
+    def __init__(self, client: Phase1ApiClient, *, history: int, cutoff: datetime, core_only: bool = False, live: bool = False):
+        self.live = live
         self.client = client
+        self.core_only = core_only
         self.history = history
         self.cutoff = cutoff
         self.records: dict[str, dict[str, Any]] = {}
@@ -896,6 +1059,13 @@ class DeepCollector:
                                  "completeness": result.completeness,
                                  "temporal_eligibility": temporal, "consumers": [dict(scope)],
                                  "reuse_count": 0, **scope}
+            from prematch_cache_record import acquisition_before
+            if self.live:
+                self.cutoff=max(self.cutoff, self.client.clock())
+            if not acquisition_before(result.fetched_at_utc, self.cutoff) or (target_kickoff and acquired and acquired>=target_kickoff):
+                self.records[key]['status'] = 'AFTER_ANALYSIS_CUTOFF'
+                self.records[key]['temporal_eligibility'] = 'EXCLUDED_FROM_EVALUATION'
+                return None
             self.results[key] = result
             return result
         except CacheMissOffline as exc:
@@ -911,6 +1081,32 @@ class DeepCollector:
                                  "status": "ERROR", "reason": str(exc),
                                  "consumers": [dict(scope)], **scope}
         return None
+
+    def adopt_embedded(self, endpoint, historical_id, batch, row, scope):
+        """Reuse an actual /fixtures?ids response; never create a fake endpoint cache."""
+        from prematch_cache_record import acquisition_before
+        if not acquisition_before(batch.fetched_at_utc, self.cutoff):
+            return None
+        field = endpoint.split('/')[-1]
+        response = row.get(field)
+        if not isinstance(response,list):return None
+        key = endpoint_key(endpoint, {'fixture':historical_id})
+        if key in self.results:
+            return self.request(endpoint, {'fixture':historical_id}, scope=scope)
+        self._active_keys.append(key)
+        params = {'fixture':str(historical_id)}
+        result = ApiResult(endpoint, params, response, 'EMBEDDED_FIXTURES_BATCH', batch.cache_path,
+                           batch.fetched_at_utc, response_completeness(endpoint,response), batch.raw_payload)
+        acquired = parse_dt(batch.fetched_at_utc); kickoff = parse_dt(scope.get('target_kickoff_utc'))
+        self.records[key] = {'endpoint':endpoint,'parameters':params,
+            'status':'AVAILABLE' if response else 'EMPTY','count':len(response),
+            'source':result.source,'cache_path':str(batch.cache_path) if batch.cache_path else None,
+            'fetched_at_utc':batch.fetched_at_utc,'completeness':result.completeness,
+            'temporal_eligibility':'AVAILABLE_BEFORE_TARGET_KICKOFF' if acquired and kickoff and acquired<kickoff else 'UNKNOWN',
+            'embedded_field':field,'actual_source_endpoint':'fixtures','actual_source_parameters':batch.params,
+            'consumers':[dict(scope)],'reuse_count':0,**scope}
+        self.results[key] = result
+        return result
 
     def request_pages(self, endpoint: str, params: dict[str, Any], *,
                       scope: dict[str, Any]) -> list[ApiResult]:
@@ -944,6 +1140,11 @@ class DeepCollector:
         self._active_keys = []
         league = identity.get("league_id"); season = identity.get("season")
 
+        # Coverage is a planning contract, not evidence that a metric was returned.
+        from preselect_matches import competition_coverage
+        coverage_result = self.request('leagues', {'id':league,'season':season},
+                                       scope={**scope,'role':'coverage_contract'}) if league and season else None
+        contract = competition_coverage(coverage_result.response if coverage_result else [],league,season)
         # Prioritize historical detail so a small pilot spends its budget on
         # statistics, players, lineups and events before optional context.
         self.request("fixtures", {"id": fid}, scope={**scope, "role": "target_fixture"})
@@ -954,73 +1155,89 @@ class DeepCollector:
             history_result = self.request("fixtures", {"team": team_id, "last": max(self.history, 1)},
                                           scope={**team_scope, "role": "team_history"})
             if history_result:
-                for row in final_historical_rows(history_result.response, target_kickoff, fid, team_id, self.history):
+                for row in final_historical_rows(history_result.response, min(self.cutoff, target_kickoff), fid, team_id, self.history):
                     historical_ids.add(int(row["fixture"]["id"]))
         ordered_historical_ids = sorted(historical_ids)
+        embedded = {}
         for start in range(0, len(ordered_historical_ids), 20):
             batch = ordered_historical_ids[start:start + 20]
-            self.request("fixtures", {"ids": "-".join(map(str, batch))},
+            result = self.request("fixtures", {"ids": "-".join(map(str, batch))},
                          scope={**scope, "role": "historical_fixtures_batch",
                                 "historical_fixture_ids": batch})
+            if result:
+                for row in result.response:
+                    historical_id = (row.get('fixture') or {}).get('id')
+                    if historical_id in batch and sum((r.get('fixture') or {}).get('id')==historical_id for r in result.response)==1:
+                        embedded[historical_id] = (result,row)
         for historical_id in ordered_historical_ids:
             hist_scope = {**scope, "historical_fixture_id": historical_id, "role": "historical_detail"}
             for endpoint in ("fixtures/statistics", "fixtures/events", "fixtures/lineups", "fixtures/players"):
+                capability={'fixtures/statistics':'statistics_fixtures','fixtures/events':'events',
+                            'fixtures/lineups':'lineups','fixtures/players':'statistics_players'}[endpoint]
+                if contract['capabilities'][capability]=='FALSE' and not identity.get('coverage_probe_reason'):
+                    key=endpoint_key(endpoint, {'fixture':historical_id})
+                    self._active_keys.append(key)
+                    self.records[key]={'status':'NOT_REQUESTED_DECLARED_FALSE','endpoint':endpoint,
+                        'parameters':{'fixture':historical_id},'coverage_contract':contract,**hist_scope}
+                    continue
                 params = {"fixture": historical_id}
-                result = self.request(endpoint, params, scope=hist_scope)
+                result = self.adopt_embedded(endpoint,historical_id,*embedded[historical_id],hist_scope) if historical_id in embedded else None
+                if result is None:result = self.request(endpoint, params, scope=hist_scope)
                 if result:
                     self.fixture_payloads[historical_id][endpoint] = result
 
-        # Optional target/competition context follows the historical detail.
-        self.request("fixtures/headtohead", {"h2h": f"{identity['home_team_id']}-{identity['away_team_id']}",
-                                             "last": min(20, self.history)}, scope={**scope, "role": "head_to_head"})
-        self.request("injuries", {"fixture": fid}, scope={**scope, "role": "target_availability"})
-        if league and season:
-            for endpoint, params, role in (
-                ("standings", {"league": league, "season": season}, "competition_context"),
-                ("leagues", {"id": league, "season": season}, "coverage_contract"),
-                ("fixtures/rounds", {"league": league, "season": season, "dates": "true",
-                                     "timezone": "Europe/Madrid"}, "rounds"),
-                ("players/topscorers", {"league": league, "season": season}, "league_players"),
-                ("players/topassists", {"league": league, "season": season}, "league_players"),
-                ("players/topyellowcards", {"league": league, "season": season}, "league_players"),
-                ("players/topredcards", {"league": league, "season": season}, "league_players")):
-                if endpoint.startswith("players/top"):
-                    self.request_pages(endpoint, params, scope={**scope, "role": role})
-                else:
-                    self.request(endpoint, params, scope={**scope, "role": role})
-        squad_player_ids: set[int] = set()
-        coach_ids: set[int] = set()
-        for side in ("home", "away"):
-            team_id = int(identity[f"{side}_team_id"])
-            team_scope = {**scope, "team_side": side, "team_id": team_id}
-            self.request("teams", {"id": team_id}, scope={**team_scope, "role": "team_identity"})
+        if not self.core_only:
+            # Optional target/competition context follows the historical detail.
+            self.request("fixtures/headtohead", {"h2h": f"{identity['home_team_id']}-{identity['away_team_id']}",
+                                                 "last": min(20, self.history)}, scope={**scope, "role": "head_to_head"})
+            self.request("injuries", {"fixture": fid}, scope={**scope, "role": "target_availability"})
             if league and season:
-                self.request("teams/statistics", {"team": team_id, "league": league,
-                                                  "season": season, "date": target_kickoff.date().isoformat()},
-                             scope={**team_scope, "role": "team_season_asof"})
-                self.request_pages("players", {"team": team_id, "season": season},
-                                   scope={**team_scope, "role": "player_season"})
-            squad = self.request("players/squads", {"team": team_id},
-                                 scope={**team_scope, "role": "squad"})
-            if squad:
-                for team in squad.response:
-                    for player in (team or {}).get("players", []) if isinstance(team, dict) else []:
-                        if isinstance((player or {}).get("id"), int):
-                            squad_player_ids.add(player["id"])
-            coaches = self.request("coachs", {"team": team_id},
-                                   scope={**team_scope, "role": "coaches"})
-            if coaches:
-                for coach in coaches.response:
-                    if isinstance((coach or {}).get("id"), int):
-                        coach_ids.add(coach["id"])
-            self.request("transfers", {"team": team_id}, scope={**team_scope, "role": "transfers"})
-        for start in range(0, len(squad_player_ids), 20):
-            batch = sorted(squad_player_ids)[start:start + 20]
-            self.request("sidelined", {"players": "-".join(map(str, batch))},
-                         scope={**scope, "role": "player_sidelined"})
-        if coach_ids:
-            self.request("sidelined", {"coachs": "-".join(map(str, sorted(coach_ids)[:20]))},
-                         scope={**scope, "role": "coach_sidelined"})
+                for endpoint, params, role in (
+                    ("standings", {"league": league, "season": season}, "competition_context"),
+                    ("leagues", {"id": league, "season": season}, "coverage_contract"),
+                    ("fixtures/rounds", {"league": league, "season": season, "dates": "true",
+                                         "timezone": "Europe/Madrid"}, "rounds"),
+                    ("players/topscorers", {"league": league, "season": season}, "league_players"),
+                    ("players/topassists", {"league": league, "season": season}, "league_players"),
+                    ("players/topyellowcards", {"league": league, "season": season}, "league_players"),
+                    ("players/topredcards", {"league": league, "season": season}, "league_players")):
+                    if endpoint.startswith("players/top"):
+                        self.request_pages(endpoint, params, scope={**scope, "role": role})
+                    else:
+                        self.request(endpoint, params, scope={**scope, "role": role})
+            squad_player_ids: set[int] = set()
+            coach_ids: set[int] = set()
+            for side in ("home", "away"):
+                team_id = int(identity[f"{side}_team_id"])
+                team_scope = {**scope, "team_side": side, "team_id": team_id}
+                self.request("teams", {"id": team_id}, scope={**team_scope, "role": "team_identity"})
+                if league and season:
+                    self.request("teams/statistics", {"team": team_id, "league": league,
+                                                      "season": season, "date": target_kickoff.date().isoformat()},
+                                 scope={**team_scope, "role": "team_season_asof"})
+                    self.request_pages("players", {"team": team_id, "season": season},
+                                       scope={**team_scope, "role": "player_season"})
+                squad = self.request("players/squads", {"team": team_id},
+                                     scope={**team_scope, "role": "squad"})
+                if squad:
+                    for team in squad.response:
+                        for player in (team or {}).get("players", []) if isinstance(team, dict) else []:
+                            if isinstance((player or {}).get("id"), int):
+                                squad_player_ids.add(player["id"])
+                coaches = self.request("coachs", {"team": team_id},
+                                       scope={**team_scope, "role": "coaches"})
+                if coaches:
+                    for coach in coaches.response:
+                        if isinstance((coach or {}).get("id"), int):
+                            coach_ids.add(coach["id"])
+                self.request("transfers", {"team": team_id}, scope={**team_scope, "role": "transfers"})
+            for start in range(0, len(squad_player_ids), 20):
+                batch = sorted(squad_player_ids)[start:start + 20]
+                self.request("sidelined", {"players": "-".join(map(str, batch))},
+                             scope={**scope, "role": "player_sidelined"})
+            if coach_ids:
+                self.request("sidelined", {"coachs": "-".join(map(str, sorted(coach_ids)[:20]))},
+                             scope={**scope, "role": "coach_sidelined"})
         keys = sorted(set(self._active_keys))
         statuses = Counter(self.records[key]["status"] for key in keys)
         required = {}
@@ -1040,14 +1257,17 @@ class DeepCollector:
             result_status = "INCOMPLETE_NO_HISTORICAL_FIXTURES"
         elif pending_detail:
             result_status = "INCOMPLETE_HISTORICAL_DETAIL"
-        elif any(k in statuses for k in ("CACHE_MISS_OFFLINE", "BUDGET_EXHAUSTED", "ERROR")):
+        elif any(k in statuses for k in ("CACHE_MISS_OFFLINE", "BUDGET_EXHAUSTED", "ERROR", "AFTER_ANALYSIS_CUTOFF")):
             result_status = "INCOMPLETE_CONTEXT"
         else:
             result_status = "COMPLETE"
-        return {"api_fixture_id": fid, "bwin_event_id": identity.get("bwin_event_id"),
+        if self.core_only and result_status == 'COMPLETE':
+            result_status = 'CORE_COMPLETE_OPTIONAL_PENDING'
+        return {"api_fixture_id": fid, "competition_coverage":contract, "analysis_cutoff_utc":self.cutoff.isoformat(), "bwin_event_id": identity.get("bwin_event_id"),
                 "bwin_binding_status": "VERIFIED" if bwin_bound else "UNVERIFIED",
                 "market_identity_ready": bwin_bound,
-                "status": result_status, "historical_fixture_ids": ordered_historical_ids,
+                "status": result_status, "optional_context_status": "NOT_REQUESTED_CORE_PASS" if self.core_only else "ATTEMPTED",
+                "acquisition_mode": "CORE" if self.core_only else "FULL", "historical_fixture_ids": ordered_historical_ids,
                 "historical_detail_status": required, "pending_historical_detail": pending_detail,
                 "request_statuses": dict(statuses), "requests": keys}
 
@@ -1127,6 +1347,14 @@ def run_bwin_once(root: Path, fixtures_path: Path, output_dir: Path, args: argpa
                str(args.bwin_max_country_pages), "--timeout", str(args.bwin_timeout)]
     if args.bwin_headless:
         command.append("--headless")
+    if getattr(args, 'confirm_external', False):
+        command.append('--confirm-external')
+    executable = getattr(args, 'bwin_browser_executable', None)
+    if executable is not None:
+        executable = Path(executable).expanduser().resolve(strict=True)
+        if not executable.is_file():
+            raise Phase1Error('BWIN_BROWSER_EXECUTABLE_NOT_FILE')
+        command.extend(['--browser-executable', str(executable)])
     log = output_dir.parent / "logs" / "bwin_discovery.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1284,11 +1512,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixtures-input", type=Path, help="fixtures.json ligero ya adquirido")
     parser.add_argument("--bwin-input", type=Path, action="append", default=[], help="bwin_discovery.json; repetible")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument('--cache-root',type=Path,help='Caché compartida; los refrescos crean versiones sin sobrescribir snapshots')
     network = parser.add_mutually_exclusive_group()
     network.add_argument("--online", action="store_true", help="Autoriza API y catálogo Bwin público")
     network.add_argument("--offline", action="store_true", help="Fuerza caché/snapshots solamente (predeterminado)")
     parser.add_argument("--discover-bwin", action="store_true", help="Con --online: ejecutar una sola exploración Bwin compartida")
     parser.add_argument("--max-api-calls", type=int, default=0, help="Límite duro de solicitudes HTTP API nuevas")
+    parser.add_argument('--confirm-external',action='store_true',help='Confirmar expresamente consumo de servicios externos')
     parser.add_argument("--max-matches", type=int, default=0, help="Máximo de fixtures API verificables a profundizar; 0=todas")
     parser.add_argument("--fixture-id", type=int, action="append", default=[],
                         help="Fixture API-Football exacto para el piloto; repetible (máximo 3 recomendado)")
@@ -1297,7 +1527,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--longitudinal-preselection", type=Path)
     parser.add_argument("--asof", type=parse_dt)
     parser.add_argument("--discovery-only", action="store_true")
+    parser.add_argument("--core-only", action="store_true", help="Primera pasada de históricos/estadísticas/jugadores; contexto opcional explícitamente pendiente")
+    parser.add_argument("--data-all-competitions", action="store_true",
+                        help="Adquiere datos por IDs de todos los fixtures NS; no cambia elegibilidad comercial ni certifica categoría")
     parser.add_argument("--bwin-headless", action="store_true")
+    parser.add_argument("--bwin-browser-executable", type=Path, help="Chromium local explícito; no descarga navegadores")
     parser.add_argument("--bwin-max-country-pages", type=int, default=30)
     parser.add_argument("--bwin-timeout", type=int, default=25000)
     args = parser.parse_args(argv)
@@ -1308,6 +1542,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--online exige --max-api-calls >0")
     if args.discover_bwin and not args.online:
         parser.error("--discover-bwin exige --online")
+    if args.online:
+        from prematch_execution_control import require_external_confirmation
+        try:require_external_confirmation(args.confirm_external)
+        except ValueError as error:parser.error(str(error))
     root = args.root.expanduser().resolve()
     day = args.date or active_window_day(datetime.now(MADRID), args.start, args.end)
     begin, finish = window_bounds(day, args.start, args.end)
@@ -1319,11 +1557,12 @@ def main(argv: list[str] | None = None) -> int:
     progress = json.loads(progress_path.read_text(encoding="utf-8")) if args.resume and progress_path.is_file() else {
         "schema": SCHEMA, "window": {"start_madrid": begin.isoformat(), "end_madrid": finish.isoformat()},
         "started_at_utc": now_utc().isoformat(), "stages": {}}
-    cache_dir = root / "outputs" / ".api_football_history_cache"
+    cache_dir = args.cache_root.expanduser().resolve() if args.cache_root else root / "outputs" / ".api_football_history_cache"
     try:
         from config.constants import FOOTBALL_BASE_URL, REQUEST_TIMEOUT
         client = Phase1ApiClient(cache_dir, offline=not args.online, max_new_calls=args.max_api_calls,
-                                 base_url=FOOTBALL_BASE_URL, timeout=REQUEST_TIMEOUT)
+                                 base_url=FOOTBALL_BASE_URL, timeout=REQUEST_TIMEOUT,
+                                 journal_path=run_dir/'api_requests.jsonl')
         if args.longitudinal_preselection:
             if len(args.fixture_id) != 1 or not args.asof or args.max_api_calls > 25:
                 raise Phase1Error("LONGITUDINAL_REQUIRES_ONE_FIXTURE_ASOF_AND_MAX_25_CALLS")
@@ -1359,10 +1598,12 @@ def main(argv: list[str] | None = None) -> int:
         progress["stages"]["identity"] = {"status": "COMPLETE", **identities["counts"]}
         atomic_json(progress_path, progress)
 
-        collector = DeepCollector(client, history=args.history, cutoff=now_utc())
+        collector = DeepCollector(client, history=args.history, cutoff=now_utc(), core_only=args.core_only, live=args.online)
         # API fixture verification is sufficient for historical acquisition;
         # Bwin verification remains mandatory for any later market/odds stage.
         candidates = identities.get("api_verified", [])
+        if args.data_all_competitions:
+            candidates = all_data_candidates(fixtures_doc)
         if args.fixture_id:
             by_fixture = {int(row["api_fixture_id"]): row for row in candidates}
             missing = [fid for fid in dict.fromkeys(args.fixture_id) if fid not in by_fixture]
@@ -1371,7 +1612,12 @@ def main(argv: list[str] | None = None) -> int:
             candidates = [by_fixture[fid] for fid in dict.fromkeys(args.fixture_id)]
         if args.max_matches:
             candidates = candidates[:args.max_matches]
-        deep = [] if args.discovery_only else [collector.collect_fixture(row) for row in candidates]
+        deep = []
+        if not args.discovery_only:
+            for row in candidates:
+                deep.append(collector.collect_fixture(row))
+                atomic_json(run_dir / 'deep_progress.json', {'fixtures': deep, 'api_statistics': client.statistics(),
+                            'request_ledger': client.ledger, 'updated_at_utc': now_utc().isoformat()})
         coverage = collector.coverage(deep)
         atomic_json(run_dir / "api_coverage.json", coverage)
         manifest = {"schema": SCHEMA, "generated_at_utc": now_utc().isoformat(),
@@ -1404,6 +1650,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Resumen: {run_dir / 'phase1_summary.md'}")
         return 0
     except (Phase1Error, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        if 'client' in locals():
+            progress['api_usage'] = client.statistics()
+            atomic_json(run_dir / 'api_request_ledger_error.json', {'operations': client.ledger,
+                        'api_usage': client.statistics(), 'recorded_at_utc': now_utc().isoformat()})
         progress.setdefault("stages", {})["error"] = {"status": "ERROR", "detail": str(exc),
                                                         "time_utc": now_utc().isoformat()}
         atomic_json(progress_path, progress)
@@ -1414,6 +1664,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FASE_1_ERROR: {exc}", file=sys.stderr)
         return 2
 
+
+from prematch_execution_control import confirmed_cli
+main = confirmed_cli(main)
 
 if __name__ == "__main__":
     raise SystemExit(main())

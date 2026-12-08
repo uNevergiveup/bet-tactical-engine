@@ -139,7 +139,7 @@ Desde `/Users/antonio/Projects/scraper`:
 Un snapshot de otra fecha requiere sus rutas y fecha operativa; no hay IDs ni
 directorios diarios fijos en el código. Cambios de entradas/parámetros usan otra
 carpeta: las escrituras derivadas write-once rechazan reemplazos incompatibles.
-Cada CLI indica salida y siguiente acción. No ejecuta Grok/Perplexity ni captura.
+Cada CLI indica salida y siguiente acción. No ejecuta Gemini ni captura.
 Cuotas frescas e identidad son obligatorias antes del uso actual; XI oficial si
 la tesis lo requiere; investigación externa es opcional según evidencia faltante.
 

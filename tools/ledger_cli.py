@@ -1,0 +1,502 @@
+"""CLI del ledger SQLite (Capa 1): ingesta automática/masiva de `outputs/`, consultas SQL
+de solo lectura e informes estadísticos.
+
+Uso:
+  .venv/bin/python tools/ledger_cli.py ingest-all [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-run [--eval-dir RUTA] [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-cierre --cierre-json RUTA/cierre.json [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-settlement --liquidacion-json RUTA/liquidacion.json [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py ingest-shortlist --lote-json RUTA/lote.json --shortlist RUTA/prefinalistas.json [--cierre-json RUTA] [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py query [--sql "SELECT ..."] [--view v_resultados_completos] [--limit 25] [--format table|json] [--db RUTA]
+  .venv/bin/python tools/ledger_cli.py report [--db RUTA] [--min-n 30] [--tier A|B|C] [--since YYYY-MM-DD] [--only-settled]
+  .venv/bin/python tools/ledger_cli.py place-bet --fixture-id ID --selection-id SEL --odd 2.10 --stake-pct 1.0 [--amount 10] [--note TEXTO]
+  .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
+  .venv/bin/python tools/ledger_cli.py runs [--limit 20]
+  .venv/bin/python tools/ledger_cli.py pivots-report [--format table|json]
+  .venv/bin/python tools/ledger_cli.py odds-bands [--since YYYY-MM-DD] [--family F] [--min-p-model 0.70] [--split-model] [--odd-field odd_last|odd_open] [--format table|json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from bet_engine.ledger import cache_sync, lifecycle, llm_pivots, metrics, odds_bands, paper_settlement, placed_bets, store, sync  # noqa: E402
+from bet_engine.ledger.match_facts import FactsLookup  # noqa: E402
+
+_QUERY_VIEWS = (
+    "v_resultados_completos",
+    "v_partidos_resumen",
+    "v_api_cache_resumen",
+    "runs",
+    "fixtures",
+    "bwin_snapshots",
+    "bwin_quotes",
+    "lineups",
+    "lineup_players",
+    "research_reports",
+    "llm_decisions",
+    "shortlist_candidates",
+    "observations",
+    "api_cache_index",
+    "api_fixture_stats",
+    "api_player_stats",
+    "placed_bets",
+    "llm_pivots",
+    "command_runs",
+)
+
+
+def ingest_cierre(cierre_path: Path | str, db_path: Path | str) -> dict[str, int]:
+    """Ingiere todas las comparaciones y tablas asociadas de un cierre.json."""
+    res = sync.ingest_cierre_file(cierre_path, db_path)
+    return {k: res[k] for k in ("inserted", "updated", "skipped_no_selection_id", "skipped_bad_odd")}
+
+
+def ingest_settlement(liquidacion_path: Path | str, db_path: Path | str) -> dict[str, int]:
+    """Ingiere un liquidacion.json (esquema 1.1-hour-batch-settlement) en el ledger."""
+    return sync.ingest_settlement_file(liquidacion_path, db_path)
+
+
+def ingest_lote_observations(lote_path: Path | str, db_path: Path | str) -> dict[str, int]:
+    """Registra en `observations` todas las opciones de un `lote.json` (Paso 2,
+    docs/PLAN_CORRECCION_FLUJO.md), sin pisar filas ya liquidadas por un cierre."""
+    packet = json.loads(Path(lote_path).read_text(encoding="utf-8"))
+    return sync.ingest_lote_observations(packet, db_path)
+
+
+def settle_paper(db_path: Path | str, *, now_utc: str | None = None) -> dict[str, int]:
+    """Liquida (solo lectura, sin red) las observaciones pendientes con marcador ya conocido
+    localmente (Paso 3, docs/PLAN_CORRECCION_FLUJO.md). Liquida también los pivotes en papel del
+    LLM (`llm_pivots`) con el mismo marcador y les añade el CLV."""
+    out: dict[str, Any] = dict(paper_settlement.settle_paper_observations(db_path, now_utc=now_utc))
+    root = paper_settlement._default_outputs_root()
+    piv = llm_pivots.pivots(db_path, "settlement_status IS NULL OR settlement_status = 'NOT_SUPPORTED'")
+    fids = {r["fixture_id"] for r in piv}
+    observations: dict[int, list[dict]] = {}
+    if fids:
+        marks = ", ".join("?" for _ in fids)
+        for row in store.fetch_rows(db_path, f"fixture_id IN ({marks})", tuple(sorted(fids))):
+            observations.setdefault(row["fixture_id"], []).append(row)
+    facts = FactsLookup(root, db_path, fids, observations)
+    out["pivots"] = llm_pivots.settle_pivots(
+        db_path, lambda fid: paper_settlement._find_final_score(root, fid), now_utc=now_utc, facts_lookup=facts)
+    return out
+
+
+def fetch_scores(db_path: Path | str, *, max_api_calls: int = 10, now_utc: str | None = None) -> dict[str, Any]:
+    """Pide a API-Football (con --confirm-external) el marcador final de los fixtures ya jugados
+    que tienen observaciones sin liquidar, para que `settle-paper` pueda cerrarlas."""
+    from bet_engine.acquisition.deep_api import api_client
+
+    pending = paper_settlement.pending_fixture_ids(db_path, now_utc=now_utc, outputs_root=_ROOT / "outputs")
+    pending = sorted(set(pending) | {
+        r["fixture_id"] for r in llm_pivots.pivots(db_path, "settlement_status IS NULL")
+        if paper_settlement._find_final_score(_ROOT / "outputs", r["fixture_id"]) is None})
+    if not pending:
+        return {"requested": 0, "written": 0}
+    with api_client(_ROOT, confirm_external=True, max_calls=max_api_calls) as client:
+        return paper_settlement.fetch_final_scores(client, pending, outputs_root=_ROOT / "outputs")
+
+
+def ingest_shortlist(
+    lote_path: Path | str,
+    shortlist_path: Path | str,
+    db_path: Path | str,
+    *,
+    cierre_path: Path | str | None = None,
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Ingiere `prefinalistas.json` o `prefinalistas_quant_auto.json` en `shortlist_candidates`."""
+    packet = json.loads(Path(lote_path).read_text(encoding="utf-8"))
+    shortlist_doc = json.loads(Path(shortlist_path).read_text(encoding="utf-8"))
+    candidates = shortlist_doc.get("candidates") or []
+    cierre_doc = json.loads(Path(cierre_path).read_text(encoding="utf-8")) if cierre_path else None
+    sync.ingest_lote_doc(packet, db_path)
+    return sync.sync_shortlist_to_db(
+        packet,
+        candidates,
+        shortlist_path,
+        db_path=db_path,
+        origin=origin,
+        cierre_doc=cierre_doc,
+    )
+
+
+def ingest_run(
+    scan_root: Path | str,
+    db_path: Path | str,
+    *,
+    matches_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Recorre una corrida (`--eval-dir`) o `outputs/discovery` e ingiere todas las tablas de Capa 1."""
+    return sync.ingest_all_outputs(scan_root, db_path, matches_root=matches_root)
+
+
+def build_report(
+    db_path: Path | str,
+    *,
+    min_n: int = 30,
+    tier: str | None = None,
+    since: str | None = None,
+    only_settled: bool = False,
+) -> dict[str, Any]:
+    """Informe modelo vs mercado, CLV y ROI, por `market_family` y total.
+
+    Filtros opcionales (Paso 7 de docs/PLAN_CORRECCION_FLUJO.md): `tier` (A|B|C), `since`
+    (fecha ISO `kickoff_utc >= since`) y `only_settled` (solo filas con `result` 0/1).
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+    if tier:
+        clauses.append("tier = ?")
+        params.append(tier)
+    if since:
+        clauses.append("kickoff_utc >= ?")
+        params.append(since)
+    if only_settled:
+        clauses.append("result IS NOT NULL")
+    rows = store.fetch_rows(db_path, " AND ".join(clauses), tuple(params))
+    by_family: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_family.setdefault(r.get("market_family") or "DESCONOCIDA", []).append(r)
+    return {
+        "schema_version": store.SCHEMA_VERSION,
+        "min_n": min_n,
+        "filtros": {"tier": tier, "since": since, "only_settled": only_settled},
+        "total": metrics.summarize(rows, min_n=min_n),
+        "by_market_family": {fam: metrics.summarize(rs, min_n=min_n) for fam, rs in sorted(by_family.items())},
+        "progreso_acreditacion": metrics.accreditation_progress(rows),
+        "llm": metrics.llm_value_added(rows, min_n=min_n),
+    }
+
+
+def _format_table(cols: list[str], rows: list[dict[str, Any]]) -> str:
+    if not cols:
+        return "(sin columnas)"
+    if not rows:
+        return f"({' | '.join(cols)}) -> 0 filas"
+    widths = {c: len(c) for c in cols}
+    rendered: list[dict[str, str]] = []
+    for row in rows:
+        item = {}
+        for c in cols:
+            val = "" if row.get(c) is None else str(row.get(c))
+            if len(val) > 48:
+                val = val[:45] + "..."
+            item[c] = val
+            widths[c] = max(widths[c], len(val))
+        rendered.append(item)
+    header = " | ".join(c.ljust(widths[c]) for c in cols)
+    sep = "-+-".join("-" * widths[c] for c in cols)
+    body = [" | ".join(item[c].ljust(widths[c]) for c in cols) for item in rendered]
+    return "\n".join([header, sep, *body])
+
+
+def _pct(value: float | None, *, signed: bool = False) -> str:
+    if value is None:
+        return "-"
+    return f"{100.0 * value:+.1f} %" if signed else f"{100.0 * value:.1f} %"
+
+
+def _odds_band_rows(report: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]]]:
+    cols = ["tramo", "motor", "n", "partidos", "acierto", "exigido", "ventaja_pp", "roi_plano"]
+    labels = {odds_bands.MODEL_VALUE: "con valor", odds_bands.MODEL_NO_VALUE: "sin valor",
+              odds_bands.MODEL_MISSING: "sin número"}
+
+    def line(band: str, motor: str, s: dict[str, Any]) -> dict[str, Any]:
+        return {"tramo": band, "motor": motor, "n": s["n"], "partidos": s["fixtures"], "acierto": _pct(s["hit_rate"]),
+                "exigido": _pct(s["implied"]), "ventaja_pp": f"{s['edge_pp']:+.1f}",
+                "roi_plano": _pct(s["roi_flat"], signed=True)}
+
+    rows: list[dict[str, Any]] = []
+    for entry in report["bands"]:
+        rows.append(line(entry["band"], "todas", entry))
+        for verdict, summary in entry.get("by_model", {}).items():
+            rows.append(line("", labels[verdict], summary))
+    return cols, rows
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Ledger SQLite del proyecto (Capa 1 completa)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    ia = sub.add_parser("ingest-all", help="Migra todas las corridas de outputs/discovery y lineups de outputs/matches")
+    ia.add_argument("--outputs-root", type=Path, default=None, help="Por defecto <raíz>/outputs")
+    ia.add_argument("--with-cache", action="store_true", help="Indexar también las cachés API-Football (Capa 2)")
+    ia.add_argument("--db", type=Path, default=None)
+
+    ic = sub.add_parser("ingest-cache", help="Indexa cachés API-Football y extrae stats de partidos y jugadores (Capa 2)")
+    ic.add_argument("--outputs-root", type=Path, default=None, help="Por defecto <raíz>/outputs")
+    ic.add_argument("--db", type=Path, default=None)
+
+    ir = sub.add_parser("ingest-run", help="Importa en bloque una corrida (--eval-dir) o outputs/discovery")
+    ir.add_argument("--eval-dir", type=Path, default=None, help="Por defecto recorre outputs/discovery")
+    ir.add_argument("--db", type=Path, default=None)
+
+    p = sub.add_parser("ingest-cierre", help="Ingiere un cierre.json y artefactos asociados")
+    p.add_argument("--cierre-json", type=Path, required=True)
+    p.add_argument("--db", type=Path, default=None)
+
+    q = sub.add_parser("ingest-settlement", help="Ingiere un liquidacion.json")
+    q.add_argument("--liquidacion-json", type=Path, required=True)
+    q.add_argument("--db", type=Path, default=None)
+
+    lo = sub.add_parser("ingest-lote-observations",
+                        help="Registra en observations todas las opciones de un lote.json (Paso 2)")
+    lo.add_argument("--lote-json", type=Path, required=True)
+    lo.add_argument("--db", type=Path, default=None)
+
+    sp = sub.add_parser("settle-paper",
+                        help="Liquida (solo lectura, sin red) observaciones con marcador local ya conocido (Paso 3)")
+    sp.add_argument("--now-utc", default=None)
+    sp.add_argument("--db", type=Path, default=None)
+    sp.add_argument("--fetch-scores", action="store_true",
+                    help="Antes de liquidar, pide a API-Football el marcador final de los partidos ya jugados "
+                         "sin marcador local (lotes de 20 por llamada; exige --confirm-external)")
+    sp.add_argument("--confirm-external", action="store_true", help="Autoriza la consulta a API-Football")
+    sp.add_argument("--max-api-calls", type=int, default=10)
+
+    s = sub.add_parser("ingest-shortlist", help="Ingiere prefinalistas*.json en shortlist_candidates")
+    s.add_argument("--lote-json", type=Path, required=True)
+    s.add_argument("--shortlist", type=Path, required=True)
+    s.add_argument("--cierre-json", type=Path, default=None)
+    s.add_argument("--origin", choices=("PYTHON", "LLM"), default=None)
+    s.add_argument("--db", type=Path, default=None)
+
+    qry = sub.add_parser("query", help="Ejecuta una consulta SQL de solo lectura sobre el ledger SQLite")
+    qry.add_argument("--sql", help="Consulta SELECT/WITH/PRAGMA personalizada")
+    qry.add_argument("--view", choices=_QUERY_VIEWS, default="v_resultados_completos",
+                     help="Vista o tabla a consultar si omites --sql")
+    qry.add_argument("--limit", type=int, default=25)
+    qry.add_argument("--format", choices=("table", "json"), default="table")
+    qry.add_argument("--db", type=Path, default=None)
+
+    lc = sub.add_parser("lifecycle-report",
+                        help="Movimiento y desaparición de cuotas por familia y horas a kickoff (solo lectura)")
+    lc.add_argument("--db", type=Path, default=None)
+    lc.add_argument("--since", default=None, help="Fecha ISO: capturas con captured_at_utc >= este valor")
+    lc.add_argument("--format", choices=("table", "json"), default="table")
+
+    pb = sub.add_parser("place-bet", help="Registra una apuesta que ya colocaste en Bwin (el cierre la respeta)")
+    pb.add_argument("--fixture-id", type=int, required=True)
+    pb.add_argument("--selection-id", required=True, help="Como aparece en prefinalistas*.json o boleta_ejecucion.json")
+    pb.add_argument("--odd", type=float, required=True, help="Cuota a la que apostaste")
+    pb.add_argument("--stake-pct", type=float, required=True, help="Stake en %% del bank (p. ej. 1.0)")
+    pb.add_argument("--amount", type=float, default=None, help="Importe en tu moneda (opcional)")
+    pb.add_argument("--placed-at-utc", default=None, help="Por defecto ahora")
+    pb.add_argument("--note", default=None)
+    pb.add_argument("--db", type=Path, default=None)
+
+    pl = sub.add_parser("placed-bets", help="Lista las apuestas colocadas con su CLV")
+    pl.add_argument("--fixture-id", type=int, default=None)
+    pl.add_argument("--format", choices=("table", "json"), default="table")
+    pl.add_argument("--db", type=Path, default=None)
+
+    pv = sub.add_parser("pivots-report",
+                        help="Picks propios del LLM (PICK_LLM), pivotes en papel y ajustes de contexto: acierto, ROI, CLV, Brier")
+    pv.add_argument("--format", choices=("table", "json"), default="table")
+    pv.add_argument("--db", type=Path, default=None)
+
+    ob = sub.add_parser("odds-bands",
+                        help="Acierto real vs 1/cuota y ROI plano por tramo de cuota (¿compensa lo muy probable?)")
+    ob.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
+    ob.add_argument("--family", default=None, help="Solo esta market_family (p. ej. GOALS_FT)")
+    ob.add_argument("--min-p-model", type=float, default=None,
+                    help="Solo filas con probabilidad del motor >= este valor (p. ej. 0.70)")
+    ob.add_argument("--split-model", action="store_true",
+                    help="Parte cada tramo según el motor viera EV >= 3 %% o no")
+    ob.add_argument("--odd-field", choices=("odd_last", "odd_open"), default="odd_last")
+    ob.add_argument("--format", choices=("table", "json"), default="table")
+    ob.add_argument("--db", type=Path, default=None)
+
+    rn = sub.add_parser("runs", help="Últimas ejecuciones de prematch_steps.py con su estado y su log")
+    rn.add_argument("--limit", type=int, default=20)
+    rn.add_argument("--db", type=Path, default=None)
+
+    r = sub.add_parser("report", help="Informe modelo vs mercado, CLV y ROI")
+    r.add_argument("--db", type=Path, default=None)
+    r.add_argument("--min-n", type=int, default=30)
+    r.add_argument("--tier", choices=("A", "B", "C"), default=None)
+    r.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
+    r.add_argument("--only-settled", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    db = args.db if args.db is not None else store.default_db_path()
+    if args.command == "ingest-all":
+        out_root = args.outputs_root if args.outputs_root is not None else (_ROOT / "outputs")
+        res = ingest_run(out_root / "discovery", db, matches_root=out_root / "matches")
+        if getattr(args, "with_cache", False):
+            res["api_cache"] = cache_sync.ingest_api_caches(out_root, db)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "ingest-cache":
+        out_root = args.outputs_root if args.outputs_root is not None else (_ROOT / "outputs")
+        print(json.dumps(cache_sync.ingest_api_caches(out_root, db), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "ingest-run":
+        target = args.eval_dir if args.eval_dir is not None else (_ROOT / "outputs" / "discovery")
+        matches = None if args.eval_dir is not None else (_ROOT / "outputs" / "matches")
+        print(json.dumps(ingest_run(target, db, matches_root=matches), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "ingest-cierre":
+        print(json.dumps(ingest_cierre(args.cierre_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "ingest-settlement":
+        print(json.dumps(ingest_settlement(args.liquidacion_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "ingest-lote-observations":
+        print(json.dumps(ingest_lote_observations(args.lote_json, db), ensure_ascii=False))
+        return 0
+    if args.command == "lifecycle-report":
+        report = lifecycle.lifecycle_report(lifecycle.selection_lifecycles(
+            lifecycle.load_quote_rows(db, since=args.since)))
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        elif report["status"] != "OK":
+            print(report["status"])
+        else:
+            print(f"Fixtures con ≥ 2 capturas: {report['fixtures_with_2plus_captures']}")
+            cols = ["market_family", "bucket", "selections", "with_2plus_captures", "disappeared_pct",
+                    "disappeared_median_hours_to_kickoff", "move_median", "move_p10", "move_p90", "down_pct", "up_pct"]
+            print(_format_table(cols, report["groups"]))
+        return 0
+    if args.command == "settle-paper":
+        if args.fetch_scores:
+            if not args.confirm_external:
+                raise SystemExit("settle-paper --fetch-scores exige --confirm-external")
+            print(json.dumps(fetch_scores(db, max_api_calls=args.max_api_calls, now_utc=args.now_utc),
+                             ensure_ascii=False))
+        print(json.dumps(settle_paper(db, now_utc=args.now_utc), ensure_ascii=False))
+        return 0
+    if args.command == "pivots-report":
+        reports = {kind: llm_pivots.pivots_report(db, kind=kind) for kind in ("PICK_LLM", "PIVOT")}
+        adjustments = llm_pivots.adjustment_report(db)
+        backup = llm_pivots.backup_report(db)
+        if args.format == "json":
+            print(json.dumps({**reports, llm_pivots.KIND_ADJUSTMENT: adjustments, llm_pivots.KIND_BACKUP: backup},
+                             ensure_ascii=False, indent=2))
+        else:
+            titles = {"PICK_LLM": "Picks propios del LLM (PICK_LLM, unidad fija)", "PIVOT": "Pivotes en papel"}
+            for kind, report in reports.items():
+                print(f"== {titles[kind]} ==")
+                print(f"Registrados: {report['registered']} · liquidados: {report['settled']} · "
+                      f"nulos: {report['void']} · pendientes: {report['pending']}")
+                print(f"Acierto: {report['hit_rate']} · cuota media: {report['avg_odd']} · "
+                      f"ROI plano: {report['roi_flat']} · CLV medio: {report['clv_mean']} (n={report['clv_n']})")
+                for fam, val in sorted(report["by_family"].items()):
+                    print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+                print(f"Estado: {report['gate']}\n")
+            adj = adjustments
+            print("== Ajustes de contexto del LLM sobre el ancla (AJUSTE_LLM y PICK_LLM, sin stake) ==")
+            print(f"Registrados (AJUSTE_LLM): {adj['registered']} · liquidados: {adj['settled']} · "
+                  f"con pp distinto de 0: {adj['settled_with_pp']}")
+            print(f"Ajuste medio: {adj['mean_pp']} pp · |ajuste| medio: {adj['mean_abs_pp']} pp · "
+                  f"acierto de dirección: {adj['direction_hit_rate']}")
+            print(f"Brier ancla: {adj['brier_anchor']} · Brier ancla ajustada: {adj['brier_adjusted']}")
+            print(f"Estado: {adj['gate']}\n")
+            bk = backup
+            print("== Picks de respaldo (lo más probable tras el análisis, franja 1,30–1,80, sin stake) ==")
+            print(f"Registrados: {bk['registered']} · liquidados: {bk['settled']} · nulos: {bk['void']} · "
+                  f"pendientes: {bk['pending']}")
+            print(f"Acierto: {bk['hit_rate']} · exige la cuota: {bk['implied_by_odds']} · ancla media: "
+                  f"{bk['mean_anchor']} · cuota media: {bk['avg_odd']}")
+            print(f"ROI plano: {bk['roi_flat']} · CLV medio: {bk['clv_mean']} (n={bk['clv_n']}) · "
+                  f"Brier ancla: {bk['brier_anchor']} · Brier ajustada: {bk['brier_adjusted']}")
+            for fam, val in sorted(bk["by_family"].items()):
+                print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+            print(f"Estado: {bk['gate']}\n")
+        return 0
+    if args.command == "odds-bands":
+        report = odds_bands.odds_band_report(
+            db, since=args.since, family=args.family, min_p_model=args.min_p_model,
+            split_model=args.split_model, odd_field=args.odd_field)
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        if report["status"] != "OK":
+            print("No hay observaciones liquidadas con esos filtros.")
+            return 0
+        print(_format_table(*_odds_band_rows(report)))
+        total = report["total"]
+        print(f"\nTotal: {total['n']} selecciones de {total['fixtures']} partidos · acierto {_pct(total['hit_rate'])} · "
+              f"exigido {_pct(total['implied'])} · ROI plano {_pct(total['roi_flat'], signed=True)}")
+        print("Acierto < exigido = el precio ya recoge (y supera) esa probabilidad: apostar ahí pierde a la larga. "
+              "Filas correlacionadas (varias por partido): mira 'partidos' antes de sacar conclusiones.")
+        return 0
+    if args.command == "ingest-shortlist":
+        print(json.dumps(
+            ingest_shortlist(args.lote_json, args.shortlist, db, cierre_path=args.cierre_json, origin=args.origin),
+            ensure_ascii=False,
+        ))
+        return 0
+    if args.command == "query":
+        sql = args.sql or f"SELECT * FROM {args.view} LIMIT {int(args.limit)}"
+        cols, rows = store.query_readonly(db, sql)
+        if args.format == "json":
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            print(_format_table(cols, rows))
+        return 0
+    if args.command == "place-bet":
+        try:
+            row = placed_bets.record_placed_bet(
+                db, fixture_id=args.fixture_id, selection_id=args.selection_id, odd=args.odd,
+                stake_pct=args.stake_pct, stake_amount=args.amount, placed_at_utc=args.placed_at_utc, note=args.note)
+        except ValueError as exc:
+            print(f"✗ No se registró: {exc}")
+            return 1
+        market = f"{row['market_header_literal']} → {row['selection_literal']}" if row["market_header_literal"] else "(mercado desconocido)"
+        print(f"✓ Apuesta #{row['id']} registrada: fixture {row['fixture_id']} · {market} @ {row['odd_taken']:.2f} · "
+              f"{row['stake_pct']:.2f} % del bank")
+        for warning in row["warnings"]:
+            print(f"  ⚠ {warning}")
+        print("  El cierre a T-75 la mantendrá y solo te dirá si conviene añadir más.")
+        return 0
+    if args.command == "placed-bets":
+        rows = placed_bets.placed_bets(db, fixture_id=args.fixture_id)
+        if args.format == "json":
+            print(json.dumps({"bets": rows, "clv": placed_bets.clv_summary(db)}, ensure_ascii=False, indent=2))
+            return 0
+        if not rows:
+            print("No hay apuestas colocadas registradas.")
+            return 0
+        cols = ["id", "fixture_id", "market_header_literal", "selection_literal", "odd_taken", "stake_pct",
+                "odd_last_seen", "clv_pct", "status", "placed_at_utc"]
+        print(_format_table(cols, rows))
+        summary = placed_bets.clv_summary(db)
+        if summary["bets_with_clv"]:
+            print(f"\nCLV: {summary['bets_with_clv']} apuestas · mediana {summary['clv_median']:+.1%} · "
+                  f"{summary['positive_pct']:.0f} % entraron a mejor cuota que la posterior")
+        return 0
+    if args.command == "runs":
+        from bet_engine.ops.run_log import recent_runs
+
+        rows = recent_runs(db, limit=args.limit)
+        if not rows:
+            print("Aún no hay ejecuciones registradas.")
+            return 0
+        print(_format_table(["id", "started_at_utc", "command", "overall", "exit_code", "seconds",
+                             "status_counts", "warnings_count", "log_path"], rows))
+        return 0
+    if args.command == "report":
+        report = build_report(
+            db, min_n=args.min_n, tier=args.tier, since=args.since, only_settled=args.only_settled
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

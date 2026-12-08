@@ -1,0 +1,211 @@
+{
+  "generated_utc": "2026-12-07T18:23:14.343692+00:00",
+  "metric": "corners",
+  "cut_utc": "2026-10-03T20:00:00+00:00",
+  "k": 50.0,
+  "min_league_n": 20,
+  "fit": {
+    "home": 1.1058,
+    "away": 0.9272,
+    "leagues": {
+      "71": {
+        "factor": 0.9981,
+        "n_train": 176
+      },
+      "72": {
+        "factor": 1.0052,
+        "n_train": 208
+      },
+      "103": {
+        "factor": 1.0111,
+        "n_train": 85
+      },
+      "239": {
+        "factor": 0.9717,
+        "n_train": 57
+      }
+    },
+    "n_train": 532
+  },
+  "test_without": {
+    "n": 532,
+    "brier_mean": 0.20777,
+    "lines": {
+      "p_over_7.5": {
+        "brier": 0.1742,
+        "pred": 0.7292,
+        "obs": 0.7707
+      },
+      "p_over_8.5": {
+        "brier": 0.21656,
+        "pred": 0.6324,
+        "obs": 0.6786
+      },
+      "p_over_9.5": {
+        "brier": 0.23696,
+        "pred": 0.5317,
+        "obs": 0.5639
+      },
+      "p_over_10.5": {
+        "brier": 0.23984,
+        "pred": 0.4337,
+        "obs": 0.4699
+      },
+      "p_over_11.5": {
+        "brier": 0.22151,
+        "pred": 0.3436,
+        "obs": 0.3628
+      },
+      "p_over_12.5": {
+        "brier": 0.19893,
+        "pred": 0.2649,
+        "obs": 0.2914
+      },
+      "p_home_over_2.5": {
+        "brier": 0.10864,
+        "pred": 0.8382,
+        "obs": 0.8703
+      },
+      "p_home_over_3.5": {
+        "brier": 0.18317,
+        "pred": 0.7116,
+        "obs": 0.7425
+      },
+      "p_home_over_4.5": {
+        "brier": 0.23047,
+        "pred": 0.5697,
+        "obs": 0.609
+      },
+      "p_home_over_5.5": {
+        "brier": 0.24442,
+        "pred": 0.4318,
+        "obs": 0.4906
+      },
+      "p_home_over_6.5": {
+        "brier": 0.23569,
+        "pred": 0.3116,
+        "obs": 0.3891
+      },
+      "p_away_over_2.5": {
+        "brier": 0.17151,
+        "pred": 0.787,
+        "obs": 0.7763
+      },
+      "p_away_over_3.5": {
+        "brier": 0.23731,
+        "pred": 0.6421,
+        "obs": 0.5865
+      },
+      "p_away_over_4.5": {
+        "brier": 0.24302,
+        "pred": 0.492,
+        "obs": 0.4305
+      },
+      "p_away_over_5.5": {
+        "brier": 0.21154,
+        "pred": 0.3562,
+        "obs": 0.3214
+      },
+      "p_away_over_6.5": {
+        "brier": 0.17056,
+        "pred": 0.2454,
+        "obs": 0.2368
+      }
+    },
+    "pred_home": 5.381,
+    "real_home": 5.818,
+    "pred_away": 4.827,
+    "real_away": 4.603
+  },
+  "test_with": {
+    "n": 532,
+    "brier_mean": 0.206374,
+    "lines": {
+      "p_over_7.5": {
+        "brier": 0.17347,
+        "pred": 0.7432,
+        "obs": 0.7707
+      },
+      "p_over_8.5": {
+        "brier": 0.21581,
+        "pred": 0.6489,
+        "obs": 0.6786
+      },
+      "p_over_9.5": {
+        "brier": 0.23575,
+        "pred": 0.5498,
+        "obs": 0.5639
+      },
+      "p_over_10.5": {
+        "brier": 0.23831,
+        "pred": 0.4522,
+        "obs": 0.4699
+      },
+      "p_over_11.5": {
+        "brier": 0.22089,
+        "pred": 0.3613,
+        "obs": 0.3628
+      },
+      "p_over_12.5": {
+        "brier": 0.19777,
+        "pred": 0.281,
+        "obs": 0.2914
+      },
+      "p_home_over_2.5": {
+        "brier": 0.10814,
+        "pred": 0.8768,
+        "obs": 0.8703
+      },
+      "p_home_over_3.5": {
+        "brier": 0.18322,
+        "pred": 0.7691,
+        "obs": 0.7425
+      },
+      "p_home_over_4.5": {
+        "brier": 0.23049,
+        "pred": 0.64,
+        "obs": 0.609
+      },
+      "p_home_over_5.5": {
+        "brier": 0.2417,
+        "pred": 0.5057,
+        "obs": 0.4906
+      },
+      "p_home_over_6.5": {
+        "brier": 0.22917,
+        "pred": 0.3809,
+        "obs": 0.3891
+      },
+      "p_away_over_2.5": {
+        "brier": 0.17205,
+        "pred": 0.7468,
+        "obs": 0.7763
+      },
+      "p_away_over_3.5": {
+        "brier": 0.23344,
+        "pred": 0.5907,
+        "obs": 0.5865
+      },
+      "p_away_over_4.5": {
+        "brier": 0.23915,
+        "pred": 0.4378,
+        "obs": 0.4305
+      },
+      "p_away_over_5.5": {
+        "brier": 0.21061,
+        "pred": 0.3063,
+        "obs": 0.3214
+      },
+      "p_away_over_6.5": {
+        "brier": 0.17203,
+        "pred": 0.2042,
+        "obs": 0.2368
+      }
+    },
+    "pred_home": 5.933,
+    "real_home": 5.818,
+    "pred_away": 4.463,
+    "real_away": 4.603
+  },
+  "improves_out_of_sample": true
+}

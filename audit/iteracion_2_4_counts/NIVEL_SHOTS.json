@@ -1,0 +1,191 @@
+{
+  "generated_utc": "2026-12-07T18:23:14.343692+00:00",
+  "metric": "shots",
+  "cut_utc": "2026-10-03T20:00:00+00:00",
+  "k": 50.0,
+  "min_league_n": 20,
+  "fit": {
+    "home": 1.1283,
+    "away": 0.9687,
+    "leagues": {
+      "71": {
+        "factor": 1.0009,
+        "n_train": 176
+      },
+      "72": {
+        "factor": 1.0083,
+        "n_train": 208
+      },
+      "103": {
+        "factor": 1.0096,
+        "n_train": 85
+      },
+      "239": {
+        "factor": 0.9731,
+        "n_train": 57
+      }
+    },
+    "n_train": 532
+  },
+  "test_without": {
+    "n": 531,
+    "brier_mean": 0.189967,
+    "lines": {
+      "p_over_20.5": {
+        "brier": 0.09223,
+        "pred": 0.8208,
+        "obs": 0.904
+      },
+      "p_over_22.5": {
+        "brier": 0.14006,
+        "pred": 0.7347,
+        "obs": 0.8418
+      },
+      "p_over_24.5": {
+        "brier": 0.18961,
+        "pred": 0.636,
+        "obs": 0.7533
+      },
+      "p_over_26.5": {
+        "brier": 0.22681,
+        "pred": 0.5317,
+        "obs": 0.6384
+      },
+      "p_over_28.5": {
+        "brier": 0.23956,
+        "pred": 0.4291,
+        "obs": 0.516
+      },
+      "p_over_30.5": {
+        "brier": 0.22369,
+        "pred": 0.3345,
+        "obs": 0.3842
+      },
+      "p_home_over_9.5": {
+        "brier": 0.10232,
+        "pred": 0.8118,
+        "obs": 0.8832
+      },
+      "p_home_over_11.5": {
+        "brier": 0.16456,
+        "pred": 0.6804,
+        "obs": 0.7834
+      },
+      "p_home_over_13.5": {
+        "brier": 0.21956,
+        "pred": 0.5343,
+        "obs": 0.6365
+      },
+      "p_home_over_15.5": {
+        "brier": 0.23584,
+        "pred": 0.394,
+        "obs": 0.5047
+      },
+      "p_away_over_9.5": {
+        "brier": 0.19304,
+        "pred": 0.7338,
+        "obs": 0.7137
+      },
+      "p_away_over_11.5": {
+        "brier": 0.22696,
+        "pred": 0.583,
+        "obs": 0.5593
+      },
+      "p_away_over_13.5": {
+        "brier": 0.22133,
+        "pred": 0.4317,
+        "obs": 0.3955
+      },
+      "p_away_over_15.5": {
+        "brier": 0.18396,
+        "pred": 0.2993,
+        "obs": 0.2768
+      }
+    },
+    "pred_home": 14.549,
+    "real_home": 16.171,
+    "pred_away": 13.133,
+    "real_away": 12.682
+  },
+  "test_with": {
+    "n": 531,
+    "brier_mean": 0.183259,
+    "lines": {
+      "p_over_20.5": {
+        "brier": 0.08643,
+        "pred": 0.8617,
+        "obs": 0.904
+      },
+      "p_over_22.5": {
+        "brier": 0.13088,
+        "pred": 0.7879,
+        "obs": 0.8418
+      },
+      "p_over_24.5": {
+        "brier": 0.17826,
+        "pred": 0.6993,
+        "obs": 0.7533
+      },
+      "p_over_26.5": {
+        "brier": 0.21537,
+        "pred": 0.6011,
+        "obs": 0.6384
+      },
+      "p_over_28.5": {
+        "brier": 0.23016,
+        "pred": 0.5,
+        "obs": 0.516
+      },
+      "p_over_30.5": {
+        "brier": 0.21932,
+        "pred": 0.4024,
+        "obs": 0.3842
+      },
+      "p_home_over_9.5": {
+        "brier": 0.09742,
+        "pred": 0.8837,
+        "obs": 0.8832
+      },
+      "p_home_over_11.5": {
+        "brier": 0.15449,
+        "pred": 0.7831,
+        "obs": 0.7834
+      },
+      "p_home_over_13.5": {
+        "brier": 0.20887,
+        "pred": 0.6567,
+        "obs": 0.6365
+      },
+      "p_home_over_15.5": {
+        "brier": 0.22106,
+        "pred": 0.5201,
+        "obs": 0.5047
+      },
+      "p_away_over_9.5": {
+        "brier": 0.19238,
+        "pred": 0.7053,
+        "obs": 0.7137
+      },
+      "p_away_over_11.5": {
+        "brier": 0.22682,
+        "pred": 0.55,
+        "obs": 0.5593
+      },
+      "p_away_over_13.5": {
+        "brier": 0.22036,
+        "pred": 0.3993,
+        "obs": 0.3955
+      },
+      "p_away_over_15.5": {
+        "brier": 0.18382,
+        "pred": 0.2714,
+        "obs": 0.2768
+      }
+    },
+    "pred_home": 16.38,
+    "real_home": 16.171,
+    "pred_away": 12.699,
+    "real_away": 12.682
+  },
+  "improves_out_of_sample": true
+}

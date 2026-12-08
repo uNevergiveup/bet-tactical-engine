@@ -1,0 +1,307 @@
+{
+  "generated_from": "tools/evaluate_player_props.py",
+  "cut_utc": "2026-10-28T18:00:00+00:00",
+  "n_fixtures": 2105,
+  "families": {
+    "PLAYER_SHOTS": {
+      "anterior": {
+        "n": 14601,
+        "logloss": 0.49408,
+        "brier": 0.16546,
+        "mean_p": 0.3936,
+        "mean_y": 0.343
+      },
+      "nulos_como_cero": {
+        "n": 14601,
+        "logloss": 0.4839,
+        "brier": 0.1607,
+        "mean_p": 0.3434,
+        "mean_y": 0.343
+      },
+      "ajustado_sin_rival": {
+        "n": 14601,
+        "logloss": 0.4835,
+        "brier": 0.16026,
+        "mean_p": 0.3274,
+        "mean_y": 0.343
+      },
+      "ajustado": {
+        "n": 14601,
+        "logloss": 0.48143,
+        "brier": 0.15948,
+        "mean_p": 0.3252,
+        "mean_y": 0.343,
+        "n_sin_numero_anterior": 5586
+      },
+      "shrink_minutes": 360.0,
+      "opponent": [
+        5.0,
+        1.0
+      ],
+      "rate_scale": 1.0,
+      "priors": {
+        "D": 0.4957,
+        "DEFAULT": 0.9696,
+        "M": 1.1756,
+        "F": 2.1373,
+        "G": 0.0025
+      }
+    },
+    "PLAYER_ON_TARGET": {
+      "anterior": {
+        "n": 9498,
+        "logloss": 0.39168,
+        "brier": 0.12625,
+        "mean_p": 0.2369,
+        "mean_y": 0.1838
+      },
+      "nulos_como_cero": {
+        "n": 9498,
+        "logloss": 0.38025,
+        "brier": 0.12144,
+        "mean_p": 0.1997,
+        "mean_y": 0.1838
+      },
+      "ajustado_sin_rival": {
+        "n": 9498,
+        "logloss": 0.37392,
+        "brier": 0.11974,
+        "mean_p": 0.1901,
+        "mean_y": 0.1838
+      },
+      "ajustado": {
+        "n": 9498,
+        "logloss": 0.3732,
+        "brier": 0.11953,
+        "mean_p": 0.1891,
+        "mean_y": 0.1838,
+        "n_sin_numero_anterior": 3960
+      },
+      "shrink_minutes": 540.0,
+      "opponent": [
+        10.0,
+        0.5
+      ],
+      "rate_scale": 0.95,
+      "priors": {
+        "D": 0.1663,
+        "DEFAULT": 0.4106,
+        "M": 0.5069,
+        "F": 0.9974,
+        "G": 0.0008
+      }
+    },
+    "PLAYER_FOULS_COMMITTED": {
+      "anterior": {
+        "n": 14817,
+        "logloss": 0.55746,
+        "brier": 0.18865,
+        "mean_p": 0.5324,
+        "mean_y": 0.5153
+      },
+      "nulos_como_cero": {
+        "n": 14817,
+        "logloss": 0.55349,
+        "brier": 0.1871,
+        "mean_p": 0.5075,
+        "mean_y": 0.5153
+      },
+      "ajustado_sin_rival": {
+        "n": 14817,
+        "logloss": 0.55245,
+        "brier": 0.18722,
+        "mean_p": 0.5429,
+        "mean_y": 0.5153
+      },
+      "ajustado": {
+        "n": 14817,
+        "logloss": 0.55195,
+        "brier": 0.187,
+        "mean_p": 0.5425,
+        "mean_y": 0.5153,
+        "n_sin_numero_anterior": 5370
+      },
+      "shrink_minutes": 360.0,
+      "opponent": [
+        10.0,
+        0.5
+      ],
+      "rate_scale": 1.0,
+      "priors": {
+        "D": 1.7679,
+        "DEFAULT": 2.0493,
+        "M": 2.5467,
+        "F": 2.6368,
+        "G": 0.1973
+      }
+    },
+    "PLAYER_SCORER": {
+      "anterior": {
+        "n": 8218,
+        "logloss": 0.2012,
+        "brier": 0.05547,
+        "mean_p": 0.0901,
+        "mean_y": 0.0612
+      },
+      "nulos_como_cero": {
+        "n": 8218,
+        "logloss": 0.19272,
+        "brier": 0.05219,
+        "mean_p": 0.0698,
+        "mean_y": 0.0612
+      },
+      "ajustado_sin_rival": {
+        "n": 8218,
+        "logloss": 0.18159,
+        "brier": 0.05066,
+        "mean_p": 0.064,
+        "mean_y": 0.0612
+      },
+      "ajustado": {
+        "n": 8218,
+        "logloss": 0.18137,
+        "brier": 0.05063,
+        "mean_p": 0.0632,
+        "mean_y": 0.0612,
+        "n_sin_numero_anterior": 5240
+      },
+      "shrink_minutes": 900.0,
+      "opponent": [
+        10.0,
+        0.5
+      ],
+      "rate_scale": 0.95,
+      "priors": {
+        "D": 0.0485,
+        "DEFAULT": 0.1285,
+        "M": 0.1468,
+        "F": 0.3605,
+        "G": 0.0008
+      }
+    },
+    "PLAYER_CARDS": {
+      "anterior": {
+        "n": 6729,
+        "logloss": 0.45523,
+        "brier": 0.13485,
+        "mean_p": 0.1363,
+        "mean_y": 0.1568
+      },
+      "nulos_como_cero": {
+        "n": 6729,
+        "logloss": 0.45523,
+        "brier": 0.13485,
+        "mean_p": 0.1363,
+        "mean_y": 0.1568
+      },
+      "ajustado_sin_rival": {
+        "n": 6729,
+        "logloss": 0.42718,
+        "brier": 0.13043,
+        "mean_p": 0.1551,
+        "mean_y": 0.1568
+      },
+      "ajustado": {
+        "n": 6729,
+        "logloss": 0.42683,
+        "brier": 0.13032,
+        "mean_p": 0.155,
+        "mean_y": 0.1568,
+        "n_sin_numero_anterior": 0
+      },
+      "shrink_minutes": 1350.0,
+      "opponent": [
+        10.0,
+        0.5
+      ],
+      "rate_scale": 1.1,
+      "priors": {
+        "D": 0.1952,
+        "DEFAULT": 0.1736,
+        "M": 0.1951,
+        "F": 0.148,
+        "G": 0.0483
+      }
+    },
+    "PLAYER_ASSISTS": {
+      "anterior": {
+        "n": 6694,
+        "logloss": 0.25828,
+        "brier": 0.06694,
+        "mean_p": 0.0851,
+        "mean_y": 0.0689
+      },
+      "nulos_como_cero": {
+        "n": 6694,
+        "logloss": 0.25807,
+        "brier": 0.06684,
+        "mean_p": 0.0844,
+        "mean_y": 0.0689
+      },
+      "ajustado_sin_rival": {
+        "n": 6694,
+        "logloss": 0.24214,
+        "brier": 0.06324,
+        "mean_p": 0.0788,
+        "mean_y": 0.0689
+      },
+      "ajustado": {
+        "n": 6694,
+        "logloss": 0.24214,
+        "brier": 0.06324,
+        "mean_p": 0.0788,
+        "mean_y": 0.0689
+      },
+      "shrink_minutes": 1350.0,
+      "opponent": null,
+      "rate_scale": 0.95,
+      "priors": {
+        "D": 0.0509,
+        "DEFAULT": 0.0949,
+        "M": 0.1349,
+        "F": 0.1558,
+        "G": 0.0051
+      }
+    },
+    "PLAYER_GOAL_OR_ASSIST": {
+      "anterior": {
+        "n": 4102,
+        "logloss": 0.44289,
+        "brier": 0.13948,
+        "mean_p": 0.2154,
+        "mean_y": 0.1741
+      },
+      "nulos_como_cero": {
+        "n": 4102,
+        "logloss": 0.43591,
+        "brier": 0.13486,
+        "mean_p": 0.1888,
+        "mean_y": 0.1741
+      },
+      "ajustado_sin_rival": {
+        "n": 4102,
+        "logloss": 0.41809,
+        "brier": 0.13097,
+        "mean_p": 0.1804,
+        "mean_y": 0.1741
+      },
+      "ajustado": {
+        "n": 4102,
+        "logloss": 0.41809,
+        "brier": 0.13097,
+        "mean_p": 0.1804,
+        "mean_y": 0.1741
+      },
+      "shrink_minutes": 1350.0,
+      "opponent": null,
+      "rate_scale": 0.95,
+      "priors": {
+        "D": 0.0994,
+        "DEFAULT": 0.2234,
+        "M": 0.2817,
+        "F": 0.5162,
+        "G": 0.0059
+      }
+    }
+  }
+}

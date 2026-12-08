@@ -1,0 +1,103 @@
+{
+  "fecha": "2026-12-08",
+  "descarga": {
+    "equipos": 642,
+    "listados_nuevos": 642,
+    "listados_sin_datos": 0,
+    "partidos_a_pedir": 5596,
+    "lotes_detalle": 280,
+    "lotes_pedidos": 280,
+    "llamadas_nuevas_total": 922,
+    "fallos": [],
+    "n_fallos": 0,
+    "listados_fallidos": [],
+    "ledger": {
+      "fixture_stats_upserted": 3082,
+      "player_stats_upserted": 59986,
+      "cache_upserted": 842
+    }
+  },
+  "regla": "LIMITADA exige oos_n >= 500 partidos, ECE < 0,10 y Brier < referencia; no se escriben artefactos en config/calibration",
+  "familias": {
+    "CORNERS_TOTAL:DOMESTIC_CUP": {
+      "oos_n": 32,
+      "ece": 0.069436,
+      "brier": 0.216839,
+      "baseline_brier": 0.213379,
+      "brier_improvement_ci95_low": -0.020755,
+      "brier_improvement_ci95_high": 0.014861
+    },
+    "CORNERS_TEAM:DOMESTIC_CUP": {
+      "oos_n": 32,
+      "ece": 0.069037,
+      "brier": 0.214412,
+      "baseline_brier": 0.2125,
+      "brier_improvement_ci95_low": -0.019865,
+      "brier_improvement_ci95_high": 0.017377
+    },
+    "ON_TARGET_COLLECTIVE:DOMESTIC_CUP": {
+      "oos_n": 32,
+      "ece": 0.096954,
+      "brier": 0.201954,
+      "baseline_brier": 0.189314,
+      "brier_improvement_ci95_low": -0.031985,
+      "brier_improvement_ci95_high": 0.007794
+    },
+    "SHOTS_COLLECTIVE:DOMESTIC_CUP": {
+      "oos_n": 32,
+      "ece": 0.054561,
+      "brier": 0.222487,
+      "baseline_brier": 0.22454,
+      "brier_improvement_ci95_low": -0.018068,
+      "brier_improvement_ci95_high": 0.022489
+    },
+    "CARDS_TOTAL:DOMESTIC_CUP": {
+      "oos_n": 94,
+      "ece": 0.063683,
+      "brier": 0.204045,
+      "baseline_brier": 0.206315,
+      "brier_improvement_ci95_low": -0.00835,
+      "brier_improvement_ci95_high": 0.013262
+    },
+    "CORNERS_TOTAL:CONTINENTAL_CLUB": {
+      "oos_n": 141,
+      "ece": 0.055338,
+      "brier": 0.220162,
+      "baseline_brier": 0.217762,
+      "brier_improvement_ci95_low": -0.012824,
+      "brier_improvement_ci95_high": 0.008839
+    },
+    "CORNERS_TEAM:CONTINENTAL_CLUB": {
+      "oos_n": 141,
+      "ece": 0.030028,
+      "brier": 0.20084,
+      "baseline_brier": 0.205976,
+      "brier_improvement_ci95_low": -0.000315,
+      "brier_improvement_ci95_high": 0.010659
+    },
+    "ON_TARGET_COLLECTIVE:CONTINENTAL_CLUB": {
+      "oos_n": 141,
+      "ece": 0.049877,
+      "brier": 0.198834,
+      "baseline_brier": 0.201053,
+      "brier_improvement_ci95_low": -0.005146,
+      "brier_improvement_ci95_high": 0.009691
+    },
+    "SHOTS_COLLECTIVE:CONTINENTAL_CLUB": {
+      "oos_n": 138,
+      "ece": 0.045379,
+      "brier": 0.184638,
+      "baseline_brier": 0.190848,
+      "brier_improvement_ci95_low": -0.000225,
+      "brier_improvement_ci95_high": 0.012828
+    },
+    "CARDS_TOTAL:CONTINENTAL_CLUB": {
+      "oos_n": 284,
+      "ece": 0.030621,
+      "brier": 0.1907,
+      "baseline_brier": 0.194649,
+      "brier_improvement_ci95_low": -0.001684,
+      "brier_improvement_ci95_high": 0.009625
+    }
+  }
+}

@@ -1,0 +1,4222 @@
+{
+  "objetivo": ">= 500 partidos por tipo (regla LIMITADA)",
+  "partidos_copa_continental_en_cache": 974,
+  "ya_elegibles": {
+    "CONTINENTAL": 44,
+    "COPA": 22
+  },
+  "equipos_con_historial_corto": 642,
+  "partidos_previos_que_faltan": 5875,
+  "partidos_sin_estadisticas": 346,
+  "llamadas_estimadas": {
+    "listados_fixtures_team_season": 642,
+    "detalle_fixtures_ids": 312,
+    "total": 954
+  },
+  "por_tipo_tras_completar": {
+    "COPA": 551,
+    "CONTINENTAL": 423
+  },
+  "equipos": [
+    {
+      "team_id": 876,
+      "nombre": "Arezzo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 506,
+      "nombre": "Benevento",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 504,
+      "nombre": "Hellas Verona",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 801,
+      "nombre": "Pisa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1374,
+      "nombre": "Mansfield Town",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 7197,
+      "nombre": "Manchester City U21",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1352,
+      "nombre": "Shrewsbury",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1340,
+      "nombre": "Scunthorpe",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 7711,
+      "nombre": "Cray Wanderers",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 9413,
+      "nombre": "Sestao River",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 540,
+      "nombre": "Espanyol",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9381,
+      "nombre": "Atlético Baleares",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 24574,
+      "nombre": "Atlètic Lleida",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9879,
+      "nombre": "Barbastro",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 25038,
+      "nombre": "San Tirso",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 4929,
+      "nombre": "Kabuscorp",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 50,
+      "nombre": "Manchester City",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 71,
+      "nombre": "Norwich",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3442,
+      "nombre": "Mount Pleasant Academy",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 12561,
+      "nombre": "Club Sando",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3437,
+      "nombre": "Cavalier",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3443,
+      "nombre": "Portmore United",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 25556,
+      "nombre": "Salcedo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 8004,
+      "nombre": "Cibao",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 16139,
+      "nombre": "Delfines Del Este",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 10980,
+      "nombre": "Robin Hood",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 8410,
+      "nombre": "Weymouth Wales",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 657,
+      "nombre": "Beitar Jerusalem",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2341,
+      "nombre": "D. La Serena",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2331,
+      "nombre": "Cobresal",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2332,
+      "nombre": "Cobreloa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2327,
+      "nombre": "Antofagasta",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2321,
+      "nombre": "Union Espanola",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2342,
+      "nombre": "D. Puerto Montt",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 9410,
+      "nombre": "Recreativo Huelva",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1324,
+      "nombre": "VfL Osnabrück",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 157,
+      "nombre": "Bayern München",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 530,
+      "nombre": "Atletico Madrid",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 33,
+      "nombre": "Manchester United",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 40,
+      "nombre": "Liverpool",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 42,
+      "nombre": "Arsenal",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 548,
+      "nombre": "Real Sociedad",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 529,
+      "nombre": "Barcelona",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 47,
+      "nombre": "Tottenham",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 569,
+      "nombre": "Club Brugge KV",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 543,
+      "nombre": "Real Betis",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 327,
+      "nombre": "Bodo/Glimt",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 645,
+      "nombre": "Galatasaray",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 544,
+      "nombre": "Deportivo La Coruna",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 541,
+      "nombre": "Real Madrid",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 197,
+      "nombre": "PSV Eindhoven",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 505,
+      "nombre": "Inter",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1393,
+      "nombre": "Union St. Gilloise",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 169,
+      "nombre": "Eintracht Frankfurt",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 120,
+      "nombre": "Botafogo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1595,
+      "nombre": "Seattle Sounders",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 85,
+      "nombre": "Paris Saint Germain",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 28508,
+      "nombre": "SD Reocin W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28503,
+      "nombre": "Osasuna W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28502,
+      "nombre": "Huesca W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3420,
+      "nombre": "APEA",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2352,
+      "nombre": "Danubio",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2364,
+      "nombre": "Atenas",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28410,
+      "nombre": "Auriense",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 798,
+      "nombre": "Mallorca",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9593,
+      "nombre": "Sabadell",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9648,
+      "nombre": "Sámano",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9612,
+      "nombre": "Ourense CF",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 3423,
+      "nombre": "Digenis Morphou",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2903,
+      "nombre": "Al-Gharafa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2733,
+      "nombre": "Esteghlal FC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2895,
+      "nombre": "Al Sadd",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2932,
+      "nombre": "Al-Hilal Saudi FC",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2916,
+      "nombre": "Al Shamal",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2869,
+      "nombre": "Hatta SC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 10155,
+      "nombre": "Al Nasr",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2876,
+      "nombre": "Al-Ittihad Kalba",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1552,
+      "nombre": "Oman",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2324,
+      "nombre": "Universidad de Concepcion",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2316,
+      "nombre": "Curico Unido",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2344,
+      "nombre": "Rangers de Talca",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2337,
+      "nombre": "Nublense",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 194,
+      "nombre": "Ajax",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 22084,
+      "nombre": "Sloven Ruma",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2658,
+      "nombre": "FK Vozdovac",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 822,
+      "nombre": "LD Alajuelense",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2883,
+      "nombre": "Plaza Amador",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3667,
+      "nombre": "Xelajú",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4303,
+      "nombre": "Firpo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 165,
+      "nombre": "Borussia Dortmund",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 13976,
+      "nombre": "Sabah FA",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 560,
+      "nombre": "Slavia Praha",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 563,
+      "nombre": "Hapoel Beer Sheva",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1598,
+      "nombre": "Orlando City SC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2287,
+      "nombre": "Club America",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 20787,
+      "nombre": "St. Louis City",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 550,
+      "nombre": "Shakhtar Donetsk",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 201,
+      "nombre": "AZ Alkmaar",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1676,
+      "nombre": "Paris FC W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 13982,
+      "nombre": "Køge W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1674,
+      "nombre": "Lyon W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1850,
+      "nombre": "Arsenal W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1857,
+      "nombre": "Brighton W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2060,
+      "nombre": "AB Copenhagen",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2069,
+      "nombre": "Thisted FC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2350,
+      "nombre": "Defensor Sporting",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2371,
+      "nombre": "Rentistas",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2355,
+      "nombre": "Plaza Colonia",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2369,
+      "nombre": "Cerro Largo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 7194,
+      "nombre": "Fulham U21",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1370,
+      "nombre": "Cambridge United",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 7191,
+      "nombre": "Brighton U21",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1819,
+      "nombre": "Barrow",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2110,
+      "nombre": "Volos NFC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 554,
+      "nombre": "Anderlecht",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 953,
+      "nombre": "Larisa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 168,
+      "nombre": "Bayer Leverkusen",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 12367,
+      "nombre": "Nestos Chrisoupolis",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 619,
+      "nombre": "PAOK",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 322,
+      "nombre": "Ranheim",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 9969,
+      "nombre": "Chambéry",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 89,
+      "nombre": "Dijon",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 18148,
+      "nombre": "Saint-Cyr Collonges",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 553,
+      "nombre": "Olympiakos Piraeus",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 496,
+      "nombre": "Juventus",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2555,
+      "nombre": "Sport Huancayo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2572,
+      "nombre": "Club Deportivo Los Chankas",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 9699,
+      "nombre": "Saguntino",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 5253,
+      "nombre": "CF Talavera",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 5271,
+      "nombre": "Navalcarnero",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 450,
+      "nombre": "Estudiantes L.P.",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2432,
+      "nombre": "Barracas Central",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2994,
+      "nombre": "U. Catolica",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2322,
+      "nombre": "San Luis",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2343,
+      "nombre": "Deportes Copiapo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2580,
+      "nombre": "Concordia",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 6899,
+      "nombre": "Sporting Lieşti",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2586,
+      "nombre": "Chindia Targoviste",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2367,
+      "nombre": "Cerrito",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2362,
+      "nombre": "Cerro",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1886,
+      "nombre": "Juventus W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1860,
+      "nombre": "Bayern Munich W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 728,
+      "nombre": "Rayo Vallecano",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 95,
+      "nombre": "Strasbourg",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 575,
+      "nombre": "AEK Athens FC",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 3603,
+      "nombre": "Samsunspor",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 542,
+      "nombre": "Alaves",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 715,
+      "nombre": "Granada CF",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 14281,
+      "nombre": "Drita",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 336,
+      "nombre": "Jagiellonia",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9736,
+      "nombre": "Real Ávila",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 656,
+      "nombre": "Slovan Bratislava",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 347,
+      "nombre": "Lech Poznan",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 26730,
+      "nombre": "CD Yuncos",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 367,
+      "nombre": "BK Hacken",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 609,
+      "nombre": "Shkendija",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 387,
+      "nombre": "Neman",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9409,
+      "nombre": "Racing Ferrol",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 8057,
+      "nombre": "Azam",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 969,
+      "nombre": "FAR Rabat",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 8078,
+      "nombre": "ASPL 2000",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 8070,
+      "nombre": "Rukinzo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2700,
+      "nombre": "Orlando Pirates",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2061,
+      "nombre": "FC Fredericia",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 604,
+      "nombre": "Maccabi Tel Aviv",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4501,
+      "nombre": "Hapoel Tel Aviv",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 499,
+      "nombre": "Atalanta",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 3484,
+      "nombre": "GKS Katowice",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 566,
+      "nombre": "Ludogorets",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 187,
+      "nombre": "MSV Duisburg",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1466,
+      "nombre": "Barranquilla",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 6706,
+      "nombre": "Utsikten",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 18922,
+      "nombre": "Eidsvold IF",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 7033,
+      "nombre": "Stjørdals-Blink",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 6181,
+      "nombre": "Ironi Tiberias",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4489,
+      "nombre": "Hapoel Ramat Gan",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4488,
+      "nombre": "Hapoel Petah Tikva",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 247,
+      "nombre": "Celtic",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 538,
+      "nombre": "Celta Vigo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9605,
+      "nombre": "Arosa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1489,
+      "nombre": "Tanzania",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1165,
+      "nombre": "KuPS",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 631,
+      "nombre": "Gent",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 400,
+      "nombre": "FC Copenhagen",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 601,
+      "nombre": "Austria Vienna",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 394,
+      "nombre": "Dinamo Minsk",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2153,
+      "nombre": "Raufoss",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 7047,
+      "nombre": "Vindbjart",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 28259,
+      "nombre": "Flekkefjord",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 79,
+      "nombre": "Lille",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 228,
+      "nombre": "Sporting CP",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 717,
+      "nombre": "Numancia",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9592,
+      "nombre": "Prat",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 620,
+      "nombre": "Dinamo Zagreb",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 6971,
+      "nombre": "Brodd",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 172,
+      "nombre": "VfB Stuttgart",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 7009,
+      "nombre": "Madla",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 1621,
+      "nombre": "Rot-Weiß Essen",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 6722,
+      "nombre": "Odranci",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 20209,
+      "nombre": "Velesovo Cerklje",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4359,
+      "nombre": "Bravo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 10476,
+      "nombre": "Deportivo Recoleta",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1189,
+      "nombre": "Deportivo Santani",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3665,
+      "nombre": "Municipal",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1055,
+      "nombre": "CD Motagua",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4299,
+      "nombre": "Alianza",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 12720,
+      "nombre": "Tuggen",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2177,
+      "nombre": "FC Aarau",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 6637,
+      "nombre": "Pully Football",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1122,
+      "nombre": "FK Jablonec",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 598,
+      "nombre": "FK Crvena Zvezda",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 3872,
+      "nombre": "Kauno Žalgiris",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 54,
+      "nombre": "Birmingham",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4441,
+      "nombre": "Violette AC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 22867,
+      "nombre": "Ulfstind",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 6965,
+      "nombre": "Alta",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 328,
+      "nombre": "Haugesund",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 1372,
+      "nombre": "Cheltenham",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1377,
+      "nombre": "Yeovil Town",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28409,
+      "nombre": "Alcazar",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28411,
+      "nombre": "Hortaleza",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 9827,
+      "nombre": "CD Coria",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 3707,
+      "nombre": "Oriente Petrolero",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2099,
+      "nombre": "Panserraikos",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 14430,
+      "nombre": "Leeds United U21",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28582,
+      "nombre": "Gladiador",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2358,
+      "nombre": "Liverpool Montevideo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 15628,
+      "nombre": "Colón",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2361,
+      "nombre": "Boston River",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2357,
+      "nombre": "Fenix",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1892,
+      "nombre": "Roma W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2330,
+      "nombre": "Coquimbo Unido",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 5644,
+      "nombre": "Recoleta",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2320,
+      "nombre": "O'Higgins",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2346,
+      "nombre": "Deportes Santa Cruz",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2071,
+      "nombre": "Brabrand",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 532,
+      "nombre": "Valencia",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 531,
+      "nombre": "Athletic Club",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9580,
+      "nombre": "Burgos",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 731,
+      "nombre": "Sporting Gijon",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 5262,
+      "nombre": "FC Cartagena",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9750,
+      "nombre": "Maracena",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9692,
+      "nombre": "Eldense",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 9589,
+      "nombre": "Ejea",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 25035,
+      "nombre": "Parla Escuela",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 160,
+      "nombre": "SC Freiburg",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 80,
+      "nombre": "Lyon",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 722,
+      "nombre": "Albacete",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 500,
+      "nombre": "Bologna",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 5277,
+      "nombre": "Sant Andreu",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 26734,
+      "nombre": "Puerto de Vega",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 84,
+      "nombre": "Nice",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2356,
+      "nombre": "Club Nacional",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2737,
+      "nombre": "Tractor Sazi",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2378,
+      "nombre": "Albion FC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2351,
+      "nombre": "CA River Plate",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 20461,
+      "nombre": "Proxy",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 497,
+      "nombre": "AS Roma",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 1335,
+      "nombre": "Charlton",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 7202,
+      "nombre": "Tottenham Hotspur U21",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 58,
+      "nombre": "Millwall",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2376,
+      "nombre": "Oriental",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 725,
+      "nombre": "Cultural Leonesa",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 34,
+      "nombre": "Newcastle",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 556,
+      "nombre": "Qarabag",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 257,
+      "nombre": "Rangers",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 3645,
+      "nombre": "Mixco",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2881,
+      "nombre": "Alianza FC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 20788,
+      "nombre": "UMECIT",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 816,
+      "nombre": "Deportivo Saprissa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 611,
+      "nombre": "Fenerbahçe",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3728,
+      "nombre": "Varnsdorf",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 116,
+      "nombre": "Lens",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 18032,
+      "nombre": "Itesalat",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1152,
+      "nombre": "Barcelona SC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 451,
+      "nombre": "Boca Juniors",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 131,
+      "nombre": "Corinthians",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 135,
+      "nombre": "Cruzeiro",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1062,
+      "nombre": "Atletico-MG",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 146,
+      "nombre": "CRB",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 441,
+      "nombre": "Union Santa Fe",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 142,
+      "nombre": "Vila Nova",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2318,
+      "nombre": "Palestino",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 211,
+      "nombre": "Benfica",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 91,
+      "nombre": "Monaco",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 664,
+      "nombre": "Kairat Almaty",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 81,
+      "nombre": "Marseille",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 571,
+      "nombre": "Red Bull Salzburg",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2292,
+      "nombre": "CF Pachuca",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 17760,
+      "nombre": "San Antonio Bulo Bulo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 17743,
+      "nombre": "ABB",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3708,
+      "nombre": "Real Potosí",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 533,
+      "nombre": "Villarreal",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 9784,
+      "nombre": "Manacor",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 463,
+      "nombre": "Aldosivi",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 395,
+      "nombre": "Vejle",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2064,
+      "nombre": "Nykobing FC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1988,
+      "nombre": "LDU Portoviejo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 118,
+      "nombre": "Bahia",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 124,
+      "nombre": "Fluminense",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 7772,
+      "nombre": "Confiança",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 129,
+      "nombre": "Ceara",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 13098,
+      "nombre": "Retrô",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1138,
+      "nombre": "America de Cali",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 154,
+      "nombre": "Fortaleza EC",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 755,
+      "nombre": "Nautico Recife",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 119,
+      "nombre": "Internacional",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 149,
+      "nombre": "Paysandu",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1137,
+      "nombre": "Atletico Nacional",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 3683,
+      "nombre": "Ararat-Armenia",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1187,
+      "nombre": "Sportivo Trinidense",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 22,
+      "nombre": "Iran",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1568,
+      "nombre": "Uzbekistan",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1554,
+      "nombre": "Kyrgyzstan",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1539,
+      "nombre": "Turkmenistan",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9761,
+      "nombre": "Lebrijana",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 546,
+      "nombre": "Getafe",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 573,
+      "nombre": "FK Partizan",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 26732,
+      "nombre": "Inter de Valdemoro",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9407,
+      "nombre": "Pontevedra",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 9404,
+      "nombre": "Orihuela",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 25033,
+      "nombre": "Manises",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 853,
+      "nombre": "CSKA Sofia",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 998,
+      "nombre": "Trabzonspor",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 651,
+      "nombre": "Ferencvarosi TC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 251,
+      "nombre": "ST Mirren",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 26357,
+      "nombre": "Al Ula",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4665,
+      "nombre": "Racing Santander",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 7522,
+      "nombre": "Antoniano",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 3403,
+      "nombre": "Pafos",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9756,
+      "nombre": "Ciudad de Lucena",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2229,
+      "nombre": "Uniclinic Atletico Clube",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 26142,
+      "nombre": "Vila Real",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 25382,
+      "nombre": "Ceara B",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 9900,
+      "nombre": "Guadalajara",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 49,
+      "nombre": "Chelsea",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 181,
+      "nombre": "SV Darmstadt 98",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 453,
+      "nombre": "Independiente",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2359,
+      "nombre": "Racing Montevideo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2140,
+      "nombre": "2 de Mayo",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1717,
+      "nombre": "Canada W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1782,
+      "nombre": "Argentina W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1718,
+      "nombre": "USA W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1737,
+      "nombre": "Colombia W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1551,
+      "nombre": "Lebanon",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1567,
+      "nombre": "Iraq",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 536,
+      "nombre": "Sevilla",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 24612,
+      "nombre": "Extremadura 1924",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9908,
+      "nombre": "Toledo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 723,
+      "nombre": "Almeria",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 9403,
+      "nombre": "Olot",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 9395,
+      "nombre": "Las Rozas",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 1918,
+      "nombre": "Barcelona W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 20252,
+      "nombre": "Real Oruro",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 6998,
+      "nombre": "Hønefoss",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 6999,
+      "nombre": "IF Ready",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 15295,
+      "nombre": "Karlovac 1919",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 8608,
+      "nombre": "Vrbovec",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4366,
+      "nombre": "Beltinci",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 16303,
+      "nombre": "Korotan Prevalje",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4961,
+      "nombre": "Traiskirchen",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1529,
+      "nombre": "Angola",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 24608,
+      "nombre": "Auckland",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4220,
+      "nombre": "Pakhtakor",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2333,
+      "nombre": "Santiago Wanderers",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2326,
+      "nombre": "Union La Calera",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 66,
+      "nombre": "Aston Villa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1458,
+      "nombre": "Bogota FC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 2340,
+      "nombre": "Union San Felipe",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 22078,
+      "nombre": "Tomislav",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28496,
+      "nombre": "CE Europa W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 17169,
+      "nombre": "Villarreal W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28509,
+      "nombre": "Seccio Esportiva AEM W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1356,
+      "nombre": "Blackpool",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1354,
+      "nombre": "Doncaster",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 7196,
+      "nombre": "Liverpool U21",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 70,
+      "nombre": "Middlesbrough",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1830,
+      "nombre": "Boreham Wood",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4695,
+      "nombre": "Kidderminster Harriers",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 18799,
+      "nombre": "Tirol/CEFAT",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 1195,
+      "nombre": "Ferroviario",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 25383,
+      "nombre": "Fortaleza B",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 13089,
+      "nombre": "Maracanã",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 10000,
+      "nombre": "Caucaia",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 22222,
+      "nombre": "Ferro Carril",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 13020,
+      "nombre": "Juventude U20",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 25222,
+      "nombre": "Águia de Marabá U20",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 249,
+      "nombre": "Hibernian",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 901,
+      "nombre": "Partick",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 902,
+      "nombre": "Ross County",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 183,
+      "nombre": "Dynamo Dresden",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3327,
+      "nombre": "Egnatia Rrogozhinë",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 20872,
+      "nombre": "Trønder-Lyn",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 28265,
+      "nombre": "Aurskog Finstadbru",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 6970,
+      "nombre": "Brattvåg",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 6974,
+      "nombre": "Bærum",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 758,
+      "nombre": "Sogndal",
+      "temporada": 2027,
+      "faltan": 10
+    },
+    {
+      "team_id": 23278,
+      "nombre": "Estrela De Marco U20",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 15495,
+      "nombre": "SL Benfica W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 1667,
+      "nombre": "Paris Saint Germain W",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9408,
+      "nombre": "Portugalete",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 26731,
+      "nombre": "Deportivo Getxo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9811,
+      "nombre": "Deportiva Minera",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 5256,
+      "nombre": "Compostela",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 28581,
+      "nombre": "Nacional Florida",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 179,
+      "nombre": "1. FC Magdeburg",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 159,
+      "nombre": "Hertha BSC",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 3701,
+      "nombre": "Blooming",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1986,
+      "nombre": "Gualaceo SC",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 539,
+      "nombre": "Levante",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 20277,
+      "nombre": "Cieza",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 340,
+      "nombre": "Gornik Zabrze",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 22875,
+      "nombre": "Botafogo U20",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 13064,
+      "nombre": "Taubaté U20",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 535,
+      "nombre": "Malaga",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 15358,
+      "nombre": "Estepona",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 26736,
+      "nombre": "Sant Just",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 4195,
+      "nombre": "Maccabi Haifa",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 10013,
+      "nombre": "Cusco",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 127,
+      "nombre": "Flamengo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 446,
+      "nombre": "Lanus",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1036,
+      "nombre": "Pyramids FC",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 2295,
+      "nombre": "Cruz Azul",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 121,
+      "nombre": "Palmeiras",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 436,
+      "nombre": "Racing Club",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 7533,
+      "nombre": "Inter Milano W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 1853,
+      "nombre": "Chelsea W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 18380,
+      "nombre": "Brann W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 22192,
+      "nombre": "Farul Constanţa W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 27869,
+      "nombre": "Hajduk Split W",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 26727,
+      "nombre": "Atletico Calatayud",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 727,
+      "nombre": "Osasuna",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 726,
+      "nombre": "Huesca",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 5261,
+      "nombre": "Ebro",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 26729,
+      "nombre": "CD Sant Jordi",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 719,
+      "nombre": "Tenerife",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 10139,
+      "nombre": "AD Ceuta FC",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 21905,
+      "nombre": "Chiclana",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 1461,
+      "nombre": "Quindio",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 8332,
+      "nombre": "Voitsberg",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 28412,
+      "nombre": "Pinatar",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 797,
+      "nombre": "Elche",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 545,
+      "nombre": "Eibar",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9906,
+      "nombre": "Quintanar del Rey",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9814,
+      "nombre": "Los Garres",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 534,
+      "nombre": "Las Palmas",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 5283,
+      "nombre": "Yeclano",
+      "temporada": 2024,
+      "faltan": 10
+    },
+    {
+      "team_id": 28413,
+      "nombre": "Ribadesella CF",
+      "temporada": 2026,
+      "faltan": 10
+    },
+    {
+      "team_id": 4907,
+      "nombre": "Ponferradina",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 9411,
+      "nombre": "SD Logroñés",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 718,
+      "nombre": "Oviedo",
+      "temporada": 2025,
+      "faltan": 10
+    },
+    {
+      "team_id": 53,
+      "nombre": "Reading",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 51,
+      "nombre": "Brighton",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 20458,
+      "nombre": "Kahraba Ismailia",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 15731,
+      "nombre": "Abu Qair Semad",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2365,
+      "nombre": "Atletico Torque",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 3412,
+      "nombre": "Ethnikos Achna",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2872,
+      "nombre": "Al-Wasl FC",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2938,
+      "nombre": "Al-Ittihad FC",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 22321,
+      "nombre": "Dubai United",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2865,
+      "nombre": "Al Ain",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 702,
+      "nombre": "Vojvodina",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 5570,
+      "nombre": "Imisli FK",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 46,
+      "nombre": "Leicester",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1337,
+      "nombre": "Northampton",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1338,
+      "nombre": "Oxford United",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1124,
+      "nombre": "OFI",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 5275,
+      "nombre": "Real Murcia",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1064,
+      "nombre": "Platense",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 522,
+      "nombre": "Palermo",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2360,
+      "nombre": "Wanderers",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 52,
+      "nombre": "Crystal Palace",
+      "temporada": 2025,
+      "faltan": 9
+    },
+    {
+      "team_id": 4905,
+      "nombre": "Stellenbosch",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 397,
+      "nombre": "FC Midtjylland",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 4676,
+      "nombre": "Kolding IF",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 4510,
+      "nombre": "Ironi Kiryat Shmona",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 4486,
+      "nombre": "Hapoel Katamon",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 9588,
+      "nombre": "Salamanca UDS",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1491,
+      "nombre": "Mauritania",
+      "temporada": 2024,
+      "faltan": 9
+    },
+    {
+      "team_id": 217,
+      "nombre": "SC Braga",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 895,
+      "nombre": "Como",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1179,
+      "nombre": "Libertad Asuncion",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1183,
+      "nombre": "Sportivo Luqueno",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2138,
+      "nombre": "Guairena FC",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 606,
+      "nombre": "FC Lugano",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2246,
+      "nombre": "CFR 1907 Cluj",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 3711,
+      "nombre": "The Strongest",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 3704,
+      "nombre": "Guabirá",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1026,
+      "nombre": "Lask Linz",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1336,
+      "nombre": "Fleetwood Town",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1531,
+      "nombre": "South Africa",
+      "temporada": 2025,
+      "faltan": 9
+    },
+    {
+      "team_id": 18021,
+      "nombre": "Asyut Petrol",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 37,
+      "nombre": "Huddersfield",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 3733,
+      "nombre": "Zbrojovka Brno",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 5528,
+      "nombre": "Belize",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 3702,
+      "nombre": "Bolívar",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 3637,
+      "nombre": "Aurora",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 455,
+      "nombre": "Atletico Tucuman",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 628,
+      "nombre": "Sparta Praha",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 254,
+      "nombre": "Heart Of Midlothian",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2353,
+      "nombre": "Juventud",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 10474,
+      "nombre": "Atlético Tembetary",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1510,
+      "nombre": "Sudan",
+      "temporada": 2024,
+      "faltan": 9
+    },
+    {
+      "team_id": 13,
+      "nombre": "Senegal",
+      "temporada": 2024,
+      "faltan": 9
+    },
+    {
+      "team_id": 3406,
+      "nombre": "Akritas",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2693,
+      "nombre": "Polokwane City",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 15708,
+      "nombre": "Real Tomayapo",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 561,
+      "nombre": "HNK Rijeka",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1072,
+      "nombre": "TSV Hartberg",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1495,
+      "nombre": "Malawi",
+      "temporada": 2025,
+      "faltan": 9
+    },
+    {
+      "team_id": 185,
+      "nombre": "SC Paderborn 07",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 567,
+      "nombre": "Plzen",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1155,
+      "nombre": "Macara",
+      "temporada": 2025,
+      "faltan": 9
+    },
+    {
+      "team_id": 3400,
+      "nombre": "Ermis",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 2253,
+      "nombre": "Hapoel Haifa",
+      "temporada": 2026,
+      "faltan": 9
+    },
+    {
+      "team_id": 1524,
+      "nombre": "Comoros",
+      "temporada": 2025,
+      "faltan": 9
+    },
+    {
+      "team_id": 31,
+      "nombre": "Morocco",
+      "temporada": 2024,
+      "faltan": 9
+    },
+    {
+      "team_id": 10984,
+      "nombre": "Saint Martin",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1031,
+      "nombre": "AL Masry",
+      "temporada": 2025,
+      "faltan": 8
+    },
+    {
+      "team_id": 1574,
+      "nombre": "El Gouna FC",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1046,
+      "nombre": "Wadi Degla",
+      "temporada": 2025,
+      "faltan": 8
+    },
+    {
+      "team_id": 2348,
+      "nombre": "Penarol",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2382,
+      "nombre": "Ecuador",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2933,
+      "nombre": "Al-Qadisiyah FC",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2699,
+      "nombre": "Mamelodi Sundowns",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2929,
+      "nombre": "Al-Ahli Jeddah",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1613,
+      "nombre": "Columbus Crew",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 173,
+      "nombre": "RB Leipzig",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1342,
+      "nombre": "Walsall",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2546,
+      "nombre": "Sporting Cristal",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 632,
+      "nombre": "Universitatea Craiova",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 4495,
+      "nombre": "Maccabi Petah Tikva",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 4505,
+      "nombre": "Maccabi Netanya",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 3402,
+      "nombre": "Omonia Nicosia",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 9791,
+      "nombre": "Atlético Paso",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1365,
+      "nombre": "Grimsby",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2363,
+      "nombre": "Progreso",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1532,
+      "nombre": "Algeria",
+      "temporada": 2024,
+      "faltan": 8
+    },
+    {
+      "team_id": 57,
+      "nombre": "Ipswich",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1364,
+      "nombre": "Exeter City",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1334,
+      "nombre": "Bristol Rovers",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 2368,
+      "nombre": "Central Espanol",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 13822,
+      "nombre": "Olympic El Qanah",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 8168,
+      "nombre": "British Virgin Islands",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 8150,
+      "nombre": "Anguilla",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 3706,
+      "nombre": "Nacional Potosí",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 252,
+      "nombre": "Aberdeen",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1176,
+      "nombre": "Cerro Porteno",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1547,
+      "nombre": "Bahrain",
+      "temporada": 2025,
+      "faltan": 8
+    },
+    {
+      "team_id": 2691,
+      "nombre": "Kaizer Chiefs",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 3700,
+      "nombre": "Always Ready",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1518,
+      "nombre": "Lesotho",
+      "temporada": 2025,
+      "faltan": 8
+    },
+    {
+      "team_id": 2323,
+      "nombre": "Universidad de Chile",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1483,
+      "nombre": "NK Varazdin",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 4799,
+      "nombre": "Torreense",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 17762,
+      "nombre": "Universitario de Vinto",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1511,
+      "nombre": "Kenya",
+      "temporada": 2024,
+      "faltan": 8
+    },
+    {
+      "team_id": 1153,
+      "nombre": "Independiente del Valle",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1399,
+      "nombre": "Austria Lustenau",
+      "temporada": 2026,
+      "faltan": 8
+    },
+    {
+      "team_id": 1345,
+      "nombre": "Chesterfield",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1373,
+      "nombre": "Leyton Orient",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 5532,
+      "nombre": "Dominican Republic",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 614,
+      "nombre": "AEK Larnaca",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 13819,
+      "nombre": "Ghazl El Mehalla",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1039,
+      "nombre": "El Geish",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 4673,
+      "nombre": "New Zealand",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 2637,
+      "nombre": "Macva",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1101,
+      "nombre": "Estonia",
+      "temporada": 2025,
+      "faltan": 7
+    },
+    {
+      "team_id": 167,
+      "nombre": "1899 Hoffenheim",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 637,
+      "nombre": "Sturm Graz",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 2370,
+      "nombre": "Deportivo Maldonado",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 24757,
+      "nombre": "Durban City",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 35,
+      "nombre": "Bournemouth",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1502,
+      "nombre": "Burkina Faso",
+      "temporada": 2024,
+      "faltan": 7
+    },
+    {
+      "team_id": 955,
+      "nombre": "Asteras Tripolis",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 747,
+      "nombre": "Barnsley",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1505,
+      "nombre": "Niger",
+      "temporada": 2024,
+      "faltan": 7
+    },
+    {
+      "team_id": 5157,
+      "nombre": "Bahamas",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1346,
+      "nombre": "Coventry",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1363,
+      "nombre": "Crewe",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 1339,
+      "nombre": "Rochdale",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 4481,
+      "nombre": "Bnei Sakhnin",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 17575,
+      "nombre": "Austria Wien W",
+      "temporada": 2026,
+      "faltan": 7
+    },
+    {
+      "team_id": 502,
+      "nombre": "Fiorentina",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 1381,
+      "nombre": "Tranmere",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 8064,
+      "nombre": "Maniema Union",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 5540,
+      "nombre": "St. Lucia",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 5541,
+      "nombre": "St. Vincent / Grenadines",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 2315,
+      "nombre": "Colo Colo",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 437,
+      "nombre": "Rosario Central",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 1490,
+      "nombre": "Madagascar",
+      "temporada": 2025,
+      "faltan": 6
+    },
+    {
+      "team_id": 783,
+      "nombre": "FC Zurich",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 1011,
+      "nombre": "FC ST. Gallen",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 746,
+      "nombre": "Sunderland",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 1349,
+      "nombre": "Oldham",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 74,
+      "nombre": "Sheffield Wednesday",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 1522,
+      "nombre": "Zimbabwe",
+      "temporada": 2025,
+      "faltan": 6
+    },
+    {
+      "team_id": 1519,
+      "nombre": "Uganda",
+      "temporada": 2024,
+      "faltan": 6
+    },
+    {
+      "team_id": 1577,
+      "nombre": "Al Ahly",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 5531,
+      "nombre": "Dominica",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 473,
+      "nombre": "Independ. Rivadavia",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 435,
+      "nombre": "River Plate",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 4360,
+      "nombre": "Celje",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 398,
+      "nombre": "FC Nordsjaelland",
+      "temporada": 2026,
+      "faltan": 6
+    },
+    {
+      "team_id": 490,
+      "nombre": "Cagliari",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 1351,
+      "nombre": "Port Vale",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 212,
+      "nombre": "FC Porto",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 2870,
+      "nombre": "Shabab Al Ahli Dubai",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 1368,
+      "nombre": "Stevenage",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 1347,
+      "nombre": "Gillingham",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 405,
+      "nombre": "Odense",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 55,
+      "nombre": "Brentford",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 1512,
+      "nombre": "Mozambique",
+      "temporada": 2025,
+      "faltan": 5
+    },
+    {
+      "team_id": 1037,
+      "nombre": "Enppi",
+      "temporada": 2025,
+      "faltan": 5
+    },
+    {
+      "team_id": 492,
+      "nombre": "Napoli",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 151,
+      "nombre": "Goias",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 61,
+      "nombre": "Wigan",
+      "temporada": 2026,
+      "faltan": 5
+    },
+    {
+      "team_id": 4686,
+      "nombre": "Stockport County",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 413,
+      "nombre": "NEC Nijmegen",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 6886,
+      "nombre": "Oţelul",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 867,
+      "nombre": "Lecce",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 1660,
+      "nombre": "SV Elversberg",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 209,
+      "nombre": "Feyenoord",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 1527,
+      "nombre": "Central African Republic",
+      "temporada": 2024,
+      "faltan": 4
+    },
+    {
+      "team_id": 406,
+      "nombre": "Aarhus",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 1509,
+      "nombre": "Guinea",
+      "temporada": 2024,
+      "faltan": 4
+    },
+    {
+      "team_id": 1177,
+      "nombre": "SOL DE America",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 1493,
+      "nombre": "Namibia",
+      "temporada": 2025,
+      "faltan": 4
+    },
+    {
+      "team_id": 17991,
+      "nombre": "Iraklis 1908",
+      "temporada": 2026,
+      "faltan": 4
+    },
+    {
+      "team_id": 2329,
+      "nombre": "A. Italiano",
+      "temporada": 2026,
+      "faltan": 3
+    },
+    {
+      "team_id": 94,
+      "nombre": "Rennes",
+      "temporada": 2026,
+      "faltan": 3
+    },
+    {
+      "team_id": 635,
+      "nombre": "Dinamo Bucuresti",
+      "temporada": 2026,
+      "faltan": 3
+    },
+    {
+      "team_id": 1098,
+      "nombre": "Faroe Islands",
+      "temporada": 2025,
+      "faltan": 3
+    },
+    {
+      "team_id": 5635,
+      "nombre": "Concepción",
+      "temporada": 2026,
+      "faltan": 3
+    },
+    {
+      "team_id": 2325,
+      "nombre": "Everton de Vina",
+      "temporada": 2026,
+      "faltan": 3
+    },
+    {
+      "team_id": 396,
+      "nombre": "Sonderjyske",
+      "temporada": 2026,
+      "faltan": 2
+    },
+    {
+      "team_id": 407,
+      "nombre": "Brondby",
+      "temporada": 2026,
+      "faltan": 2
+    },
+    {
+      "team_id": 1017,
+      "nombre": "NK Lokomotiva Zagreb",
+      "temporada": 2026,
+      "faltan": 2
+    },
+    {
+      "team_id": 1135,
+      "nombre": "Junior",
+      "temporada": 2026,
+      "faltan": 1
+    },
+    {
+      "team_id": 1125,
+      "nombre": "Millonarios",
+      "temporada": 2026,
+      "faltan": 1
+    },
+    {
+      "team_id": 1132,
+      "nombre": "Chico",
+      "temporada": 2026,
+      "faltan": 1
+    },
+    {
+      "team_id": 1128,
+      "nombre": "Independiente Medellin",
+      "temporada": 2026,
+      "faltan": 1
+    }
+  ],
+  "partidos_sin_estadisticas_ids": [
+    1251557,
+    1311436,
+    1311437,
+    1311438,
+    1311441,
+    1311444,
+    1311445,
+    1311463,
+    1311466,
+    1311469,
+    1314633,
+    1315694,
+    1315697,
+    1315702,
+    1315705,
+    1316095,
+    1317911,
+    1317913,
+    1317919,
+    1317922,
+    1317924,
+    1317929,
+    1317930,
+    1317935,
+    1317936,
+    1321222,
+    1321228,
+    1321230,
+    1321231,
+    1321232,
+    1321233,
+    1321234,
+    1321236,
+    1321682,
+    1321693,
+    1321698,
+    1321709,
+    1321712,
+    1321727,
+    1334030,
+    1334031,
+    1334034,
+    1334035,
+    1334036,
+    1334037,
+    1337252,
+    1337269,
+    1338616,
+    1338618,
+    1338619,
+    1350689,
+    1350691,
+    1353171,
+    1353200,
+    1353201,
+    1360764,
+    1360765,
+    1360766,
+    1360767,
+    1361280,
+    1361281,
+    1361969,
+    1361985,
+    1362001,
+    1362164,
+    1362180,
+    1367758,
+    1370757,
+    1370758,
+    1370774,
+    1371732,
+    1371733,
+    1371992,
+    1371993,
+    1377225,
+    1377226,
+    1377445,
+    1377446,
+    1377526,
+    1377527,
+    1377528,
+    1377529,
+    1377532,
+    1377533,
+    1386549,
+    1390818,
+    1392813,
+    1395034,
+    1405523,
+    1405524,
+    1414237,
+    1430657,
+    1436278,
+    1436279,
+    1436283,
+    1436285,
+    1438696,
+    1438821,
+    1446514,
+    1446515,
+    1446523,
+    1446524,
+    1451021,
+    1451023,
+    1451024,
+    1451030,
+    1451036,
+    1451038,
+    1451040,
+    1451049,
+    1451050,
+    1451055,
+    1451057,
+    1451061,
+    1451063,
+    1451066,
+    1451068,
+    1451077,
+    1451079,
+    1451084,
+    1451086,
+    1451088,
+    1451096,
+    1451098,
+    1451099,
+    1451103,
+    1451104,
+    1451112,
+    1451118,
+    1451119,
+    1451121,
+    1451122,
+    1451130,
+    1451133,
+    1451137,
+    1451139,
+    1451140,
+    1451152,
+    1451155,
+    1451156,
+    1451161,
+    1451162,
+    1451196,
+    1451206,
+    1451218,
+    1451233,
+    1451260,
+    1451284,
+    1451291,
+    1451361,
+    1451371,
+    1451402,
+    1451407,
+    1451427,
+    1451446,
+    1452153,
+    1477938,
+    1477941,
+    1480723,
+    1480728,
+    1480730,
+    1480731,
+    1480733,
+    1480735,
+    1480738,
+    1480743,
+    1480749,
+    1480750,
+    1480755,
+    1480764,
+    1480765,
+    1480767,
+    1480772,
+    1480774,
+    1483867,
+    1483869,
+    1483873,
+    1483875,
+    1485040,
+    1486128,
+    1486129,
+    1486130,
+    1486131,
+    1486132,
+    1486134,
+    1486136,
+    1486141,
+    1486142,
+    1486144,
+    1486146,
+    1486147,
+    1486149,
+    1486151,
+    1486152,
+    1488390,
+    1488555,
+    1489458,
+    1489460,
+    1490965,
+    1490966,
+    1490968,
+    1490969,
+    1490970,
+    1490971,
+    1490972,
+    1490973,
+    1490974,
+    1490975,
+    1490976,
+    1490977,
+    1490978,
+    1490980,
+    1491356,
+    1491683,
+    1494509,
+    1494510,
+    1501638,
+    1501697,
+    1501740,
+    1503639,
+    1503640,
+    1503641,
+    1503642,
+    1503643,
+    1503644,
+    1503645,
+    1503646,
+    1503770,
+    1505745,
+    1509770,
+    1509771,
+    1509772,
+    1509773,
+    1511729,
+    1515515,
+    1515520,
+    1515522,
+    1515529,
+    1515533,
+    1515543,
+    1517958,
+    1517959,
+    1518637,
+    1520390,
+    1520391,
+    1520392,
+    1520393,
+    1528318,
+    1528319,
+    1528323,
+    1528326,
+    1528327,
+    1528331,
+    1528338,
+    1528346,
+    1528353,
+    1528361,
+    1529694,
+    1534907,
+    1534909,
+    1534910,
+    1534911,
+    1535235,
+    1535237,
+    1535254,
+    1535256,
+    1535270,
+    1535272,
+    1535296,
+    1535299,
+    1535302,
+    1535318,
+    1535320,
+    1535337,
+    1535338,
+    1535344,
+    1535346,
+    1537008,
+    1537010,
+    1537016,
+    1537030,
+    1537032,
+    1537036,
+    1540842,
+    1540843,
+    1540879,
+    1540882,
+    1544608,
+    1548344,
+    1548352,
+    1548354,
+    1548363,
+    1548369,
+    1548372,
+    1548374,
+    1549106,
+    1549113,
+    1549117,
+    1603942,
+    1605368,
+    1607538,
+    1607540,
+    1607543,
+    1609867,
+    1610964,
+    1610967,
+    1610969,
+    1610971,
+    1632402,
+    1632403,
+    1632405,
+    1632406,
+    1632411,
+    1632413,
+    1635386,
+    1635387,
+    1635828,
+    1635832,
+    1635835,
+    1635837,
+    1635838,
+    1636685,
+    1636689,
+    1638257,
+    1638258,
+    1638261,
+    1638265,
+    1640390,
+    1640395,
+    1640551,
+    1640552,
+    1640553,
+    1640554,
+    1640749,
+    1640751,
+    1644339,
+    1644342,
+    1644358,
+    1644364,
+    1644367,
+    1644372,
+    1644378,
+    1644718,
+    1644720,
+    1644734,
+    1644740
+  ]
+}

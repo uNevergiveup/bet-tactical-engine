@@ -1,0 +1,191 @@
+{
+  "generated_utc": "2026-12-07T18:23:14.343692+00:00",
+  "metric": "on_target",
+  "cut_utc": "2026-10-03T20:00:00+00:00",
+  "k": 50.0,
+  "min_league_n": 20,
+  "fit": {
+    "home": 1.093,
+    "away": 0.9435,
+    "leagues": {
+      "71": {
+        "factor": 1.0105,
+        "n_train": 176
+      },
+      "72": {
+        "factor": 0.9791,
+        "n_train": 208
+      },
+      "103": {
+        "factor": 1.0245,
+        "n_train": 85
+      },
+      "239": {
+        "factor": 1.011,
+        "n_train": 57
+      }
+    },
+    "n_train": 532
+  },
+  "test_without": {
+    "n": 532,
+    "brier_mean": 0.199666,
+    "lines": {
+      "p_over_6.5": {
+        "brier": 0.15606,
+        "pred": 0.7739,
+        "obs": 0.8026
+      },
+      "p_over_7.5": {
+        "brier": 0.20456,
+        "pred": 0.6661,
+        "obs": 0.7068
+      },
+      "p_over_8.5": {
+        "brier": 0.23777,
+        "pred": 0.5489,
+        "obs": 0.5808
+      },
+      "p_over_9.5": {
+        "brier": 0.24118,
+        "pred": 0.433,
+        "obs": 0.4455
+      },
+      "p_over_10.5": {
+        "brier": 0.21571,
+        "pred": 0.3273,
+        "obs": 0.3327
+      },
+      "p_over_11.5": {
+        "brier": 0.17296,
+        "pred": 0.2375,
+        "obs": 0.2312
+      },
+      "p_home_over_2.5": {
+        "brier": 0.11195,
+        "pred": 0.8244,
+        "obs": 0.8722
+      },
+      "p_home_over_3.5": {
+        "brier": 0.19418,
+        "pred": 0.6758,
+        "obs": 0.718
+      },
+      "p_home_over_4.5": {
+        "brier": 0.23386,
+        "pred": 0.5109,
+        "obs": 0.5677
+      },
+      "p_home_over_5.5": {
+        "brier": 0.22332,
+        "pred": 0.3575,
+        "obs": 0.3966
+      },
+      "p_away_over_2.5": {
+        "brier": 0.18045,
+        "pred": 0.7689,
+        "obs": 0.7519
+      },
+      "p_away_over_3.5": {
+        "brier": 0.2288,
+        "pred": 0.6005,
+        "obs": 0.5959
+      },
+      "p_away_over_4.5": {
+        "brier": 0.2238,
+        "pred": 0.4297,
+        "obs": 0.3929
+      },
+      "p_away_over_5.5": {
+        "brier": 0.17073,
+        "pred": 0.2836,
+        "obs": 0.2387
+      }
+    },
+    "pred_home": 4.846,
+    "real_home": 5.201,
+    "pred_away": 4.353,
+    "real_away": 4.135
+  },
+  "test_with": {
+    "n": 532,
+    "brier_mean": 0.198498,
+    "lines": {
+      "p_over_6.5": {
+        "brier": 0.15516,
+        "pred": 0.7932,
+        "obs": 0.8026
+      },
+      "p_over_7.5": {
+        "brier": 0.20288,
+        "pred": 0.6903,
+        "obs": 0.7068
+      },
+      "p_over_8.5": {
+        "brier": 0.23613,
+        "pred": 0.5762,
+        "obs": 0.5808
+      },
+      "p_over_9.5": {
+        "brier": 0.24027,
+        "pred": 0.461,
+        "obs": 0.4455
+      },
+      "p_over_10.5": {
+        "brier": 0.21514,
+        "pred": 0.3538,
+        "obs": 0.3327
+      },
+      "p_over_11.5": {
+        "brier": 0.17288,
+        "pred": 0.2608,
+        "obs": 0.2312
+      },
+      "p_home_over_2.5": {
+        "brier": 0.10983,
+        "pred": 0.8651,
+        "obs": 0.8722
+      },
+      "p_home_over_3.5": {
+        "brier": 0.19275,
+        "pred": 0.7372,
+        "obs": 0.718
+      },
+      "p_home_over_4.5": {
+        "brier": 0.23028,
+        "pred": 0.5839,
+        "obs": 0.5677
+      },
+      "p_home_over_5.5": {
+        "brier": 0.22149,
+        "pred": 0.4302,
+        "obs": 0.3966
+      },
+      "p_away_over_2.5": {
+        "brier": 0.18029,
+        "pred": 0.7391,
+        "obs": 0.7519
+      },
+      "p_away_over_3.5": {
+        "brier": 0.23007,
+        "pred": 0.5622,
+        "obs": 0.5959
+      },
+      "p_away_over_4.5": {
+        "brier": 0.2225,
+        "pred": 0.3907,
+        "obs": 0.3929
+      },
+      "p_away_over_5.5": {
+        "brier": 0.16928,
+        "pred": 0.2502,
+        "obs": 0.2387
+      }
+    },
+    "pred_home": 5.319,
+    "real_home": 5.201,
+    "pred_away": 4.125,
+    "real_away": 4.135
+  },
+  "improves_out_of_sample": true
+}

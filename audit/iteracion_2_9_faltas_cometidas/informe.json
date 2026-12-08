@@ -1,0 +1,51 @@
+{
+  "generated_from": "tools/evaluate_player_props.py",
+  "cut_utc": "2026-09-07T00:00:00+00:00",
+  "n_fixtures": 5321,
+  "families": {
+    "PLAYER_FOULS_COMMITTED": {
+      "anterior": {
+        "n": 45108,
+        "logloss": 0.49768,
+        "brier": 0.16585,
+        "mean_p": 0.3721,
+        "mean_y": 0.2958
+      },
+      "nulos_como_cero": {
+        "n": 45108,
+        "logloss": 0.4835,
+        "brier": 0.1604,
+        "mean_p": 0.3344,
+        "mean_y": 0.2958
+      },
+      "ajustado_sin_rival": {
+        "n": 45108,
+        "logloss": 0.47564,
+        "brier": 0.15731,
+        "mean_p": 0.3154,
+        "mean_y": 0.2958
+      },
+      "ajustado": {
+        "n": 45108,
+        "logloss": 0.47491,
+        "brier": 0.15709,
+        "mean_p": 0.3147,
+        "mean_y": 0.2958,
+        "n_sin_numero_anterior": 12552
+      },
+      "shrink_minutes": 540.0,
+      "opponent": [
+        10.0,
+        1.0
+      ],
+      "rate_scale": 1.0,
+      "priors": {
+        "D": 0.9993,
+        "DEFAULT": 1.0133,
+        "M": 1.2212,
+        "F": 1.1948,
+        "G": 0.0162
+      }
+    }
+  }
+}

@@ -1,0 +1,945 @@
+"""Contrato máquina de `prematch_steps.py` para la consola local (`bet-console`).
+
+Todo lo de aquí es una capa fina por encima de los comandos existentes:
+
+- `--json` (en cualquier posición de la línea de comandos): el comando corre igual que siempre, pero
+  sus mensajes humanos van a **stderr** y en **stdout** se imprime UN único objeto JSON con
+  `status`, `reason`, `counts`, `paths`, `next_action`… Códigos de salida en modo JSON:
+  `0` ok · `2` necesita acción manual (cola Bwin, competiciones en REVIEW, falta `--confirm-external`,
+  respuesta del LLM inválida) · `1` error.
+- `day-run`: encadena discover → filter → bwin-scan → stats-fetch → patterns, saltando lo ya hecho.
+- `batch-list`: lotes por hora de una corrida con su estado.
+- `llm-export` / `llm-import`: encargo del LLM listo para copiar y entrada de la respuesta pegada.
+- `picks-list`: picks del ledger por partido y tipo (prefinalista, decisión final, respaldo, secundario, pivote).
+- `results-settle`: trae los marcadores finales que faltan (API-Football, solo con `--confirm-external`) y
+  liquida en el ledger las selecciones y los pivotes de los partidos ya jugados.
+
+Sin el flag `--json` los comandos de siempre se comportan exactamente igual que antes.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import re
+import shutil
+import sys
+import traceback
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+CONTRACT_VERSION = "1.0-console-contract"
+EXIT_OK, EXIT_ERROR, EXIT_MANUAL = 0, 1, 2
+NEEDS_MANUAL = "NEEDS_MANUAL"
+
+# Resultados registrados durante la ejecución en curso (los consume `run_json`).
+_RECORDS: list[dict[str, Any]] = []
+
+
+def record(step: str, status: str, reason: str, counts: dict[str, Any] | None = None,
+           paths: dict[str, Any] | None = None, *, next_action: dict[str, Any] | None = None,
+           data: dict[str, Any] | None = None) -> None:
+    """Guarda el resultado estructurado de un paso. No imprime nada: lo llama `_print_step_summary`
+    (todos los pasos clásicos) y los comandos nuevos de este módulo."""
+    _RECORDS.append({
+        "step": step, "status": status, "reason": reason, "counts": dict(counts or {}),
+        "paths": {k: str(v) for k, v in (paths or {}).items() if v},
+        "next_action": next_action, "data": data,
+    })
+
+
+# ─────────────────────────────── modo --json ───────────────────────────────
+
+class _TeeToStderr(io.TextIOBase):
+    """Lo que el comando imprime por stdout va a stderr (para el humano) y a un búfer (para parsear)."""
+
+    def __init__(self, stream: Any) -> None:
+        self.stream, self.buffer_text = stream, io.StringIO()
+
+    def writable(self) -> bool:
+        return True
+
+    def isatty(self) -> bool:
+        return False
+
+    def write(self, text: str) -> int:
+        self.buffer_text.write(text)
+        try:
+            self.stream.write(text)
+        except (ValueError, OSError):
+            pass
+        return len(text)
+
+    def flush(self) -> None:
+        with contextlib.suppress(ValueError, OSError):
+            self.stream.flush()
+
+
+_STATUS_LINE = re.compile(r"^\[(hour-batch-[a-z]+)\]\s+(\d+)\s+([A-Z][A-Z_]+)(?:\s*\|\s*(.*))?")
+_PATH_LINE = re.compile(r"^\s+([a-z][a-z0-9_]*)(?:\s*\[(\d+)\])?:\s+(/\S+)")
+
+
+def _parse_output(text: str) -> dict[str, Any]:
+    """Extrae estados por partido, rutas y avisos de la salida humana de los comandos hour-batch-*."""
+    fixtures: dict[str, dict[str, Any]] = {}
+    paths: dict[str, str] = {}
+    warnings: list[str] = []
+    for line in text.splitlines():
+        if m := _STATUS_LINE.match(line):
+            fixtures[m.group(2)] = {"status": m.group(3), "reason": m.group(4)}
+        elif m := _PATH_LINE.match(line):
+            key = m.group(1) + (f"[{m.group(2)}]" if m.group(2) else "")
+            paths.setdefault(key, m.group(3))
+        elif re.search(r"\[WARN\]|\bAVISO\b|\bAviso\b", line):
+            clean = line.strip()
+            if clean not in warnings:
+                warnings.append(clean)
+    return {"fixtures": fixtures, "paths": paths, "warnings": warnings}
+
+
+def _error_reason(message: str) -> str:
+    """Código estable del error (`MISSING_REQUIRED_ARTIFACT`, `NO_VERIFIED_FIXTURES_IN_HOUR`…)."""
+    m = re.match(r"\s*([A-Z][A-Z0-9_]{2,})", message or "")
+    if m:
+        return m.group(1)
+    return "ERROR"
+
+
+def _error_hint(message: str) -> str | None:
+    try:
+        from bet_engine.ops.run_log import error_hint
+
+        return error_hint(message)
+    except Exception:  # noqa: BLE001 - la pista es opcional
+        return None
+
+
+def run_json(argv: list[str], dispatch: Callable[[list[str]], int], *, out: Any = None) -> int:
+    """Ejecuta `dispatch(argv)` con stdout desviado a stderr y escribe un único JSON en `out`."""
+    out = out if out is not None else sys.stdout
+    _RECORDS.clear()
+    tee = _TeeToStderr(sys.stderr)
+    error: str | None = None
+    rc = EXIT_ERROR
+    command = next((a for a in argv if not a.startswith("-")), None)
+    with contextlib.redirect_stdout(tee):
+        try:
+            rc = int(dispatch(argv) or 0)
+        except SystemExit as exc:  # argparse: uso incorrecto (el mensaje ya fue a stderr)
+            rc = exc.code if isinstance(exc.code, int) else EXIT_ERROR
+            if rc:
+                error = "ARGUMENTOS_INVALIDOS: revisa la línea de comandos (detalle en stderr)"
+        except Exception as exc:  # noqa: BLE001 - en modo JSON todo error acaba en el objeto
+            error = f"{exc}"
+            # Errores controlados del motor (StepError, ValueError…): una línea, como sin --json.
+            # Cualquier otra cosa es un fallo inesperado: traza completa en stderr.
+            if isinstance(exc, (RuntimeError, ValueError, OSError)):
+                print(f"ERROR [{command}]: {exc}", file=sys.stderr)
+            else:
+                traceback.print_exc(file=sys.stderr)
+    payload = build_payload(command, rc, error, tee.buffer_text.getvalue(), list(_RECORDS))
+    _RECORDS.clear()
+    out.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    out.flush()
+    return payload["exit_code"]
+
+
+def build_payload(command: str | None, rc: int, error: str | None, output: str,
+                  records: list[dict[str, Any]]) -> dict[str, Any]:
+    parsed = _parse_output(output)
+    last = records[-1] if records else None
+    status = last["status"] if last else "COMPLETED"
+    reason = last["reason"] if last else "OK"
+    counts: dict[str, Any] = dict(last["counts"]) if last else {}
+    paths: dict[str, str] = {**parsed["paths"], **(last["paths"] if last else {})}
+    data = (last or {}).get("data")
+    next_action = (last or {}).get("next_action")
+
+    if parsed["fixtures"]:
+        by_status: dict[str, int] = {}
+        for item in parsed["fixtures"].values():
+            by_status[item["status"]] = by_status.get(item["status"], 0) + 1
+        counts.setdefault("fixtures_by_status", by_status)
+
+    # Los pasos clásicos dejan su step_json: se adjunta como `data` para que la consola no tenga que
+    # adivinar rutas (status trae artifacts_present/next_suggested_command, bwin-list sus conteos...).
+    if data is None and paths.get("step_json"):
+        with contextlib.suppress(OSError, ValueError):
+            data = json.loads(Path(paths["step_json"]).read_text(encoding="utf-8"))
+
+    if error is not None or (rc != EXIT_OK and status != NEEDS_MANUAL):
+        exit_code = EXIT_ERROR
+        status = "ERROR"
+        message = error or f"EXIT_CODE_{rc}"
+        reason = _error_reason(message)
+    elif status == NEEDS_MANUAL:
+        exit_code, message = EXIT_MANUAL, None
+    else:
+        exit_code, message = EXIT_OK, None
+
+    if exit_code == EXIT_OK and command == "status" and isinstance(data, dict) and data.get("eval_dir"):
+        manual = _manual_pending(Path(data["eval_dir"]))
+        counts.update(manual)
+        data = {**data, "manual_pending": manual}
+    if exit_code == EXIT_OK and next_action is None:
+        next_action = _default_next_action(command, status, counts, paths, data)
+    if exit_code == EXIT_OK and command == "bwin-list" and _bwin_pending(counts):
+        status, reason, exit_code = NEEDS_MANUAL, "BWIN_QUEUE_PENDING", EXIT_MANUAL
+        next_action = {
+            "command": "bwin-bind --eval-dir RUN --fixture-id FID --event-id EID  →  bwin-verify --confirm-external",
+            "hint": f"Hay {_bwin_pending(counts)} partidos sin vínculo Bwin verificado: vincúlalos o déjalos fuera.",
+        }
+
+    return {
+        "schema_version": CONTRACT_VERSION,
+        "command": command,
+        "ok": exit_code == EXIT_OK,
+        "exit_code": exit_code,
+        "status": status,
+        "reason": reason,
+        "error": message,
+        "hint": _error_hint(message) if message else None,
+        "counts": counts,
+        "paths": paths,
+        "next_action": next_action,
+        "fixtures": parsed["fixtures"],
+        "warnings": parsed["warnings"],
+        "steps": [{k: r[k] for k in ("step", "status", "reason")} for r in records],
+        "data": data,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _manual_pending(run: Path) -> dict[str, int]:
+    """Trabajo manual visible sin recalcular nada: REVIEW del filtro y cola Bwin guardada por bwin-list."""
+    out = {"review_fixtures": 0, "bwin_pending": 0}
+    with contextlib.suppress(OSError, ValueError):
+        major = json.loads((run / "fixtures_major.json").read_text(encoding="utf-8"))
+        out["review_fixtures"] = len(major.get("review") or [])
+    with contextlib.suppress(OSError, ValueError):
+        queue = json.loads((run / "prospective_trial/bwin/pending_manual_bwin_queue.json").read_text(encoding="utf-8"))
+        out["bwin_pending"] = _bwin_pending(queue.get("counts") or {})
+    return out
+
+
+def _bwin_pending(counts: dict[str, Any]) -> int:
+    return int(counts.get("pending_manual") or 0) + int(counts.get("incomplete_search") or 0) + int(counts.get("conflict") or 0)
+
+
+def _default_next_action(command, status, counts, paths, data) -> dict[str, Any] | None:
+    if command == "status" and isinstance(data, dict):
+        nxt = data.get("next_suggested_command")
+        return {"command": nxt, "hint": "Siguiente etapa sugerida por `status`."} if nxt else None
+    hints = {
+        "phase1-list": ("batch-list --eval-dir RUN --json", "Elige una hora y lanza hour-batch-prepare --hour HH:00."),
+        "hour-batch-prepare": ("llm-export --eval-dir RUN --hour HH:00 --stage preseleccion",
+                               "Pasa el encargo de preselección al LLM y guarda prefinalistas.json con llm-import."),
+        "hour-batch-research": ("hour-batch-refresh --eval-dir RUN --hour HH:00 --shortlist PREFINALISTAS",
+                                "Pega los informes de Gemini en research/responses (llm-import --stage research) y cierra."),
+        "hour-batch-refresh": ("llm-export --eval-dir RUN --hour HH:00 --fixture-id FID --stage cierre",
+                               "Pasa el encargo de cierre al LLM y valida su respuesta con llm-import."),
+        "day-run": ("batch-list --eval-dir RUN --json", "Elige lote y lanza hour-batch-prepare."),
+    }
+    if command in hints:
+        cmd, hint = hints[command]
+        return {"command": cmd, "hint": hint}
+    return None
+
+
+# ─────────────────────────────── utilidades comunes ───────────────────────────────
+
+def _now(steps, args) -> datetime:
+    return steps._now_utc(getattr(args, "asof", None))
+
+
+def _rel_counts(recon: dict[str, Any]) -> dict[str, int]:
+    return {k: int(v) for k, v in (recon.get("counts") or {}).items()}
+
+
+def _human(lines: list[str]) -> None:
+    for line in lines:
+        print(line)
+
+
+# ─────────────────────────────── day-run ───────────────────────────────
+
+STAGES = ("discover", "filter", "bwin-scan", "stats-fetch", "patterns")
+
+
+def _day_run_dir(steps, args, now: datetime) -> tuple[Path, Path, datetime, datetime, bool]:
+    """Carpeta de la corrida del día: --eval-dir, o la primera corrida de fase 1 de esa fecha, o una nueva."""
+    root, default_dir, begin, end = steps._resolve_eval_dir(args, now)
+    if args.eval_dir:
+        return root, args.eval_dir.expanduser().resolve(), begin, end, not args.eval_dir.exists()
+    try:
+        return root, steps._first_phase1_run(root, begin.date(), now), begin, end, False
+    except steps.StepError:
+        stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
+        return root, default_dir.with_name(f"{default_dir.name}_fase1_{stamp}"), begin, end, True
+
+
+def cmd_day_run(args: argparse.Namespace, steps) -> int:
+    """Fase 1 idempotente y con paradas manuales explícitas (NEEDS_MANUAL, exit 2 en --json)."""
+    now = _now(steps, args)
+    root, run, begin, end = None, None, None, None
+    args.date = args.date or now.astimezone(steps.trial.TZ).date().isoformat()
+    root, run, begin, end, created = _day_run_dir(steps, args, now)
+    run.mkdir(parents=True, exist_ok=True)
+    meta = run / "phase1_run.json"
+    if not meta.is_file():  # así `phase1-list --first-run` y el propio day-run la reencuentran
+        steps._atomic_json(meta, {
+            "started_at_utc": now.isoformat(), "window_date_madrid": args.date, "created_by": "day-run",
+            "window": {"start_madrid": begin.isoformat(), "end_madrid": end.isoformat()},
+        })
+    print(f"[day-run] corrida: {run}" + (" (nueva)" if created else " (reutilizada)"), flush=True)
+
+    common = ["--root", str(root), "--eval-dir", str(run), "--date", args.date,
+              "--start", begin.strftime("%H:%M"), "--end", end.strftime("%H:%M")]
+    parser = steps.build_parser()
+    stages: list[dict[str, Any]] = []
+
+    def run_stage(name: str, *options: str) -> None:
+        print(f"[day-run] ▸ {name}", flush=True)
+        stage_args = parser.parse_args([name, *common, *options])
+        stage_args.command = name
+        if stage_args.func(stage_args):
+            raise steps.StepError(f"DAY_RUN_STAGE_FAILED: {name}")
+        stages.append({"stage": name, "action": "RAN"})
+
+    def skip(name: str, why: str) -> None:
+        print(f"[day-run] = {name}: ya hecho ({why})", flush=True)
+        stages.append({"stage": name, "action": "SKIPPED", "reason": why})
+
+    def stop(reason: str, hint: str, command: str, extra: dict[str, Any] | None = None) -> int:
+        stage = reason.split(":")[-1] if ":" in reason else None
+        stages.append({"stage": stage, "action": "BLOCKED", "reason": reason})
+        print(f"[day-run] ⏸ {reason}\n   {hint}\n   → {command}", flush=True)
+        record("day-run", NEEDS_MANUAL, reason, {}, {"eval_dir": run},
+               next_action={"command": command, "hint": hint},
+               data={"eval_dir": str(run), "stages": stages, **(extra or {})})
+        return 0  # sin --json el humano ya lo ha leído; con --json NEEDS_MANUAL → exit 2
+
+    again = (f"day-run --eval-dir {run} --date {args.date} --start {begin:%H:%M} --end {end:%H:%M}")
+    confirm_hint = "Esta etapa usa red (API-Football o Bwin). Repite con --confirm-external cuando quieras lanzarla."
+
+    # 1) discover — reutiliza fixtures.json si existe (cmd_discover ya lo hace sin red).
+    if (run / "fixtures.json").is_file():
+        skip("discover", "fixtures.json presente")
+    elif not args.confirm_external:
+        return stop("CONFIRM_EXTERNAL_REQUIRED:discover", confirm_hint, again + " --confirm-external")
+    else:
+        run_stage("discover")
+
+    # 2) filter — sin red; se repite si cambió fixtures.json o el registro de competiciones.
+    major = run / "fixtures_major.json"
+    registry = root / "config/competition_registry.json"
+    stale = (not major.is_file() or (run / "fixtures.json").stat().st_mtime > major.stat().st_mtime
+             or (registry.is_file() and registry.stat().st_mtime > major.stat().st_mtime))
+    if stale:
+        run_stage("filter", "--policy", args.policy)
+    else:
+        skip("filter", "fixtures_major.json al día")
+    _, major_doc = steps._load_major_doc(run)
+    review = major_doc.get("review") or []
+    if review and not args.allow_review:
+        import phase1_review as pr
+
+        groups = [{k: g[k] for k in ("league_id", "country", "league", "reason")} | {"fixtures": len(g["fixtures"])}
+                  for g in pr.filter_review_groups(major_doc)]
+        report = steps._write_review_report(run, "filter", now)
+        return stop(
+            "REVIEW_COMPETITIONS_PENDING:filter",
+            f"{len(review)} partidos en {len(groups)} competiciones en REVIEW. Clasifícalas con "
+            f"`registry-add --league-id N --tier 1|2|cup --evidence \"…\"` o sigue sin ellas con --allow-review. "
+            f"Informe: {report}",
+            again + " --allow-review" + (" --confirm-external" if args.confirm_external else ""),
+            {"review_competitions": groups, "review_report": str(report)},
+        )
+
+    # 3) bwin-scan — red (navegador). Se salta si ya hay reconciliación guardada.
+    if (run / "prospective_trial/bwin/bwin_scan_reconciliation.json").is_file():
+        skip("bwin-scan", "reconciliación Bwin presente")
+    elif not major_doc.get("fixtures"):
+        skip("bwin-scan", "no hay partidos elegibles")
+    elif not args.confirm_external:
+        return stop("CONFIRM_EXTERNAL_REQUIRED:bwin-scan", confirm_hint, again + " --confirm-external")
+    else:
+        run_stage("bwin-scan", "--confirm-external")
+    run_stage("bwin-list", "--include-verified")
+    recon = steps._bwin_reconcile_records(run, major_doc, steps._now_utc(getattr(args, "asof", None)))
+    pending = recon["pending_manual"] + recon["incomplete_search"] + recon["conflicts"]
+    if pending and not args.allow_bwin_pending:
+        queue = [{k: r.get(k) for k in ("fixture_id", "kickoff_madrid", "country", "league", "home", "away",
+                                        "bwin_state", "reason")} for r in pending]
+        return stop(
+            "BWIN_QUEUE_PENDING:bwin-list",
+            f"{len(pending)} partidos sin vínculo Bwin verificado. Vincúlalos con `bwin-bind` + "
+            "`bwin-verify --confirm-external`, o sigue sin ellos con --allow-bwin-pending.",
+            again + " --allow-bwin-pending" + (" --confirm-external" if args.confirm_external else ""),
+            {"bwin_queue": queue, "bwin_counts": _rel_counts(recon)},
+        )
+
+    # 4) stats-fetch — red. Se salta si todos los verificados con margen ya tienen histórico.
+    pre_path = run / "prospective_trial/enriched/preselection.json"
+    verified = {int(r["fixture_id"]) for r in steps._bwin_reconcile_records(
+        run, major_doc, steps._now_utc(getattr(args, "asof", None)),
+        min_lead_minutes=steps.STATS_MIN_LEAD_MINUTES)["verified"]}
+    no_history_reason = None
+    if not verified:
+        no_history_reason = "No había partidos verificados con margen para recoger histórico y generar el ranking."
+        skip("stats-fetch", "sin partidos verificados con margen")
+    else:
+        have = set()
+        if pre_path.is_file():
+            have = {int(m["fixture_id"]) for m in steps._read_json(pre_path).get("matches") or [] if m.get("fixture_id")}
+        missing = sorted(verified - have)
+        if not missing:
+            skip("stats-fetch", "histórico completo para los verificados")
+        elif not args.confirm_external:
+            return stop("CONFIRM_EXTERNAL_REQUIRED:stats-fetch", confirm_hint + f" Faltan {len(missing)} partidos.",
+                        again + " --confirm-external" + (" --allow-bwin-pending" if args.allow_bwin_pending else ""),
+                        {"missing_history": missing})
+        else:
+            run_stage("stats-fetch")
+
+    # 5) patterns — sin red; se repite si el ranking no corresponde al histórico actual.
+    if no_history_reason is None:
+        rank_path = run / "prospective_trial/tactical/tactical_signal_engine.json"
+        rank_ok = rank_path.is_file() and pre_path.is_file() and (
+            (steps._read_json(rank_path).get("sources") or {}).get("preselection_sha256") == steps._sha256_file(pre_path))
+        if rank_ok:
+            skip("patterns", "ranking al día con el histórico")
+        else:
+            run_stage("patterns")
+
+    report = steps._write_phase1_list(run, now_utc=steps._now_utc(getattr(args, "asof", None)),
+                                      min_lead=args.min_lead, filename="ranking_fase1.md",
+                                      no_history_reason=no_history_reason)
+    print(f"[day-run] ✓ fase 1 completa. Ranking: {report}", flush=True)
+    record("day-run", "COMPLETED", "PHASE1_READY", _rel_counts(recon),
+           {"eval_dir": run, "ranking_md": report},
+           next_action={"command": f"batch-list --eval-dir {run} --json",
+                        "hint": "Elige un lote por hora y lanza hour-batch-prepare --hour HH:00."},
+           data={"eval_dir": str(run), "stages": stages})
+    return 0
+
+
+# ─────────────────────────────── batch-list ───────────────────────────────
+
+def _latest_packet(folder: Path) -> tuple[Path | None, dict[str, Any]]:
+    best: tuple[str, Path, dict[str, Any]] | None = None
+    for lote in (folder / "packets").glob("*/lote.json") if folder.is_dir() else []:
+        try:
+            doc = json.loads(lote.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        key = str(doc.get("created_at_utc") or "")
+        if best is None or key > best[0]:
+            best = (key, lote.parent, doc)
+    return (best[1], best[2]) if best else (None, {})
+
+
+def _latest_refresh(packet: Path, fixture_id: int | None = None, refresh_id: str | None = None) -> Path | None:
+    root = packet / "refresh"
+    if not root.is_dir():
+        return None
+    if refresh_id:
+        return root / refresh_id if (root / refresh_id).is_dir() else None
+    for folder in sorted((d for d in root.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True):
+        if fixture_id is None and (folder / "cierre.json").is_file():
+            return folder
+        if fixture_id is not None and (folder / str(fixture_id) / "revision_final_codex_argon.md").is_file():
+            return folder
+    return None
+
+
+def _prefinalist_ids(packet: Path) -> list[int]:
+    """fixture_id de los prefinalistas elegidos (únicos, en orden); [] si aún no hay prefinalistas.json válido."""
+    try:
+        doc = json.loads((packet / "prefinalistas.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    ids: list[int] = []
+    for c in (doc.get("candidates") or []) if isinstance(doc, dict) else []:
+        try:
+            fid = int(c.get("fixture_id"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if fid not in ids:
+            ids.append(fid)
+    return ids
+
+
+def _batch_state(folder: Path) -> dict[str, Any]:
+    packet, lote = _latest_packet(folder)
+    info: dict[str, Any] = {"state": "SIN_PREPARAR", "packet_dir": None, "prefinalistas": False,
+                            "research_requests": 0, "research_responses": 0, "refresh_dir": None,
+                            "cierres_llm": 0, "cierres_total": 0}
+    if packet is None:
+        return info
+    info.update(state="PREPARADO", packet_dir=str(packet), packet_fixtures=len(lote.get("fixtures") or []),
+                prefinalistas=(packet / "prefinalistas.json").is_file(),
+                teams={str(f.get("fixture_id")): {"home": f.get("home"), "away": f.get("away")}
+                       for f in (lote.get("fixtures") or []) if f.get("fixture_id") is not None})
+    info["prefinalist_ids"] = _prefinalist_ids(packet)
+    info["research_requests"] = len(list(packet.glob("events/*/research/requests/encargo_*.md")))
+    info["research_responses"] = len(list(packet.glob("events/*/research/responses/*.md")))
+    if info["research_requests"]:
+        info["state"] = "RESEARCH"
+    refresh = _latest_refresh(packet)
+    if refresh is not None:
+        fixtures = [d for d in refresh.iterdir() if d.is_dir() and (d / "revision_final_codex_argon.md").is_file()]
+        info.update(state="CIERRE", refresh_dir=str(refresh), cierres_total=len(fixtures),
+                    cierres_llm=sum((d / "resultado_cierre_llm.md").is_file() for d in fixtures))
+    return info
+
+
+def list_batches(steps, run: Path, now: datetime) -> list[dict[str, Any]]:
+    from prematch_hour_batch import _batch_end, _kickoff, _window_bounds
+
+    begin, end = _window_bounds(run, steps)
+    _, major = steps._load_major_doc(run)
+    rows = steps._bwin_reconcile_records(run, major, now, min_lead_minutes=0)["all"]
+    timed = [(r, _kickoff(steps, r).astimezone(steps.trial.TZ)) for r in rows
+             if r.get("kickoff_utc") or r.get("kickoff_madrid")]
+    slot = begin.replace(minute=0, second=0, microsecond=0)
+    batches = []
+    while slot < end:
+        batch_end = _batch_end(run, steps, slot)
+        inside = [(r, k) for r, k in timed if slot <= k < batch_end]
+        folder = run / "hour_batches" / slot.strftime("%Y-%m-%d_%H%M")
+        if inside or folder.is_dir():
+            verified = [r for r, _ in inside if r["identity_state"] == "VERIFIED"]
+            first = min((k for _, k in inside), default=None)
+            batches.append({
+                "hour": slot.strftime("%H:%M"),
+                "date": slot.date().isoformat(),
+                "from_madrid": slot.isoformat(),
+                "to_madrid": batch_end.isoformat(),
+                "fixtures": len(inside),
+                "verified": len(verified),
+                "starts_this_hour": sum(1 for _, k in inside if k.hour == slot.hour and k.date() == slot.date()),
+                "first_kickoff_madrid": first.isoformat() if first else None,
+                "lead_minutes_first": round((first - now).total_seconds() / 60, 1) if first else None,
+                "past": batch_end <= now,
+                "folder": str(folder),
+                "fixture_ids": [r["fixture_id"] for r, _ in sorted(inside, key=lambda x: x[1])],
+                **_batch_state(folder),
+            })
+        slot += timedelta(hours=1)
+    return batches
+
+
+def cmd_batch_list(args: argparse.Namespace, steps) -> int:
+    now = _now(steps, args)
+    run = args.eval_dir.expanduser().resolve()
+    batches = list_batches(steps, run, now)
+    _human([f"Lotes de {run}", "", "| Hora | Tramo | Partidos | Verificados | Estado |", "|---|---|---:|---:|---|"])
+    for b in batches:
+        tramo = f"{b['from_madrid'][11:16]}–{b['to_madrid'][11:16]}"
+        _human([f"| {b['date']} {b['hour']} | {tramo} | {b['fixtures']} | {b['verified']} | {b['state']}"
+                + (" (pasado)" if b["past"] else "") + " |"])
+    open_ = [b for b in batches if not b["past"] and b["verified"]]
+    record("batch-list", "COMPLETED", "BATCHES_LISTED",
+           {"batches": len(batches), "open_with_verified": len(open_)}, {"eval_dir": run},
+           next_action=({"command": f"hour-batch-prepare --eval-dir {run} --hour {open_[0]['hour']} --confirm-external",
+                         "hint": "Primer lote abierto con partidos verificados."} if open_ else None),
+           data={"eval_dir": str(run), "batches": batches})
+    return 0
+
+
+# ─────────────────────────────── picks-list ───────────────────────────────
+
+def cmd_picks_list(args: argparse.Namespace, steps) -> int:
+    """Picks del ledger por partido: prefinalistas, decisión final, respaldo, secundarios, pivotes."""
+    from bet_engine.ledger import picks_view
+    from bet_engine.ledger.store import default_db_path
+
+    db = args.db or default_db_path(args.root)
+    if args.all_dates:
+        date_from = date_to = None
+    else:
+        date_from, date_to = picks_view.date_window(args.date, args.days)
+    doc = picks_view.list_picks(db, date_from=date_from, date_to=date_to, packet_id=args.packet,
+                                fixture_id=args.fixture_id)
+    rango = "todas las fechas" if args.all_dates else f"{date_from} → {date_to}"
+    _human([f"Picks del ledger ({rango}) · {db}", ""])
+    for m in doc["matches"]:
+        _human([f"## {m.get('match') or m['fixture_id']} · {m.get('kickoff_madrid') or m.get('kickoff_utc')} · "
+                f"decisión {m.get('decision_final') or '—'}"])
+        for p in m["picks"]:
+            if not p["vigente"] and not args.history:
+                continue
+            odd = f" @ {p['cuota']:g}" if p.get("cuota") else ""
+            sel = p.get("seleccion") or p.get("selection_id") or "—"
+            head = f"{p['mercado']} → " if p.get("mercado") else ""
+            _human([f"- [{p['tipo_label']}{'' if p['vigente'] else ' · histórico'}] {head}{sel}{odd} · {p['estado']}"])
+        _human([""])
+    record("picks-list", "COMPLETED", "PICKS_LISTED",
+           {"matches": len(doc["matches"]), **doc["counts"]}, {"db": db},
+           data={"date_from": str(date_from) if date_from else None, "date_to": str(date_to) if date_to else None,
+                 **doc})
+    return 0
+
+
+# ─────────────────────────────── results-settle ───────────────────────────────
+
+def _ledger_cli(root: Path):
+    """`tools/ledger_cli.py` como módulo (la carpeta `tools` no es un paquete)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("_ledger_cli_console", Path(root) / "tools" / "ledger_cli.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fetch_scores_for_picks(args: argparse.Namespace, db: Path) -> dict[str, Any]:
+    """Marcadores solo de los partidos con picks de `--date/--days` que ya deberían haber terminado
+    (inicio + 2 h) y aún no tienen marcador guardado: una llamada cubre 20 partidos."""
+    from bet_engine.acquisition.deep_api import api_client
+    from bet_engine.ledger import paper_settlement, picks_view
+
+    outputs = Path(args.root) / "outputs"
+    date_from, date_to = picks_view.date_window(args.date, args.days)
+    doc = picks_view.list_picks(db, date_from=date_from, date_to=date_to, outputs_root=outputs)
+    limit = datetime.now(timezone.utc) - timedelta(hours=2)
+    ids = []
+    for m in doc["matches"]:
+        kickoff = picks_view._parse_dt(m.get("kickoff_utc") or m.get("kickoff_madrid"))
+        if m.get("marcador") is None and kickoff is not None and kickoff <= limit:
+            ids.append(m["fixture_id"])
+    if not ids:
+        return {"requested": 0, "written": 0, "fixtures": []}
+    with api_client(Path(args.root), confirm_external=True, max_calls=args.max_api_calls) as client:
+        res = paper_settlement.fetch_final_scores(client, sorted(ids), outputs_root=outputs)
+    return {**res, "fixtures": sorted(ids)}
+
+
+def cmd_results_settle(args: argparse.Namespace, steps) -> int:
+    """Marcadores finales y liquidación de lo ya jugado: `settle-paper [--fetch-scores]` con contrato JSON.
+    Sin `--confirm-external` solo liquida con los marcadores que ya están en disco (sin red)."""
+    from bet_engine.ledger.store import default_db_path
+
+    cli = _ledger_cli(args.root)
+    db = args.db or default_db_path(args.root)
+    fetched: dict[str, Any] | None = None
+    if args.confirm_external and args.date:
+        fetched = _fetch_scores_for_picks(args, db)
+    elif args.confirm_external:
+        fetched = cli.fetch_scores(db, max_api_calls=args.max_api_calls)
+        _human([f"Marcadores pedidos a API-Football: {fetched.get('requested', 0)} · nuevos {fetched.get('written', 0)}"
+                + (f" · sin terminar {fetched['not_finished']}" if fetched.get("not_finished") else "")])
+        for err in fetched.get("errors") or []:
+            _human([f"AVISO {err}"])
+    settled = cli.settle_paper(db)
+    piv = settled.get("pivots") or {}
+    _human([f"Liquidadas {settled.get('settled', 0)} selecciones (nulas {settled.get('void', 0)}) y "
+            f"{piv.get('settled', 0)} pivotes · sin marcador {settled.get('sin_marcador', 0)}"])
+    counts = {"scores_requested": (fetched or {}).get("requested", 0), "scores_new": (fetched or {}).get("written", 0),
+              "settled": settled.get("settled", 0), "void": settled.get("void", 0),
+              "resettled": settled.get("resettled", 0), "pivots_settled": piv.get("settled", 0),
+              "sin_marcador": settled.get("sin_marcador", 0)}
+    errors = (fetched or {}).get("errors") or []
+    record("results-settle", "COMPLETED", "RESULTS_SETTLED" if args.confirm_external else "SETTLED_LOCAL_ONLY",
+           counts, {"db": db},
+           next_action=None if args.confirm_external else {
+               "command": "results-settle --confirm-external",
+               "hint": "Sin --confirm-external no se piden marcadores nuevos a API-Football."},
+           data={"fetch": fetched, "settle": settled, "errors": errors})
+    return 0
+
+
+# ─────────────────────────────── llm-export / llm-import ───────────────────────────────
+
+def _scope_args(args: argparse.Namespace) -> argparse.Namespace:
+    """Namespace compatible con prematch_hour_batch._scope (mismos defaults que los hour-batch-*)."""
+    for name in ("start", "end", "window", "asof"):
+        if not hasattr(args, name):
+            setattr(args, name, None)
+    return args
+
+
+def resolve_llm_target(steps, args: argparse.Namespace) -> dict[str, Any]:
+    """Rutas del encargo y de la respuesta esperada según la etapa (preseleccion, research o cierre)."""
+    from prematch_hour_batch import _scope
+
+    _, run, slot, folder = _scope(_scope_args(args), steps, _now(steps, args))
+    packet, _ = _latest_packet(folder)
+    if packet is None:
+        raise steps.StepError(f"BATCH_NOT_PREPARED: lanza antes hour-batch-prepare --hour {slot:%H:%M}")
+    stage = args.stage
+    fid = args.fixture_id
+    if stage == "auto":
+        if fid is None:
+            stage = "preseleccion"
+        elif _latest_refresh(packet, fid, getattr(args, "refresh_id", None)) is not None:
+            stage = "cierre"
+        else:
+            stage = "research"
+    target: dict[str, Any] = {"stage": stage, "eval_dir": str(run), "batch_dir": str(folder),
+                              "packet_dir": str(packet), "fixture_id": fid}
+    if stage == "preseleccion":
+        target.update(prompt=packet / "encargo_analista_codex_argon.md",
+                      instruction_file=packet / "instruccion_analista_cuotas.txt",
+                      response=packet / "prefinalistas.json")
+    elif stage == "cierre":
+        if fid is None:
+            raise steps.StepError("LLM_CIERRE_REQUIRES_FIXTURE_ID")
+        refresh = _latest_refresh(packet, fid, getattr(args, "refresh_id", None))
+        if refresh is None:
+            raise steps.StepError(f"NO_REFRESH_FOR_FIXTURE:{fid} (lanza hour-batch-refresh)")
+        event = refresh / str(fid)
+        target.update(refresh_dir=refresh, cierre_json=refresh / "cierre.json",
+                      prompt=event / "revision_final_codex_argon.md",
+                      instruction_file=event / f"instruccion_cierre_llm_{fid}.txt",
+                      response=event / "resultado_cierre_llm.md")
+    elif stage == "research":
+        if fid is None:
+            raise steps.StepError("LLM_RESEARCH_REQUIRES_FIXTURE_ID")
+        requests = sorted((packet / "events" / str(fid) / "research" / "requests").glob("encargo_*.md"))
+        if not requests:
+            raise steps.StepError(f"NO_RESEARCH_REQUEST_FOR_FIXTURE:{fid} (lanza hour-batch-research)")
+        prompt = requests[-1]
+        m = re.match(r"encargo_([a-z]+)_(.+)_([a-z]+)\.md$", prompt.name)
+        if not m:
+            raise steps.StepError(f"RESEARCH_REQUEST_NAME_UNEXPECTED:{prompt.name}")
+        provider, eid, mode = m.groups()
+        target.update(prompt=prompt, instruction_file=None,
+                      attachments=[str(p) for p in prompt.parent.glob(f"insumos_{provider}_{eid}_{mode}.*")],
+                      response=prompt.parent.parent / "responses" / f"{provider}_{eid}_{mode}.md")
+    else:
+        raise steps.StepError(f"LLM_STAGE_UNKNOWN:{stage}")
+    if not Path(target["prompt"]).is_file():
+        raise steps.StepError(f"LLM_PROMPT_NOT_FOUND:{target['prompt']}")
+    return target
+
+
+def cmd_llm_export(args: argparse.Namespace, steps) -> int:
+    target = resolve_llm_target(steps, args)
+    prompt = Path(target["prompt"])
+    instruction = None
+    if target.get("instruction_file") and Path(target["instruction_file"]).is_file():
+        instruction = Path(target["instruction_file"]).read_text(encoding="utf-8").strip()
+    content = prompt.read_text(encoding="utf-8") if args.content else None
+    paths = {k: target[k] for k in ("prompt", "instruction_file", "response", "cierre_json", "refresh_dir")
+             if target.get(k)}
+    if args.content:
+        print(content)  # sin --json: listo para `| pbcopy`
+    else:
+        _human([f"Etapa: {target['stage']}", f"Encargo: {prompt}",
+                *( [f"Instrucción para el agente:\n{instruction}"] if instruction else []),
+                f"Guarda la respuesta en: {target['response']}"])
+    record("llm-export", "COMPLETED", f"LLM_{target['stage'].upper()}_READY", {}, paths,
+           next_action={"command": f"llm-import --eval-dir {target['eval_dir']} --hour {args.hour:%H:%M} "
+                                   f"--stage {target['stage']}"
+                                   + (f" --fixture-id {target['fixture_id']}" if target['fixture_id'] else "")
+                                   + " --file RESPUESTA",
+                        "hint": "Pega la respuesta del LLM en un archivo y súbela con llm-import."},
+           data={"stage": target["stage"], "fixture_id": target["fixture_id"], "instruction": instruction,
+                 "content": content, "attachments": target.get("attachments") or [],
+                 "response_exists": Path(target["response"]).is_file()})
+    return 0
+
+
+_HEADER_LINE = re.compile(r"^[a-z_]+:\s*\S.*$")
+
+
+def _leading_header(text: str) -> str:
+    """Bloque inicial de líneas `clave: valor` (cabecera del encargo) hasta la primera línea que no lo es."""
+    lines: list[str] = []
+    for line in text.lstrip("\ufeff").splitlines():
+        if _HEADER_LINE.match(line):
+            lines.append(line)
+        elif not lines and not line.strip():
+            continue
+        else:
+            break
+    return "\n".join(lines) if any(l.startswith("fixture_id:") for l in lines) else ""
+
+
+def _has_research_header(path: Path) -> bool:
+    return bool(_leading_header(path.read_text(encoding="utf-8-sig")))
+
+
+def _research_header(dest: Path) -> str:
+    """Cabecera de la respuesta esperada: la del archivo actual o, si ya se perdió, la de su copia .bak más reciente."""
+    candidates = [dest, *sorted(dest.parent.glob(dest.name + ".*.bak"), reverse=True)]
+    for c in candidates:
+        if c.is_file():
+            header = _leading_header(c.read_text(encoding="utf-8-sig"))
+            if header:
+                return header
+    return ""
+
+
+def _install_file(source: Path, dest: Path, now: datetime) -> Path | None:
+    """Copia `source` a `dest`; si ya había otra respuesta distinta la conserva como copia `.bak`."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if dest.is_file():
+        if dest.read_bytes() == source.read_bytes():
+            return None
+        backup = dest.with_name(f"{dest.name}.{now:%Y%m%dT%H%M%SZ}.bak")
+        shutil.copy2(dest, backup)
+    if source.resolve() != dest.resolve():
+        shutil.copyfile(source, dest)
+    return backup
+
+
+def cmd_llm_import(args: argparse.Namespace, steps) -> int:
+    source = args.file.expanduser().resolve()
+    if not source.is_file():
+        raise steps.StepError(f"LLM_IMPORT_FILE_NOT_FOUND:{source}")
+    target = resolve_llm_target(steps, args)
+    stage = target["stage"]
+    dest = Path(target["response"])
+    now = _now(steps, args)
+    paths: dict[str, Any] = {"response": dest}
+
+    if stage == "preseleccion":
+        try:
+            doc = json.loads(source.read_text(encoding="utf-8-sig"))
+        except ValueError as exc:
+            print(f"INVALIDO_FORMATO prefinalistas no es JSON válido: {exc}")
+            record("llm-import", NEEDS_MANUAL, "INVALIDO_FORMATO", {}, {"file": source},
+                   next_action={"command": "llm-import … --file RESPUESTA_CORREGIDA",
+                                "hint": "La respuesta debe ser el JSON de prefinalistas."},
+                   data={"stage": stage, "validation": str(exc)})
+            return 0
+        if not isinstance(doc, dict) or not isinstance(doc.get("candidates"), list):
+            print("INVALIDO_FORMATO prefinalistas sin lista `candidates`")
+            record("llm-import", NEEDS_MANUAL, "INVALIDO_FORMATO", {}, {"file": source},
+                   next_action={"command": "llm-import … --file RESPUESTA_CORREGIDA",
+                                "hint": "El JSON de prefinalistas necesita la clave `candidates` (lista)."},
+                   data={"stage": stage, "validation": "MISSING_CANDIDATES_LIST"})
+            return 0
+        backup = _install_file(source, dest, now)
+        print(f"[llm-import] prefinalistas guardados en {dest} ({len(doc['candidates'])} candidatos)")
+        record("llm-import", "COMPLETED", "PREFINALISTAS_IMPORTED", {"candidates": len(doc["candidates"])},
+               {**paths, "backup": backup},
+               next_action={"command": f"hour-batch-research --eval-dir {target['eval_dir']} --hour {args.hour:%H:%M} "
+                                       f"--shortlist {dest}",
+                            "hint": "Prepara la investigación o pasa directamente a hour-batch-schedule/refresh."},
+               data={"stage": stage})
+        return 0
+
+    if stage == "research":
+        header = _research_header(dest)
+        if header and not _has_research_header(source):
+            # El informe pegado no trae la cabecera del encargo: se antepone la del archivo que sustituye.
+            merged = source.with_name(source.name + ".merged")
+            merged.write_text(header + "\n\n" + source.read_text(encoding="utf-8").lstrip("\n"), encoding="utf-8")
+            try:
+                backup = _install_file(merged, dest, now)
+            finally:
+                merged.unlink(missing_ok=True)
+        else:
+            backup = _install_file(source, dest, now)
+        print(f"[llm-import] informe de research guardado en {dest}")
+        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, {**paths, "backup": backup},
+               data={"stage": stage})
+        return 0
+
+    # cierre: copiar y validar con la comprobación existente (check-cierre-decision).
+    backup = _install_file(source, dest, now)
+    check_argv = ["check-cierre-decision", "--response", str(dest), "--fixture-id", str(args.fixture_id)]
+    if getattr(args, "db", None):
+        check_argv += ["--db", str(args.db)]
+    cierre_json = target.get("cierre_json")
+    if cierre_json and Path(cierre_json).is_file():
+        check_argv += ["--cierre-json", str(cierre_json)]
+        paths["cierre_json"] = cierre_json
+    check_args = steps.build_parser().parse_args(check_argv)
+    check_args.command = "check-cierre-decision"
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        rc = int(check_args.func(check_args) or 0)
+    verdict = buffer.getvalue().strip()
+    print(verdict)
+    if backup:
+        paths["backup"] = backup
+    if rc != 0:
+        record("llm-import", NEEDS_MANUAL, verdict.split(" ")[0] if verdict else "INVALIDO_FORMATO", {}, paths,
+               next_action={"command": "llm-import … --file RESPUESTA_CORREGIDA",
+                            "hint": "La respuesta se guardó pero no valida: corrige el bloque JSON final y vuelve a importarla."},
+               data={"stage": stage, "check_exit_code": rc, "check_output": verdict})
+        return 0
+    m = re.search(r"decision=(\S+)", verdict)
+    record("llm-import", "COMPLETED", "CIERRE_VALIDADO", {}, paths,
+           data={"stage": stage, "check_exit_code": rc, "check_output": verdict,
+                 "decision": m.group(1) if m else None})
+    return 0
+
+
+# ─────────────────────────────── parsers ───────────────────────────────
+
+def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
+    """Registra los subcomandos de la consola en el parser de prematch_steps."""
+    import discover_fixtures as df
+    import filter_major_leagues as fml
+
+    root_default = Path(steps.__file__).resolve().parent
+
+    p_day = sub.add_parser("day-run", parents=[common],
+                           help="Fase 1 idempotente: discover → filter → bwin-scan → stats-fetch → patterns")
+    p_day.add_argument("--confirm-external", action="store_true", help="Autorizar API-Football y Bwin")
+    p_day.add_argument("--policy", choices=fml.VALID_POLICIES, default=steps.DEFAULT_POLICY)
+    p_day.add_argument("--allow-review", action="store_true",
+                       help="Seguir aunque haya competiciones en REVIEW (quedan fuera)")
+    p_day.add_argument("--allow-bwin-pending", action="store_true",
+                       help="Seguir aunque haya partidos sin vínculo Bwin (quedan fuera)")
+    p_day.add_argument("--min-lead", type=int, default=steps.PHASE1_INITIAL_LEAD_MINUTES,
+                       help="Margen del listado final ranking_fase1.md (45 por defecto)")
+    p_day.set_defaults(func=lambda a: cmd_day_run(a, steps))
+
+    p_bl = sub.add_parser("batch-list", help="Lotes por hora de una corrida y su estado (sin red)")
+    p_bl.add_argument("--root", type=Path, default=root_default)
+    p_bl.add_argument("--eval-dir", required=True, type=Path)
+    p_bl.add_argument("--asof", help="Hora de referencia ISO-8601 con offset (pruebas/replay)")
+    p_bl.set_defaults(func=lambda a: cmd_batch_list(a, steps), start=None, end=None, window=None, date=None)
+
+    p_pk = sub.add_parser("picks-list", help="Picks del ledger por partido y tipo (solo lectura)")
+    p_pk.add_argument("--root", type=Path, default=root_default)
+    p_pk.add_argument("--db", type=Path, default=None, help="Ledger (por defecto outputs/ledger/ledger.sqlite)")
+    p_pk.add_argument("--date", help="Último día Madrid YYYY-MM-DD (por defecto hoy)")
+    p_pk.add_argument("--days", type=int, default=1, help="Días hacia atrás contando --date (1 = solo ese día)")
+    p_pk.add_argument("--all-dates", action="store_true", help="Sin filtro de fecha")
+    p_pk.add_argument("--packet", help="Solo un lote (packet_id)")
+    p_pk.add_argument("--fixture-id", type=int)
+    p_pk.add_argument("--history", action="store_true", help="Mostrar también cierres anteriores en la salida humana")
+    p_pk.set_defaults(func=lambda a: cmd_picks_list(a, steps), start=None, end=None, window=None)
+
+    p_rs = sub.add_parser("results-settle",
+                          help="Marcadores finales (API-Football con --confirm-external) y liquidación del ledger")
+    p_rs.add_argument("--root", type=Path, default=root_default)
+    p_rs.add_argument("--db", type=Path, default=None, help="Ledger (por defecto outputs/ledger/ledger.sqlite)")
+    p_rs.add_argument("--confirm-external", action="store_true", help="Autorizar la consulta a API-Football")
+    p_rs.add_argument("--max-api-calls", type=int, default=10, help="Tope de llamadas (20 partidos por llamada)")
+    p_rs.add_argument("--date", help="Pedir solo los marcadores de los partidos con picks hasta este día Madrid")
+    p_rs.add_argument("--days", type=int, default=1, help="Días hacia atrás contando --date (con --date)")
+    p_rs.set_defaults(func=lambda a: cmd_results_settle(a, steps), start=None, end=None, window=None)
+
+    for name, helptext in (("llm-export", "Encargo del LLM listo para copiar (preselección, research o cierre)"),
+                           ("llm-import", "Guardar la respuesta del LLM en su ruta y validarla")):
+        p = sub.add_parser(name, help=helptext)
+        p.add_argument("--root", type=Path, default=root_default)
+        p.add_argument("--eval-dir", required=True, type=Path)
+        p.add_argument("--hour", required=True, type=df.parse_hour, help="Hora del lote, HH:00 Madrid")
+        p.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+        p.add_argument("--fixture-id", type=int, help="Fixture (obligatorio en research y cierre)")
+        p.add_argument("--stage", choices=("auto", "preseleccion", "research", "cierre"), default="auto")
+        p.add_argument("--refresh-id", help="Carpeta de refresh concreta (por defecto la más reciente)")
+        p.add_argument("--asof", help="Hora de referencia ISO-8601 con offset (pruebas/replay)")
+        if name == "llm-export":
+            p.add_argument("--content", action="store_true", help="Incluir el texto completo del encargo")
+            p.set_defaults(func=lambda a: cmd_llm_export(a, steps))
+        else:
+            p.add_argument("--file", required=True, type=Path, help="Archivo con la respuesta del LLM")
+            p.add_argument("--db", type=Path, default=None,
+                           help="Ledger para check-cierre-decision (por defecto outputs/ledger/ledger.sqlite)")
+            p.set_defaults(func=lambda a: cmd_llm_import(a, steps))
+        p.set_defaults(start=None, end=None, window=None)

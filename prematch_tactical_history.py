@@ -5,13 +5,15 @@ No network, inference of team IDs, or use of a cache downloaded after asof.
 from pathlib import Path
 from datetime import timedelta
 import json
+from prematch_cache_record import temporal_stamp
 from preselect_matches import read_stat_block, numeric
 import prematch_prospective_trial as t
 
 
-def observations_from_games(games, team_id, details, requested_ids=None):
+def observations_from_games(games, team_id, details, requested_ids=None, supplement_ids=None):
     rows=[]
     requested=set(details if requested_ids is None else requested_ids)
+    supp_set=set(supplement_ids or ())
     for g in games:
         other=g['away_id'] if g['home_id']==team_id else g['home_id']
         raw=details.get(g['id'],{})
@@ -26,6 +28,7 @@ def observations_from_games(games, team_id, details, requested_ids=None):
                     elif item.get('type')=='Ball Possession' and item.get('value') is not None:
                         possession=numeric(str(item['value']).rstrip('%'))
                         if possession is not None and 0<=possession<=100:target['possession_pct']=possession
+        has_detail_values = bool(own or opp)
         # Only regular-time FT games enter the tactical sample.
         if g.get('status')!='FT':continue
         own['goals']=g['team_goals'];opp['goals']=g['opponent_goals']
@@ -36,11 +39,24 @@ def observations_from_games(games, team_id, details, requested_ids=None):
             if h is not None and target['goals'] is not None and h<=target['goals']:
                 target['goals_h1']=h;target['goals_h2']=target['goals']-h
         request_status=('NOT_REQUESTED' if g['id'] not in requested else
-                        'VALID' if bool(raw.get('statistics')) and (own or opp) else 'REQUESTED_MISSING')
-        rows.append({'fixture_id':g['id'],'team_id':team_id,'opponent_id':other,
-                     'kickoff_utc':g['date_utc'],'league_id':g['league_id'],'season':g['season'],
-                     'venue':g['venue'],'status':'FT','statistics_requested':g['id'] in requested,
-                     'statistics_request_status':request_status,'own':own,'conceded':opp})
+                        'VALID' if has_detail_values else 'REQUESTED_MISSING')
+        row={**{key:g[key] for key in ('result_available_at_utc','completed_at_utc','fixture_completed_at_utc') if key in g},'fixture_id':g['id'],'team_id':team_id,'opponent_id':other,
+             'kickoff_utc':g['date_utc'],'league_id':g['league_id'],'season':g['season'],
+             'venue':g['venue'],'status':'FT','statistics_requested':g['id'] in requested,
+             'statistics_request_status':request_status,'own':own,'conceded':opp}
+        if g.get('supplement_source')=='DOMESTIC_LEAGUE_SUPPLEMENT' or g['id'] in supp_set:
+            row['supplement_source']='DOMESTIC_LEAGUE_SUPPLEMENT'
+        if g.get('league_type'):row['league_type']=g['league_type']
+        if g.get('league_name'):row['league_name']=g['league_name']
+        acquired=[v for v in (raw.get('_acquired_at_utc'),g.get('_acquired_at_utc')) if v]
+        if acquired:row['acquired_at_utc']=max(acquired,key=lambda v:temporal_stamp(v))
+        lineups=[lu for lu in raw.get('lineups',[]) if lu.get('team',{}).get('id')==team_id]
+        if len(lineups)==1:
+            lu=lineups[0];coach=lu.get('coach') or {};cid=coach.get('id');cname=coach.get('name')
+            if lu.get('formation'):row['formation']=lu.get('formation')
+            if isinstance(cid,int) and not isinstance(cid,bool):row['coach_id']=cid
+            if cname:row['coach_name']=cname
+        rows.append(row)
     return rows
 
 
@@ -82,6 +98,96 @@ class LocalHistoryCache:
         return observations
 
 
+def phase1_preselection(fixtures_path, cache_root, cutoff, history=20):
+    """Bridge shared Phase 1 cache to existing engines; no requests or new model."""
+    import copy
+    from preselect_matches import prepare_history, evaluate_fixture
+    from prematch_advanced_discovery_v2 import EnrichedCache, allowed_ref
+    fixtures_path = Path(fixtures_path)
+    doc = t.read(fixtures_path)
+    generated = t.dt(doc.get('generated_at_utc'))
+    if cutoff.tzinfo is None or not generated or generated > cutoff:
+        raise ValueError('PHASE1_SOURCE_AFTER_CUTOFF_OR_UNDATED')
+    if not 1 <= history <= 20:
+        raise ValueError('PHASE1_HISTORY_LIMIT_INVALID')
+    cache = EnrichedCache(cache_root)
+    cache.candidates('fixtures', 0)  # Build the existing reader's index once.
+    available = {}; audit = []; refs = {}
+    for fid in cache.index.get('fixtures', {}):
+        raw, ref = cache.get('fixtures', fid, cutoff)
+        if not raw or not allowed_ref(ref, cutoff, False):
+            audit.append({'fixture_id': fid, 'reason': 'ACQUISITION_NOT_AVAILABLE_BY_CUTOFF'})
+            continue
+        identities = {(r.get('fixture', {}).get('date'), r.get('league', {}).get('id'),
+                       r.get('league', {}).get('season'), r.get('teams', {}).get('home', {}).get('id'),
+                       r.get('teams', {}).get('away', {}).get('id'))
+                      for r, source in cache.candidates('fixtures', fid) if allowed_ref(source, cutoff, False)}
+        if len(identities) != 1:
+            audit.append({'fixture_id': fid, 'reason': 'HISTORICAL_IDENTITY_CONFLICT'})
+            continue
+        available[int(fid)] = (raw, ref)
+    matches = []
+    for target in doc['fixtures']:
+        row = {**target, 'analysis_cutoff_utc': cutoff.isoformat(), 'statistical_observations': {}}
+        kickoff = t.dt(target.get('kickoff_utc') or target.get('kickoff_madrid'))
+        row['data_state'] = 'PENDING_OR_INSUFFICIENT'
+        row['target_api_verification'] = 'PENDING_NO_DIRECT_TARGET_CACHE'
+        direct = available.get(target['fixture_id'])
+        if direct:
+            raw = direct[0]; fx = raw.get('fixture', {}); teams = raw.get('teams', {}); league = raw.get('league', {})
+            valid = (fx.get('status', {}).get('short') == 'NS' and t.dt(fx.get('date')) == kickoff
+                     and all(teams.get(s, {}).get('id') == target[s+'_id'] for s in ('home', 'away'))
+                     and league.get('id') == target['league_id'] and league.get('season') == target['season'])
+            row['target_api_verification'] = 'VERIFIED' if valid else 'CONFLICT'
+            if not valid:
+                row['data_state'] = 'BLOCKED_TARGET_SCHEDULE_OR_IDENTITY'
+                row['statistical_observations'] = {'home': [], 'away': []}
+                matches.append(row); continue
+        if not kickoff or kickoff <= cutoff:
+            row['data_state'] = 'BLOCKED_TARGET_NOT_FUTURE'
+            row['statistical_observations'] = {'home': [], 'away': []}
+            matches.append(row); continue
+        histories = {}; combined_details = {}; detail_requested = set()
+        for side in ('home', 'away'):
+            tid = target[side + '_id']
+            candidates = [r for r, ref in available.values()
+                          if tid in [r.get('teams', {}).get(s, {}).get('id') for s in ('home', 'away')]
+                          and r.get('fixture', {}).get('id') != target['fixture_id']]
+            games = prepare_history(candidates, tid, cutoff, history)
+            histories[tid] = games
+            details = {}; provenance = {}; requested = set()
+            for game in games:
+                fid = game['id']; raw, ref = available[fid]
+                details[fid] = copy.deepcopy(raw); provenance[fid] = [ref]
+                if isinstance(raw.get('statistics'), list): requested.add(fid)
+                stats, stat_ref = cache.get('fixtures/statistics', fid, cutoff)
+                if stats is not None and allowed_ref(stat_ref, cutoff, False):
+                    details[fid]['statistics'] = stats
+                    provenance[fid].append(stat_ref); requested.add(fid)
+            combined_details.update(details); detail_requested.update(requested)
+            observations = observations_from_games(games, tid, details, requested)
+            for obs in observations:
+                obs['provenance'] = provenance[obs['fixture_id']]
+                for ref in obs['provenance']: refs[ref['path']] = ref
+            row['statistical_observations'][side] = observations
+        # Reuse the established coverage/readiness formulas and evidence schema.
+        # The independently built observations retain their raw-source provenance.
+        formatted = {**{k:None for k in ('country','league','gender','region','region_priority')},**target}
+        evaluated = evaluate_fixture(formatted,histories,combined_details,{}, {},cutoff,history,
+                                     detail_requested_ids=detail_requested)
+        row.update({k:v for k,v in evaluated.items() if k!='statistical_observations'})
+        if any(row['statistical_observations'].values()): row['data_state'] = 'HISTORY_OBSERVED_COVERAGE_PARTIAL'
+        matches.append(row)
+    return {'schema_version': '1.3-preselection', 'bridge_version':'1.1-tactical-cache',
+            'generated_at_utc': cutoff.isoformat(),
+            'window':doc.get('window',{}),
+            'source_filter_sha256': t.sha(fixtures_path), 'source': str(fixtures_path.resolve()),
+            'matches': matches, 'cache_sources': list(refs.values()), 'api_calls': 0,
+            'audit': {'rejected': audit, 'cache_rejections': cache.rejected},
+            'history_policy': 'FT_ONLY; original competition/season retained; maximum 600 days; no category reclassification',
+            'ranking_state': 'PENDING_PYTHON_AND_LLM_RESEARCH', 'actionable_bet': False}
+
+
 def longitudinal_profile(team_id, observations, raw_rows):
     """Verified nominal roles and metric-specific exposure, never inferred tactics."""
     from collections import Counter
@@ -113,13 +219,31 @@ def longitudinal_profile(team_id, observations, raw_rows):
     for entry in players.values():
         entry['observations'].sort(key=lambda r:r['kickoff'],reverse=True);entry['roles']='NOMINAL_POSITIONS_ONLY_NO_FUNCTIONAL_ROLE_VERIFIED'
         entry['metrics']={}
+        app_n=len(entry['observations']);app_min=sum(r['minutes'] for r in entry['observations'])
         for m in metrics:
             valid=[r for r in entry['observations'] if r['metrics'][m] is not None];minutes=sum(r['minutes'] for r in valid);total=sum(r['metrics'][m] for r in valid)
+            missing_obs=[r for r in entry['observations'] if r['metrics'][m] is None]
+            zero_obs=[r for r in valid if r['metrics'][m]==0]
+            pos_obs=[r for r in valid if r['metrics'][m]>0]
             usable=len(valid)>=3 and minutes>=180
-            entry['metrics'][m]={'metric':m,'unit':'count','observed_matches':len(valid),'eligible_minutes':minutes,
-                'fixture_ids':[r['fixture_id'] for r in valid],'total':total if valid else None,
+            entry['metrics'][m]={'metric':m,'unit':'count','appearances_n':app_n,'appearances_minutes':app_min,
+                'observed_matches':len(valid),'missing_matches':len(missing_obs),'zero_matches':len(zero_obs),'positive_matches':len(pos_obs),
+                'eligible_minutes':minutes,'fixture_ids':[r['fixture_id'] for r in valid],
+                'missing_fixture_ids':[r['fixture_id'] for r in missing_obs],'zero_fixture_ids':[r['fixture_id'] for r in zero_obs],
+                'positive_fixture_ids':[r['fixture_id'] for r in pos_obs],'total':total if valid else None,
                 'per90':round(90*total/minutes,4) if usable else None,'formula':'90 * sum(observed metric) / sum(minutes in same observations)',
                 'status':'DESCRIPTIVE_EXPOSURE_ONLY' if usable else 'INSUFFICIENT_DATA'}
+    seen_form_fids={f['fixture_id'] for f in formations}
+    seen_coach_fids={c['fixture_id'] for c in coaches}
+    for row in observations:
+        fid=row.get('fixture_id');at=row.get('kickoff_utc')
+        if row.get('formation') and fid not in seen_form_fids:
+            formations.append({'fixture_id':fid,'kickoff':at,'formation':row['formation']})
+            seen_form_fids.add(fid)
+        if (row.get('coach_id') is not None or row.get('coach_name')) and fid not in seen_coach_fids:
+            coaches.append({'fixture_id':fid,'kickoff':at,'coach':{'id':row.get('coach_id'),'name':row.get('coach_name')},
+                            'status':'PROVIDER_RECORDED_NOT_CONFIRMED_CURRENT'})
+            seen_coach_fids.add(fid)
     groups={}
     for row in observations:
         key=f"{row['league_id']}:{row['season']}";groups.setdefault(key,[]).append(row)
@@ -159,8 +283,19 @@ def contextual_segments(profile):
         if finite(h1) and finite(a1):groups[competition+(':HT_LEADING' if h1>a1 else ':HT_TRAILING' if h1<a1 else ':HT_DRAWING')].append(r)
         for key in ('formation','coach_id'):
             if r.get(key) is not None:groups[competition+':'+key+'='+str(r[key])].append(r)
+        if r.get('coach_name'):
+            cid_tag=str(r.get('coach_id')) if r.get('coach_id') is not None else '0'
+            groups[competition+':coach='+cid_tag+':'+str(r['coach_name'])].append(r)
+    def segment_stat(rows,kind,metric):
+        expected=rows if metric=='goals' else [r for r in rows if r.get('statistics_requested',True) or finite(r.get(kind,{}).get(metric))]
+        vals=[float(r.get(kind,{}).get(metric)) for r in expected if finite(r.get(kind,{}).get(metric))]
+        base=dict(stats(vals))
+        base.update({'segment_n':len(rows),'expected_n':len(expected),'not_detailed_n':len(rows)-len(expected),
+                     'missing_n':len(expected)-len(vals),'zero_n':sum(1 for v in vals if v==0),'positive_n':sum(1 for v in vals if v>0)})
+        return base
     return {'segments':{key:{'fixture_ids':[r['fixture_id'] for r in rows],
-        'metrics':{metric:{kind:stats([r.get(kind,{}).get(metric) for r in rows if finite(r.get(kind,{}).get(metric))]) for kind in ('own','conceded')} for metric in ('goals','shots','on_target','corners','fouls','yellow','possession_pct','goals_h1','goals_h2')}} for key,rows in sorted(groups.items())},
+        'sample_n':len(rows),'detailed_n':sum(1 for r in rows if r.get('statistics_requested',True)),
+        'metrics':{metric:{kind:segment_stat(rows,kind,metric) for kind in ('own','conceded')} for metric in ('goals','xg','shots','on_target','corners','fouls','yellow','offsides','blocked_shots','possession_pct','goals_h1','goals_h2')}} for key,rows in sorted(groups.items())},
         'unavailable':{'favorite_status':'Requires archived prematch odds or documented prior assessment; final result forbidden as proxy',
                        'opponent_strength':'Requires opponent references strictly before each historical kickoff',
                        'score_state':'FT totals cannot be attributed to periods leading/drawing/trailing',

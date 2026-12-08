@@ -1,0 +1,125 @@
+{
+  "generated_utc": "2026-12-05T21:16:08.130854+00:00",
+  "generator_command": "PYTHONPATH=. .venv/bin/python tools/evaluate_goal_rate_recalibration.py",
+  "source": {
+    "path": "audit/iteracion_2_1a/PREDICCIONES_OOS.csv",
+    "sha256": "9ca6eb9661b98c1f2d52f26430caf8b8e43ded11ace088b0569fd2b8949938d7"
+  },
+  "filter": "window=L20, rc_target=False, stratum!=NATIONAL_TEAM, orden (kickoff_utc, fixture_id)",
+  "split": {
+    "train_n": 1132,
+    "test_n": 1140,
+    "train_end_utc": "2026-10-17T22:20:00+00:00",
+    "test_start_utc": "2026-10-17T23:00:00+00:00",
+    "test_end_utc": "2026-11-10T20:30:00+00:00"
+  },
+  "formula": "lambda' = level*prior_sede + stretch*(lambda - prior_sede), min 0.05",
+  "fit_train": {
+    "stretch": 1.25,
+    "level": 1.04,
+    "poisson_ll_per_team": -1.55367
+  },
+  "configured_in_distributions": {
+    "stretch": 1.25,
+    "level": 1.04
+  },
+  "configured_matches_fit": true,
+  "test_baseline": {
+    "n_fixtures": 1140,
+    "team_goals_poisson_ll_per_team": -1.576598,
+    "team_over_0_5_brier": 0.175528,
+    "team_over_1_5_brier": 0.235202,
+    "over_2_5": {
+      "brier": 0.233543,
+      "log_loss": 0.659393,
+      "ece_5bins": 0.04893,
+      "obs_rate": 0.602632
+    },
+    "rps_1x2": 0.219352,
+    "slope_goals_on_lambda": 1.4933,
+    "mean_lambda_minus_goals": -0.0959,
+    "quintiles": [
+      {
+        "lambda_mean": 1.097,
+        "goals_mean": 1.0395,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.2961,
+        "goals_mean": 1.3224,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.4343,
+        "goals_mean": 1.4846,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.5994,
+        "goals_mean": 1.8026,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.9007,
+        "goals_mean": 2.1579,
+        "n": 456
+      }
+    ]
+  },
+  "test_recalibrated": {
+    "n_fixtures": 1140,
+    "team_goals_poisson_ll_per_team": -1.572746,
+    "team_over_0_5_brier": 0.175668,
+    "team_over_1_5_brier": 0.235178,
+    "over_2_5": {
+      "brier": 0.231753,
+      "log_loss": 0.655754,
+      "ece_5bins": 0.020848,
+      "obs_rate": 0.602632
+    },
+    "rps_1x2": 0.218875,
+    "slope_goals_on_lambda": 1.1995,
+    "mean_lambda_minus_goals": -0.0256,
+    "quintiles": [
+      {
+        "lambda_mean": 1.0861,
+        "goals_mean": 1.0504,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.3275,
+        "goals_mean": 1.3355,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.4978,
+        "goals_mean": 1.4671,
+        "n": 456
+      },
+      {
+        "lambda_mean": 1.699,
+        "goals_mean": 1.8004,
+        "n": 456
+      },
+      {
+        "lambda_mean": 2.0683,
+        "goals_mean": 2.1535,
+        "n": 456
+      }
+    ]
+  },
+  "paired_bootstrap_test": {
+    "team_ll_gain_per_match_mean": 0.007703,
+    "team_ll_gain_ci95": [
+      0.001153,
+      0.014607
+    ],
+    "over_2_5_brier_gain_mean": 0.00179,
+    "over_2_5_brier_gain_ci95": [
+      -6e-06,
+      0.003522
+    ],
+    "seed": 42,
+    "replicates": 2000
+  }
+}
