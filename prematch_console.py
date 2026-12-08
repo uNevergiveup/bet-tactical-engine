@@ -10,6 +10,7 @@ Todo lo de aquí es una capa fina por encima de los comandos existentes:
 - `day-run`: encadena discover → filter → bwin-scan → stats-fetch → patterns, saltando lo ya hecho.
 - `batch-list`: lotes por hora de una corrida con su estado.
 - `llm-export` / `llm-import`: encargo del LLM listo para copiar y entrada de la respuesta pegada.
+- `picks-list`: picks del ledger por partido y tipo (prefinalista, decisión final, respaldo, secundario, pivote).
 
 Sin el flag `--json` los comandos de siempre se comportan exactamente igual que antes.
 """
@@ -547,6 +548,40 @@ def cmd_batch_list(args: argparse.Namespace, steps) -> int:
     return 0
 
 
+# ─────────────────────────────── picks-list ───────────────────────────────
+
+def cmd_picks_list(args: argparse.Namespace, steps) -> int:
+    """Picks del ledger por partido: prefinalistas, decisión final, respaldo, secundarios, pivotes."""
+    from bet_engine.ledger import picks_view
+    from bet_engine.ledger.store import default_db_path
+
+    db = args.db or default_db_path(args.root)
+    if args.all_dates:
+        date_from = date_to = None
+    else:
+        date_from, date_to = picks_view.date_window(args.date, args.days)
+    doc = picks_view.list_picks(db, date_from=date_from, date_to=date_to, packet_id=args.packet,
+                                fixture_id=args.fixture_id)
+    rango = "todas las fechas" if args.all_dates else f"{date_from} → {date_to}"
+    _human([f"Picks del ledger ({rango}) · {db}", ""])
+    for m in doc["matches"]:
+        _human([f"## {m.get('match') or m['fixture_id']} · {m.get('kickoff_madrid') or m.get('kickoff_utc')} · "
+                f"decisión {m.get('decision_final') or '—'}"])
+        for p in m["picks"]:
+            if not p["vigente"] and not args.history:
+                continue
+            odd = f" @ {p['cuota']:g}" if p.get("cuota") else ""
+            sel = p.get("seleccion") or p.get("selection_id") or "—"
+            head = f"{p['mercado']} → " if p.get("mercado") else ""
+            _human([f"- [{p['tipo_label']}{'' if p['vigente'] else ' · histórico'}] {head}{sel}{odd} · {p['estado']}"])
+        _human([""])
+    record("picks-list", "COMPLETED", "PICKS_LISTED",
+           {"matches": len(doc["matches"]), **doc["counts"]}, {"db": db},
+           data={"date_from": str(date_from) if date_from else None, "date_to": str(date_to) if date_to else None,
+                 **doc})
+    return 0
+
+
 # ─────────────────────────────── llm-export / llm-import ───────────────────────────────
 
 def _scope_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -795,6 +830,17 @@ def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
     p_bl.add_argument("--eval-dir", required=True, type=Path)
     p_bl.add_argument("--asof", help="Hora de referencia ISO-8601 con offset (pruebas/replay)")
     p_bl.set_defaults(func=lambda a: cmd_batch_list(a, steps), start=None, end=None, window=None, date=None)
+
+    p_pk = sub.add_parser("picks-list", help="Picks del ledger por partido y tipo (solo lectura)")
+    p_pk.add_argument("--root", type=Path, default=root_default)
+    p_pk.add_argument("--db", type=Path, default=None, help="Ledger (por defecto outputs/ledger/ledger.sqlite)")
+    p_pk.add_argument("--date", help="Último día Madrid YYYY-MM-DD (por defecto hoy)")
+    p_pk.add_argument("--days", type=int, default=1, help="Días hacia atrás contando --date (1 = solo ese día)")
+    p_pk.add_argument("--all-dates", action="store_true", help="Sin filtro de fecha")
+    p_pk.add_argument("--packet", help="Solo un lote (packet_id)")
+    p_pk.add_argument("--fixture-id", type=int)
+    p_pk.add_argument("--history", action="store_true", help="Mostrar también cierres anteriores en la salida humana")
+    p_pk.set_defaults(func=lambda a: cmd_picks_list(a, steps), start=None, end=None, window=None)
 
     for name, helptext in (("llm-export", "Encargo del LLM listo para copiar (preselección, research o cierre)"),
                            ("llm-import", "Guardar la respuesta del LLM en su ruta y validarla")):

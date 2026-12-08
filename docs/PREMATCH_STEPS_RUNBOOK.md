@@ -964,6 +964,18 @@ Una fila por hora `HH:00` de la ventana con partidos (o con carpeta `hour_batche
 `CIERRE` (hay `refresh/*/cierre.json`; `cierres_llm/cierres_total` cuenta respuestas guardadas).
 Los tramos se solapan (16:00 incluye la hora de 17:00 igual que `--hour 16:00`).
 
+### `picks-list`: picks del ledger por partido y tipo (solo lectura, 2026-12-08)
+
+```bash
+"$PY" prematch_steps.py picks-list --date 2026-12-08 --days 7 --json   # o --all-dates, --packet, --fixture-id
+```
+
+Junta `shortlist_candidates` (prefinalista, reserva, propuesta del motor), `llm_decisions` (decisión final)
+y `llm_pivots` (pick LLM, respaldo, secundario, pivote, ajuste de contexto) en una lista por partido
+(`bet_engine/ledger/picks_view.py`). Marca `vigente` lo del último cierre válido del partido (el respaldo
+vigente es el último registrado) y traduce la liquidación a `estado` (PENDIENTE, GANADA, PERDIDA, NULA,
+SIN_APUESTA, CANDIDATO...). La consola lo muestra en la pestaña **Picks** (`GET /picks`).
+
 ### `llm-export` / `llm-import`: el LLM sigue siendo manual
 
 ```bash
@@ -1145,6 +1157,19 @@ encogimiento de 540 minutos; factor rival k=10, β=1). El informe está en
 suma, el motor verá ahora sistemáticamente que las faltas de jugador están caras (ventaja en «Menos»
 o ninguna): es lo esperado, no un fallo.
 
+
+## Pick de respaldo (2026-12-08)
+
+Lo más probable tras el análisis, en cada partido y aunque la decisión sea `NO_BET`, para medir si el
+análisis completo (ficha, research, motor, Pinnacle) elige mejor que la cuota. Sin stake.
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Reglas y tabla | `bet_engine/context/backup_pick.py` | Cuota 1,30–1,80, ancla >= 50 %, familia liquidable sin props, contexto >= 0, sin Pinnacle (−3 pp) ni motor fiable (−10 pp) en contra. `board()` alimenta la tabla "Candidatos a pick de respaldo" del encargo de cierre. |
+| Bloque de cierre | `cierre_decision_schema.py` | `"pick_respaldo": {"selection_id", "reason", "context_factors"?}` o `null`. |
+| Registro | `prematch_steps.py check-cierre-decision --cierre-json` (también `llm-import` de la consola) | Valida las reglas con `numeros_motor.json` y registra en `llm_pivots` (`kind = RESPALDO`, `refresh_id` `<refresh>#RESPALDO`, para poder coincidir con el candidato). Sin respaldo, solo avisa. |
+| Liquidación | `settle-paper` (`llm_pivots.settle_pivots`) | Igual que los pivotes, con CLV. |
+| Informe | `tools/ledger_cli.py pivots-report` (`llm_pivots.backup_report`) | Uno por partido (el último registrado). Acierto frente a 1/cuota y frente al ancla media, ROI, CLV y Brier ancla vs ajustada. Con >= 50 liquidados: `ACIERTA_MAS_QUE_LA_CUOTA`, `MEJOR_QUE_EL_PRECIO_SIN_MARGEN` o `NO_SUPERA_AL_PRECIO`. Habilitar stake lo decide el usuario. |
 
 ## Cuotas de referencia: Pinnacle vía The Odds API (plan gratuito, 2026-12-07)
 
