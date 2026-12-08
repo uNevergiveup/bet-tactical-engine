@@ -473,7 +473,7 @@ def markdown(doc: dict[str, Any]) -> str:
     lines += ["", "## Prioridades para investigación", ""]
     for item in doc["priorities"][:12]:
         lines.append(f"- {item['team']} / {item['metric']}: prioridad {item['priority_score']} ({'; '.join(item['reasons'])}; contradicciones: {', '.join(item['contradictions']) or 'ninguna'}).")
-    lines += ["", "## Preguntas concretas para Gemini/Grok", ""]
+    lines += ["", "## Preguntas concretas para Gemini Deep Research (focused)", ""]
     for item in doc["research_questions"]:
         lines.append(f"- [{item['category']}] {item['question']} Confirmaría: {'; '.join(item['confirming_information'])}. Refutaría: {'; '.join(item['refuting_information'])}.")
     lines += ["", "## Restricciones", "", "- Las fuentes externas sólo se incorporan si tienen Event ID, Fixture ID y corte válido.", "- Informes posteriores al corte o con identidad incorrecta se excluyen.", "- No se ejecutó investigación web ni API real.", "- No se generan picks, probabilidades, cuotas ni stakes.", ""]
@@ -500,7 +500,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event-id", default="7902458")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
-    parser.add_argument("--report", action="append", type=Path, default=[], help="Informe Gemini/Grok suministrado manualmente")
+    parser.add_argument("--report", action="append", type=Path, default=[], help="Informe Gemini suministrado manualmente")
     args = parser.parse_args()
     out, md = run(args.event_id, args.root, args.report)
     print(json.dumps({"json": str(out), "markdown": str(md), "odds_enabled": False}, ensure_ascii=False))

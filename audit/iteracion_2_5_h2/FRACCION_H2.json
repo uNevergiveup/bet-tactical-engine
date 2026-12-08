@@ -1,0 +1,28 @@
+{
+  "generated_utc": "2026-12-07T18:59:17.225175+00:00",
+  "cut_utc": "2026-10-03T21:30:00+00:00",
+  "n_train": 534,
+  "home": 0.5787,
+  "away": 0.515,
+  "test_share": {
+    "n": 532,
+    "brier_ou": 0.188971,
+    "brier_1x2": 0.642902,
+    "brier_btts": 0.194508,
+    "pred_home": 0.848,
+    "pred_away": 0.685,
+    "real_home": 0.838,
+    "real_away": 0.66
+  },
+  "test_resta": {
+    "n": 532,
+    "brier_ou": 0.192399,
+    "brier_1x2": 0.652027,
+    "brier_btts": 0.19661,
+    "pred_home": 0.798,
+    "pred_away": 0.757,
+    "real_home": 0.838,
+    "real_away": 0.66
+  },
+  "improves_out_of_sample": true
+}

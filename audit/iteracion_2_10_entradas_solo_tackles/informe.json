@@ -1,0 +1,47 @@
+{
+  "generated_from": "tools/evaluate_player_props.py",
+  "cut_utc": "2026-09-07T00:00:00+00:00",
+  "n_fixtures": 5321,
+  "families": {
+    "PLAYER_TACKLES": {
+      "anterior": {
+        "n": 61992,
+        "logloss": 0.4796,
+        "brier": 0.15902,
+        "mean_p": 0.3936,
+        "mean_y": 0.2931
+      },
+      "nulos_como_cero": {
+        "n": 61992,
+        "logloss": 0.46253,
+        "brier": 0.15249,
+        "mean_p": 0.3618,
+        "mean_y": 0.2931
+      },
+      "ajustado_sin_rival": {
+        "n": 61992,
+        "logloss": 0.44835,
+        "brier": 0.1471,
+        "mean_p": 0.326,
+        "mean_y": 0.2931
+      },
+      "ajustado": {
+        "n": 61992,
+        "logloss": 0.44835,
+        "brier": 0.1471,
+        "mean_p": 0.326,
+        "mean_y": 0.2931
+      },
+      "shrink_minutes": 540.0,
+      "opponent": null,
+      "rate_scale": 1.0,
+      "priors": {
+        "D": 1.6396,
+        "DEFAULT": 1.3832,
+        "M": 1.7122,
+        "F": 0.8405,
+        "G": 0.0269
+      }
+    }
+  }
+}

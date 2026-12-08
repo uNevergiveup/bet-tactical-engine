@@ -863,7 +863,7 @@ def tactical_coaching_brief(ctx, territorial, event):
     )
     out = [f'# Mapa táctico pre-Codex V3.4 — evento {event}', '',
            'DATOS observados exclusivamente en API. No son instrucciones tácticas confirmadas ni predicciones.',
-           'La fuente externa Perplexity aporta comportamientos/roles publicados; Codex conecta mecanismos y contrapruebas.',
+           'La fuente externa Gemini aporta comportamientos/roles publicados; Codex conecta mecanismos y contrapruebas.',
            'No convertir formación, posesión, media de córners o faltas en relación causal automática.', '']
     for side in ('home','away'):
         item=territorial['sides'][side]
@@ -1134,7 +1134,7 @@ def competitive_markdown(comp):
 def report_info(path):
     """Leer marcas temporales explícitas sin inferir publicación ni oficialidad.
 
-    Soporta `- **analysis_cutoff_utc:** `2026-...Z`` de Perplexity.
+    Soporta `- **analysis_cutoff_utc:** `2026-...Z`` de Gemini.
     El valor es autodeclarado y NO acredita la hora real de cierre.
     """
     if not path or not path.is_file():
@@ -1468,7 +1468,7 @@ def main():
     ap.add_argument('--no-odds', action='store_true', help='Analizar estadísticas sin cuotas disponibles')
     ap.add_argument('--event-id', help='ID Bwin, si config/constants.py no está disponible')
     ap.add_argument('--validation', type=Path, help='validacion_<event_id>.json')
-    ap.add_argument('--report', type=Path, help='Informe Perplexity .md (para trazabilidad documental)')
+    ap.add_argument('--report', type=Path, help='Informe Gemini .md (para trazabilidad documental)')
     ap.add_argument('--output-dir', type=Path, default=Path('outputs/probabilistic'))
     ap.add_argument('--min-n', type=int, default=5)
     ap.add_argument('--min-odd', type=float, default=1.01)
