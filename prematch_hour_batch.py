@@ -939,6 +939,28 @@ def _preselection_reach_lines(results, per_fixture=5):
     return lines
 
 
+def _competition_of(row):
+    return (row.get("football_context") or {}).get("competition") or row.get("league") or row.get("competition")
+
+
+def _research_scouting_lines(row):
+    from bet_engine.context.tactical_method import research_scouting_lines
+
+    return research_scouting_lines(row.get("home") or "local", row.get("away") or "visitante", _competition_of(row))
+
+
+def _closing_method_lines(row):
+    from bet_engine.context.tactical_method import closing_method_lines
+
+    return closing_method_lines(row.get("home") or "local", row.get("away") or "visitante", _competition_of(row))
+
+
+def _backup_pick_instruction():
+    from bet_engine.context.backup_pick import INSTRUCTION
+
+    return INSTRUCTION
+
+
 def _stake_reach_note():
     """Qué familias pueden recibir stake del motor hoy (las que tienen artefacto de calibración).
     Evita prometer en el encargo que "el stake lo decide el motor" a candidatos que saldrán con 0."""
@@ -1954,11 +1976,13 @@ def research(args, steps):
             scope,
             "Si una conclusión depende del XI, indica la condición exacta y el mercado afectado.", "",
             "## Preguntas específicas", "", *[f"- {question}" for question in questions], "",
+            *_research_scouting_lines(row),
             "## Entrega", "",
             "Conserva al inicio del informe las líneas de metadatos (`fixture_id`, `event_id`, `analysis_cutoff_utc`, `generated_at_utc`) "
             "tal como están. No escribas otra cabecera de metadatos ni inventes horas: la hora válida del informe es la de su "
             "recepción, y una hora de generación posterior se marca como inventada.",
-            "Redacta un informe claro y estructurado con: hechos confirmados/probables, fuentes enlazadas con medio y fecha de publicación, "
+            "Empieza el informe con el **scouting táctico** de cada equipo y el cruce (sección de arriba); después, "
+            "redacta un informe claro y estructurado con: hechos confirmados/probables, fuentes enlazadas con medio y fecha de publicación, "
             "contradicciones detectadas, impacto concreto en cada candidato evaluado, faltantes críticos y una conclusión cualitativa. "
             "No emitas la decisión financiera final (BET/NO BET/stake).",
         ]
@@ -3017,6 +3041,7 @@ def refresh(args, steps):
             "quién juega y en qué rol, bajas y herederos, qué necesita cada equipo según el reglamento y la "
             "clasificación, guion probable por marcador (0-0 al 60', gol temprano, prórroga), cansancio y rotaciones, "
             "árbitro y clima. Redacta esa lectura antes de mirar los números.",
+            *_closing_method_lines(row),
             "Verifica identidad, corte, periodo, alcance, línea, política de liquidación y precio literal del mismo contrato en el TXT. "
             "Distingue muestra y patrón descriptivo de estimación probabilística y precio. Una línea vecina o pivote post-XI requiere evaluación propia.",
             "En sin-xi (picks tempranos: lo normal es que aún no haya alineaciones y **eso no es motivo de NO_BET ni de "
@@ -3092,6 +3117,8 @@ def refresh(args, steps):
                         f"{r['p_motor']:.0%} vs precio {r['p_precio']:.0%} ({r['ventaja_pp']:+.1f} pp) · tasa/90 "
                         f"{r.get('tasa_90')} ({r.get('minutos_muestra')} min) · rival ×{r.get('factor_rival')} · "
                         f"u5 {r.get('u5_aciertos')}/5 · u3 {r.get('u3_aciertos')}/3 · pos {r.get('posicion')}")
+            from bet_engine.context import backup_pick
+            lines.extend(backup_pick.board_lines(backup_pick.board(numbers_doc.get("filas") or [])))
         else:
             lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
                          "posible; decide entre NO_BET y la ratificación de la boleta.")
@@ -3141,6 +3168,7 @@ def refresh(args, steps):
             "prop con número del motor. Elígelo por lectura de entrenador (rol en el XI, rival directo que regatea o "
             "recibe faltas, árbitro, penaltis, minutos) y explica en `reason` por qué destaca; si ninguno destaca, "
             "no lo pongas. Bwin anula el prop si el jugador no es titular.",
+            "- " + _backup_pick_instruction(),
             "- **Bajas y herederos:** con el XI confirmado, di quién ocupa el puesto de cada baja habitual de la ficha "
             "(bloques 'Sin <jugador>') y si eso abre o cierra algún prop o mercado de córners/goles; cita la muestra "
             "'sin él' y su tamaño (MUESTRA_INSUFICIENTE no prueba nada).",

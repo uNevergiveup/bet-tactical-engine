@@ -43,7 +43,7 @@ REQUIRED_KEYS = frozenset({"decision", "selection_id", "stake_pct", "veto_reason
 # Clave opcional (2026-12-05): mercados alternativos que el cierre prefiere, solo en papel. Nunca
 # llevan stake ni cuentan para la regla de monotonía; se registran en `llm_pivots` para medir si
 # los pivotes del LLM ganan dinero y baten a la cuota de cierre (bet_engine/ledger/llm_pivots.py).
-OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors", "pick_secundario"})
+OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors", "pick_secundario", "pick_respaldo"})
 MAX_PAPER_PIVOTS = 3
 # Pick secundario (decisión del usuario, 2026-12-07): un prop de jugador "arriesgado" (goleador,
 # tarjeta, tiros...) además de la decisión principal. Sin stake, a unidad fija, no cuenta para la
@@ -153,6 +153,11 @@ def validate_decision_block(
         if reason:
             return False, reason, None
         normalized["pick_secundario"] = picks
+    if block.get("pick_respaldo") is not None:
+        backup, reason = _validate_backup_pick(block["pick_respaldo"])
+        if reason:
+            return False, reason, None
+        normalized["pick_respaldo"] = backup
     if "paper_pivots" in block:
         pivots, reason = _validate_paper_pivots(block["paper_pivots"], selection_id)
         if reason:
@@ -177,6 +182,25 @@ def _validate_paper_pivots(raw: Any, selection_id: str | None, *, limit: int = M
         if sid == selection_id or any(p["selection_id"] == sid for p in out):
             return [], f"DECISION_BLOCK_INVALID_{label}(repetido o igual a la selección decidida: {sid})"
         out.append({"selection_id": sid.strip(), "reason": reason.strip()})
+    return out, None
+
+
+def _validate_backup_pick(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Pick de respaldo (2026-12-08): `{"selection_id", "reason", "context_factors"?}`. Las reglas de
+    franja, liquidación, Pinnacle y motor se comprueban en `check-cierre-decision --cierre-json`
+    (bet_engine/context/backup_pick.py); aquí solo la forma. Puede coincidir con el candidato."""
+    if not isinstance(raw, dict):
+        return None, "DECISION_BLOCK_INVALID_PICK_RESPALDO(un objeto o null)"
+    sid, reason = raw.get("selection_id"), raw.get("reason")
+    if not isinstance(sid, str) or not sid.strip() or not isinstance(reason, str) or not reason.strip():
+        return None, "DECISION_BLOCK_INVALID_PICK_RESPALDO(selection_id y reason no vacíos)"
+    factors, factors_reason = validate_context_factors(raw.get("context_factors"), required=False)
+    if factors_reason:
+        return None, "DECISION_BLOCK_PICK_RESPALDO_" + factors_reason
+    out: dict[str, Any] = {"selection_id": sid.strip(), "reason": reason.strip()}
+    if factors:
+        out["context_factors"] = factors
+        out["context_pp_total"] = round(sum(f["pp"] for f in factors), 2)
     return out, None
 
 

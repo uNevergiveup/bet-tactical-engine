@@ -382,8 +382,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "pivots-report":
         reports = {kind: llm_pivots.pivots_report(db, kind=kind) for kind in ("PICK_LLM", "PIVOT")}
         adjustments = llm_pivots.adjustment_report(db)
+        backup = llm_pivots.backup_report(db)
         if args.format == "json":
-            print(json.dumps({**reports, llm_pivots.KIND_ADJUSTMENT: adjustments}, ensure_ascii=False, indent=2))
+            print(json.dumps({**reports, llm_pivots.KIND_ADJUSTMENT: adjustments, llm_pivots.KIND_BACKUP: backup},
+                             ensure_ascii=False, indent=2))
         else:
             titles = {"PICK_LLM": "Picks propios del LLM (PICK_LLM, unidad fija)", "PIVOT": "Pivotes en papel"}
             for kind, report in reports.items():
@@ -403,6 +405,17 @@ def main(argv: list[str] | None = None) -> int:
                   f"acierto de dirección: {adj['direction_hit_rate']}")
             print(f"Brier ancla: {adj['brier_anchor']} · Brier ancla ajustada: {adj['brier_adjusted']}")
             print(f"Estado: {adj['gate']}\n")
+            bk = backup
+            print("== Picks de respaldo (lo más probable tras el análisis, franja 1,30–1,80, sin stake) ==")
+            print(f"Registrados: {bk['registered']} · liquidados: {bk['settled']} · nulos: {bk['void']} · "
+                  f"pendientes: {bk['pending']}")
+            print(f"Acierto: {bk['hit_rate']} · exige la cuota: {bk['implied_by_odds']} · ancla media: "
+                  f"{bk['mean_anchor']} · cuota media: {bk['avg_odd']}")
+            print(f"ROI plano: {bk['roi_flat']} · CLV medio: {bk['clv_mean']} (n={bk['clv_n']}) · "
+                  f"Brier ancla: {bk['brier_anchor']} · Brier ajustada: {bk['brier_adjusted']}")
+            for fam, val in sorted(bk["by_family"].items()):
+                print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+            print(f"Estado: {bk['gate']}\n")
         return 0
     if args.command == "odds-bands":
         report = odds_bands.odds_band_report(

@@ -334,3 +334,68 @@ def adjustment_report(db_path: Path | str) -> dict[str, Any]:
         "brier_anchor": b_anchor, "brier_adjusted": b_llm,
         "gate": gate,
     }
+
+
+KIND_BACKUP = "RESPALDO"
+
+
+def backup_report(db_path: Path | str) -> dict[str, Any]:
+    """¿Lo más probable tras el análisis acierta más de lo que exige la cuota? (pick de respaldo,
+    decisión del usuario 2026-12-08). Compara el acierto real de los RESPALDO liquidados con:
+    - la probabilidad que exige la cuota (1/cuota media): por encima = gana dinero a la larga;
+    - el ancla media (precio sin margen o p calibrada): por encima = el análisis elige mejor que el
+      precio aunque no llegue a cubrir el margen de Bwin.
+    Y el Brier del ancla frente al del ancla ajustada por el analista. Nunca habilita nada solo."""
+    # Uno por partido: si el sin-xi y el T-75 registraron respaldo, cuenta el último (el más informado).
+    latest: dict[int, dict[str, Any]] = {}
+    for r in pivots(db_path):
+        if (r.get("kind") or "PIVOT") != KIND_BACKUP:
+            continue
+        prev = latest.get(r["fixture_id"])
+        if prev is None or (r.get("registered_at_utc") or "", r["id"]) > (prev.get("registered_at_utc") or "", prev["id"]):
+            latest[r["fixture_id"]] = r
+    rows = list(latest.values())
+    settled = [r for r in rows if r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)]
+    n = len(settled)
+    wins = sum(int(r["result"]) for r in settled)
+    with_clv = [float(r["clv_pct"]) for r in rows if r.get("clv_pct") is not None]
+
+    def mean(values: list[float]) -> float | None:
+        return round(sum(values) / len(values), 4) if values else None
+
+    hit = round(wins / n, 4) if n else None
+    implied = mean([1.0 / float(r["odd_at_pivot"]) for r in settled])
+    anchor = mean([float(r["p_anchor"]) for r in settled if r.get("p_anchor") is not None])
+    profit = round(sum(float(r["profit_units"] or 0.0) for r in settled), 4)
+    roi = round(profit / n, 4) if n else None
+    clv = mean(with_clv)
+    with_p = [r for r in settled if r.get("p_anchor") is not None and r.get("p_llm") is not None]
+
+    def brier(key: str) -> float | None:
+        return (round(sum((float(r[key]) - int(r["result"])) ** 2 for r in with_p) / len(with_p), 5)
+                if with_p else None)
+
+    if n < MIN_PIVOTS:
+        gate = f"ACUMULANDO ({n}/{MIN_PIVOTS} liquidados)"
+    elif implied is not None and hit > implied and roi is not None and roi > 0 and (clv is None or clv > 0):
+        gate = "ACIERTA_MAS_QUE_LA_CUOTA (ROI positivo: decide tú si merece stake)"
+    elif anchor is not None and hit > anchor:
+        gate = "MEJOR_QUE_EL_PRECIO_SIN_MARGEN (el análisis elige bien, pero no cubre el margen de Bwin)"
+    else:
+        gate = "NO_SUPERA_AL_PRECIO (acierta lo que ya dice la cuota)"
+    by_family: dict[str, dict[str, Any]] = {}
+    for r in settled:
+        fam = by_family.setdefault(r.get("market_family") or "DESCONOCIDA", {"n": 0, "wins": 0, "profit": 0.0})
+        fam["n"] += 1
+        fam["wins"] += int(r["result"])
+        fam["profit"] = round(fam["profit"] + float(r["profit_units"] or 0.0), 4)
+    return {
+        "registered": len(rows), "settled": n,
+        "void": sum(1 for r in rows if r.get("settlement_status") == "VOID"),
+        "pending": sum(1 for r in rows if r.get("settlement_status") is None),
+        "hit_rate": hit, "implied_by_odds": implied, "mean_anchor": anchor,
+        "avg_odd": mean([float(r["odd_at_pivot"]) for r in settled]),
+        "profit_units_flat": profit, "roi_flat": roi, "clv_n": len(with_clv), "clv_mean": clv,
+        "brier_anchor": brier("p_anchor"), "brier_adjusted": brier("p_llm"),
+        "by_family": by_family, "gate": gate,
+    }

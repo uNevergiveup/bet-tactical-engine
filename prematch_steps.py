@@ -2359,6 +2359,17 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         if rc:
             return rc
         pivot_note += paper_note  # antes sobrescribía el aviso del PICK_LLM o del ajuste
+    if block.get("pick_respaldo"):
+        if not args.cierre_json:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_RESPALDO_REQUIRES_CIERRE_JSON")
+            return 1
+        rc, backup_note = _register_backup_pick(args, row, block, response_path)
+        if rc:
+            return rc
+        pivot_note += backup_note
+    elif args.cierre_json:
+        pivot_note += ("\nAVISO sin pick_respaldo: el encargo lo pide en cada partido (también con NO_BET); "
+                       "sin él no se mide si lo más probable tras el análisis acierta más que la cuota")
     print(
         f"OK fixture={args.fixture_id} decision={block['decision']} selection_id={block['selection_id']} "
         f"stake_pct={block['stake_pct']} veto_reasons={block['veto_reasons']} "
@@ -2584,6 +2595,56 @@ def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, 
         llm_decision=block["decision"], vetoed_selection_id=None, pivots=resolved,
         response_path=str(response_path), kind="PICK_SECUNDARIO")
     return 0, f"\nPICK_SECUNDARIO registrado (sin stake, unidad fija) {counts}: " + "; ".join(lines)
+
+
+def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
+    """Pick de respaldo (decisión del usuario, 2026-12-08): la selección más sólida del partido en
+    franja probable, aunque la decisión sea NO_BET. Sin stake ni monotonía. Valida las reglas de
+    `bet_engine/context/backup_pick.py` contra la fila de `numeros_motor.json` y lo registra en
+    `llm_pivots` con kind = RESPALDO (p_anchor = ancla, p_llm = ancla + ajustes, p_model = motor).
+    Va con su propio `refresh_id` (`<refresh>#RESPALDO`) para poder coincidir con el candidato, cuyo
+    AJUSTE_LLM ocupa la clave (fixture, refresh, selección)."""
+    from bet_engine.context import backup_pick
+    from bet_engine.context.engine_numbers import adjusted_probability
+    from bet_engine.ledger import llm_pivots
+
+    backup = block["pick_respaldo"]
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_RESPALDO_CATALOG_NOT_FOUND({catalog_path})")
+        return 1, ""
+    model_options = []
+    if row.get("model_json") and Path(row["model_json"]).is_file():
+        model_options = _read_json(Path(row["model_json"])).get("market_comparisons") or []
+    resolved, errors = llm_pivots.resolve_pivots([{"selection_id": backup["selection_id"], "reason": backup["reason"]}],
+                                                 _read_json(catalog_path).get("entries") or [], model_options)
+    if errors:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(errors)}")
+        return 1, ""
+    numbers = _engine_numbers_row(args, row, backup["selection_id"])
+    if not numbers or (numbers.get("ancla") or {}).get("p") is None:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_RESPALDO_SIN_ANCLA_DEL_MOTOR({backup['selection_id']})")
+        return 1, ""
+    context_pp = float(backup.get("context_pp_total") or 0.0)
+    numbers = {**numbers, "cuota": resolved[0]["odd_at_pivot"]}  # la cuota que se registra manda
+    reasons = backup_pick.rejection_reasons(numbers, context_pp=context_pp)
+    if reasons:
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(reasons)}")
+        return 1, ""
+    anchor = numbers["ancla"]
+    pick = resolved[0]
+    p_llm = adjusted_probability(anchor["p"], backup.get("context_factors") or [])
+    pick.update({"p_model": None if numbers.get("aviso_motor") else numbers.get("p_motor"),
+                 "p_llm": p_llm, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                 "context_pp": context_pp})
+    refresh_id = args.cierre_json.expanduser().resolve().parent.name
+    counts = llm_pivots.record_pivots(
+        _ledger_db(args), fixture_id=args.fixture_id, refresh_id=f"{refresh_id}#{backup_pick.KIND_BACKUP}",
+        kickoff_utc=row.get("kickoff_utc"), llm_decision=block["decision"], vetoed_selection_id=None,
+        pivots=[pick], response_path=str(response_path), kind=backup_pick.KIND_BACKUP)
+    return 0, (f"\nPICK_RESPALDO registrado (sin stake, unidad fija) {counts}: {pick['market_header_literal']} → "
+               f"{pick['selection_literal']} @ {pick['odd_at_pivot']} · ancla {anchor['p']} ({anchor.get('fuente')})"
+               f" {context_pp:+g} pp = p {p_llm} · la cuota exige {1 / float(pick['odd_at_pivot']):.1%}")
 
 
 def _register_paper_pivots(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
