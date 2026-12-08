@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     dossier = build_dossier(target, inputs["rows_by_id"], inputs["history_ids"], standings=inputs["standings"],
                             injuries=inputs["injuries"], h2h_rows=inputs["h2h_rows"], target_row=inputs["target_row"],
+                            domestic_standings=inputs.get("domestic_standings"),
                             history_cap=args.history, now_utc=now.isoformat(), prop_options=_prop_options(args))
     (out / "ficha_partido.json").write_text(json.dumps(dossier, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "ficha_partido.md").write_text(render_markdown(dossier), encoding="utf-8")

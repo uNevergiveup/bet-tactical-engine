@@ -105,7 +105,7 @@ class OutcomeTests(unittest.TestCase):
                          {"type": "Goal", "detail": "Missed Penalty", "team": {"id": 2}, "time": {"elapsed": 30}},
                          {"type": "Goal", "detail": "Own Goal", "team": {"id": 2}, "time": {"elapsed": 90, "extra": 4}},
                          {"type": "Goal", "detail": "Normal Goal", "team": {"id": 2}, "time": {"elapsed": 105}}]}
-        self.assertEqual(goal_timeline(fx), [["home", 12, None], ["away", 90, 4]])
+        self.assertEqual(goal_timeline(fx), [["home", 12, None, False], ["away", 90, 4, True]])
         fx["score"]["fulltime"] = {"home": 2, "away": 1}
         self.assertIsNone(goal_timeline(fx))
 

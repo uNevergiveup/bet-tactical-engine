@@ -54,7 +54,7 @@ DATA_MAX_SHIFT = 0.06
 # el empuje.
 RESULT_FAMILIES = frozenset({
     "1X2", "1X2_H1", "1X2_H2", "DNB", "DNB_H1", "DNB_H2", "DOUBLE_CHANCE", "DOUBLE_CHANCE_H1",
-    "DOUBLE_CHANCE_H2", "EUROPEAN_HANDICAP_1X2", "HANDICAP_1_2", "RESULT_AND_GOALS", "RESULT_AND_BTTS",
+    "DOUBLE_CHANCE_H2", "EUROPEAN_HANDICAP_1X2", "EUROPEAN_HANDICAP_1X2_H1", "HANDICAP_1_2", "RESULT_AND_GOALS", "RESULT_AND_BTTS", "WIN_AND_BTTS",
     "RESULT_AND_MULTIGOAL", "H1_RESULT_AND_TOTAL", "DOUBLE_CHANCE_AND_BTTS", "DOUBLE_CHANCE_AND_MULTIGOAL",
     "DOUBLE_CHANCE_AND_TOTAL", "BTTS_AND_ANY_WIN", "HT_FT", "HT_OR_FT", "HT_LEAD_NOT_WIN", "WIN_EITHER_HALF",
     "WIN_BOTH_HALVES", "WIN_TO_NIL", "WIN_TO_NIL_HALF", "WINNING_MARGIN", "WIN_BY_EXACTLY", "TEAM_EXCLUDED", "COMEBACK_WIN",
@@ -272,6 +272,9 @@ def build_engine_numbers(
             "pp_para_pick_llm": _pp_needed(anchor, odd),
             "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
         })
+        warning = motor_warning(blocking)
+        if warning:
+            rows[-1]["aviso_motor"] = warning
     rows.extend(_prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decisions,
                            prop_estimates or {}))
     secondary = secondary_pick_board(catalog_entries, max_margin, candidate_decisions, prop_estimates or {})
@@ -298,6 +301,34 @@ def build_engine_numbers(
         "filas": rows,
         "props_para_pick_secundario": secondary,
     }
+
+
+# Lote 2026-12-08 20:00: en cruces entre ligas el motor no ajusta la fuerza relativa (sin Elo) y en
+# las familias de resultado su p puede estar a 30 pp del mercado. La fila sigue visible, pero esa p no
+# es una señal: el ancla de esas familias ya es el precio sin margen.
+MOTOR_WARNING_CROSS_LEAGUE = ("P_MOTOR_NO_FIABLE_INTERLIGA_SIN_ELO: el motor no ajusta la fuerza entre ligas; "
+                              "su p no es señal de valor (el ancla es el precio sin margen)")
+
+
+def motor_warning(blocking_reasons: Iterable[Any]) -> str | None:
+    if any(str(b).startswith("FUGA_1X2_INTERLIGA") for b in blocking_reasons or ()):
+        return MOTOR_WARNING_CROSS_LEAGUE
+    return None
+
+
+# Frenos de la política que bloquean por estructura (staking_and_policy, sección 1 y cola extrema).
+_LEAK_PREFIXES = ("FUGA_", "MUESTRA_DETALLADA_", "COLA_EXTREMA_")
+
+
+def price_anchored_despite_leak(family: Any, quant_policy: dict[str, Any] | None) -> bool:
+    """True si el único freno estructural es el de resultado entre ligas sin Elo en una familia de
+    resultado. Su ancla es el precio sin margen (no usa la p del motor), así que la opción sigue siendo
+    elegible para PICK_LLM: la fuerza relativa entre ligas es justo el contexto que aporta el analista."""
+    qp = quant_policy or {}
+    if not qp.get("leak_guard_blocked") or str(family or "").upper() not in RESULT_FAMILIES:
+        return False
+    leaks = [str(b) for b in qp.get("blocking_reasons") or () if str(b).startswith(_LEAK_PREFIXES)]
+    return bool(leaks) and all(b.startswith("FUGA_1X2_INTERLIGA") for b in leaks)
 
 
 def _sample_gate(option: dict[str, Any], qd: dict[str, Any] | None) -> float | None:
@@ -440,13 +471,24 @@ def candidate_summary_lines(numbers: dict[str, Any]) -> list[str]:
             f"equilibrio {_pct(r['p_equilibrio'])} · mercado sin margen {_pct(r['p_mercado_sin_margen'])} · "
             f"motor {_pct(r['p_motor'])} (banda {_pct(banda[0])}–{_pct(banda[1])}, n={r.get('muestra_n')}, "
             f"calibración {r['calibracion']}) · estado {r.get('estado_motor')} · "
-            f"**ancla {_pct(anchor['p'])} ({anchor['fuente']})** · "
+            + (f"**⚠ {r['aviso_motor']}** · " if r.get("aviso_motor") else "")
+            + f"**ancla {_pct(anchor['p'])} ({anchor['fuente']})** · "
             + (f"para PICK_LLM hacen falta {_pp(r['pp_para_pick_llm'])} de contexto"
                if r.get("pp_para_pick_llm") is not None
                else f"sin PICK_LLM posible (ancla por debajo de {MIN_ANCHOR_FOR_PICK_LLM:.0%} o inexistente)")
             + f" · stake del motor posible: {stake}."
+            + _reference_text(r.get("referencia_externa"))
         )
     return out
+
+
+def _reference_text(ref: dict[str, Any] | None) -> str:
+    if not ref:
+        return ""
+    method = " (derivada de línea asiática: más cautela)" if ref.get("metodo") == "poisson" else ""
+    return (f" · **referencia {ref['casa']}: justa {ref['cuota_justa']} ({_pct(ref['p_justa'])}), Bwin "
+            f"{float(ref['ev_bwin_vs_ref']) * 100:+.1f} % frente a ella**, captura {ref['capturada_utc']}"
+            f" ({ref.get('etapa') or 'sin etapa'}){method}.")
 
 
 def _pct(value: Any) -> str:
@@ -467,6 +509,28 @@ PRESELECTION_MAX_PP = 4.0
 # hacen falta pocos pp en términos absolutos y el ranking se llenaba de props y colas donde el
 # empuje de datos sin calibrar ya "regalaba" la ventaja (comprobado en el lote 2026-12-06 16:00).
 PRESELECTION_LIST_MIN_ANCHOR = 0.30
+# Tope ajustado a la cuota (decisión del usuario, 2026-12-08). Con un tope fijo de 4 pp solo cabían
+# cuotas de 2,5–3,3: los pp que pide un PICK_LLM son ≈ (3 % + margen) / cuota, así que una cuota de
+# 1,60 pide 5–6 pp aunque el hueco relativo sea el mismo (de 199 opciones a tiro del lote del
+# 2026-12-08, 181 estaban entre 2,5 y 3,3 y solo 9 por debajo de 2,00). El tope pasa a ser relativo al
+# ancla —el 10 % de la probabilidad, como mover un 60 % a un 66 %—, nunca menos de 4 pp ni más de
+# 6,5 pp. La franja preferida de cuotas va primero en la lista; fuera de ella se puede elegir, pero
+# `exploratory_reason` tiene que justificarlo.
+PRESELECTION_MAX_PP_REL = 0.10
+PRESELECTION_MAX_PP_CAP = 6.5
+PREFERRED_ODD_BAND = (1.40, 2.30)
+
+
+def preselection_max_pp(anchor: float | None) -> float:
+    """Tope de pp de contexto para que un prefinalista sin stake del motor quede a tiro."""
+    if anchor is None:
+        return PRESELECTION_MAX_PP
+    return round(min(PRESELECTION_MAX_PP_CAP, max(PRESELECTION_MAX_PP, PRESELECTION_MAX_PP_REL * anchor * 100)), 1)
+
+
+def in_preferred_band(odd: Any) -> bool:
+    val = _num(odd)
+    return val is not None and PREFERRED_ODD_BAND[0] <= val <= PREFERRED_ODD_BAND[1]
 
 
 def _two_way_max_margin(options: Iterable[dict[str, Any]]) -> float | None:
@@ -514,7 +578,12 @@ def preselection_numbers(options: list[dict[str, Any]]) -> dict[str, dict[str, A
             "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
             "puede_tener_stake_motor": stake_possible,
             "stake_motor_autorizado": bool(qp.get("bet_authorized")),
+            "pp_max_preseleccion": preselection_max_pp(anchor),
+            "en_franja_preferida": in_preferred_band(odd),
         }
+        warning = motor_warning(qp.get("blocking_reasons"))
+        if warning:
+            out[sid]["aviso_motor"] = warning
     return out
 
 
@@ -531,6 +600,8 @@ def preselection_reach(numbers: dict[str, Any] | None) -> str | None:
     pp = numbers.get("pp_para_pick_llm")
     if pp is None:
         return "SIN_PICK_LLM_POSIBLE(ancla < 20 %)"
-    if pp > PRESELECTION_MAX_PP:
-        return f"PP_PARA_PICK_LLM_ALTO({pp:+.1f}>{PRESELECTION_MAX_PP:+.1f})"
+    cap = numbers.get("pp_max_preseleccion")
+    cap = PRESELECTION_MAX_PP if cap is None else float(cap)
+    if pp > cap:
+        return f"PP_PARA_PICK_LLM_ALTO({pp:+.1f}>{cap:+.1f})"
     return None

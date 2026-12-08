@@ -26,19 +26,6 @@
       "test_logloss": 0.3732,
       "test_logloss_anterior": 0.39168
     },
-    "PLAYER_FOULS_COMMITTED": {
-      "priors": {
-        "D": 1.7679,
-        "DEFAULT": 2.0493,
-        "M": 2.5467,
-        "F": 2.6368,
-        "G": 0.1973
-      },
-      "shrink_minutes": 360.0,
-      "rate_scale": 1.0,
-      "test_logloss": 0.55195,
-      "test_logloss_anterior": 0.55746
-    },
     "PLAYER_SCORER": {
       "priors": {
         "D": 0.0485,
@@ -90,6 +77,48 @@
       "rate_scale": 0.95,
       "test_logloss": 0.41809,
       "test_logloss_anterior": 0.44289
+    },
+    "PLAYER_OFFSIDES": {
+      "priors": {
+        "D": 0.057,
+        "DEFAULT": 0.1406,
+        "M": 0.1222,
+        "F": 0.4736,
+        "G": 0.0
+      },
+      "shrink_minutes": 900.0,
+      "rate_scale": 0.9,
+      "test_logloss": 0.18364,
+      "test_logloss_anterior": 0.20101,
+      "cut_utc": "2026-10-30T22:00:00+00:00"
+    },
+    "PLAYER_FOULS_COMMITTED": {
+      "priors": {
+        "D": 0.9993,
+        "DEFAULT": 1.0133,
+        "M": 1.2212,
+        "F": 1.1948,
+        "G": 0.0162
+      },
+      "shrink_minutes": 540.0,
+      "rate_scale": 1.0,
+      "test_logloss": 0.47491,
+      "test_logloss_anterior": 0.49768,
+      "cut_utc": "2026-09-07T00:00:00+00:00"
+    },
+    "PLAYER_TACKLES": {
+      "priors": {
+        "D": 1.6396,
+        "DEFAULT": 1.3832,
+        "M": 1.7122,
+        "F": 0.8405,
+        "G": 0.0269
+      },
+      "shrink_minutes": 540.0,
+      "rate_scale": 1.0,
+      "test_logloss": 0.44835,
+      "test_logloss_anterior": 0.4796,
+      "cut_utc": "2026-09-07T00:00:00+00:00"
     }
   },
   "opponent": {
@@ -101,10 +130,6 @@
       "k_matches": 10.0,
       "beta": 0.5
     },
-    "PLAYER_FOULS_COMMITTED": {
-      "k_matches": 10.0,
-      "beta": 0.5
-    },
     "PLAYER_SCORER": {
       "k_matches": 10.0,
       "beta": 0.5
@@ -112,6 +137,10 @@
     "PLAYER_CARDS": {
       "k_matches": 10.0,
       "beta": 0.5
+    },
+    "PLAYER_FOULS_COMMITTED": {
+      "k_matches": 10.0,
+      "beta": 1.0
     }
   },
   "cut_utc": "2026-10-28T18:00:00+00:00",

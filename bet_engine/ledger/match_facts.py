@@ -61,12 +61,13 @@ def team_stats_from_detail(fx: dict) -> dict[str, dict[str, int | None]] | None:
         if side is None or not stats:
             continue
         out[side] = {"corners": _stat_value(stats, "Corner Kicks"),
-                     "yellow": _stat_value(stats, "Yellow Cards"), "red": _stat_value(stats, "Red Cards")}
+                     "yellow": _stat_value(stats, "Yellow Cards"), "red": _stat_value(stats, "Red Cards"),
+                     "saves": _stat_value(stats, "Goalkeeper Saves")}
     return out if set(out) == {"home", "away"} else None
 
 
 def goal_timeline(fx: dict) -> list[list[Any]] | None:
-    """[[lado, elapsed, extra], ...] de los goles en 90' (P8 fase 2), o None si no hay eventos.
+    """[[lado, elapsed, extra, propia_meta], ...] de los goles en 90' (P8 fase 2), o None si no hay eventos.
 
     Sin penaltis fallados ni prórroga. Si el número de goles por equipo no coincide con el marcador
     a 90' (`score.fulltime`), None: la línea no es fiable."""
@@ -86,7 +87,8 @@ def goal_timeline(fx: dict) -> list[list[Any]] | None:
             return None
         if elapsed > 90:
             continue
-        out.append([side, elapsed, extra if isinstance(extra, int) else None])
+        # 4.º campo: gol en propia meta (cuenta para el marcador, no para "va por delante", regla 30).
+        out.append([side, elapsed, extra if isinstance(extra, int) else None, ev.get("detail") == "Own Goal"])
     ft = (fx.get("score") or {}).get("fulltime") or {}
     counts = [sum(1 for g in out if g[0] == s) for s in ("home", "away")]
     return out if counts == [ft.get("home"), ft.get("away")] else None
@@ -143,8 +145,8 @@ def _stats_from_ledger(db_path: Path | str | None, fixture_id: int,
         return None
     try:
         with closing(sqlite3.connect(str(db_path))) as conn:
-            rows = conn.execute("SELECT team_id, corner_kicks, yellow_cards, red_cards FROM api_fixture_stats "
-                                "WHERE fixture_id = ?", (fixture_id,)).fetchall()
+            rows = conn.execute("SELECT team_id, corner_kicks, yellow_cards, red_cards, goalkeeper_saves "
+                                "FROM api_fixture_stats WHERE fixture_id = ?", (fixture_id,)).fetchall()
     except sqlite3.Error:
         return None
     by_team = {r[0]: r for r in rows}
@@ -153,7 +155,7 @@ def _stats_from_ledger(db_path: Path | str | None, fixture_id: int,
         row = by_team.get(tid)
         if row is None:
             return None
-        out[side] = {"corners": row[1], "yellow": row[2] or 0, "red": row[3] or 0}
+        out[side] = {"corners": row[1], "yellow": row[2] or 0, "red": row[3] or 0, "saves": row[4]}
     return out
 
 
@@ -222,7 +224,8 @@ def build_facts(score: dict[str, int], summary: dict[str, Any] | None, *,
                       team_names=dict(team_names or {}),
                       goals=tuple((g[0], int(g[1]), g[2]) for g in goals) if isinstance(goals, list) else None,
                       half_corners=half_corners, half_cards=half_cards,
-                      players=summary.get("players") if isinstance(summary.get("players"), dict) else None)
+                      players=summary.get("players") if isinstance(summary.get("players"), dict) else None,
+                      saves=pair("saves"))
 
 
 class FactsLookup:

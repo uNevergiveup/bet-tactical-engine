@@ -51,6 +51,7 @@ _FAMILY_BY_PREFIX = (
     ("gd_win_to_nil_", "WIN_TO_NIL"),
     ("gd_excl_", "TEAM_EXCLUDED"),
     ("gd_res_btts_", "RESULT_AND_BTTS"),
+    ("gd_win_btts_", "WIN_AND_BTTS"),
     ("gd_btts_any_win_", "BTTS_AND_ANY_WIN"),
     ("gd_btts_total_", "BTTS_AND_TOTAL"),
     ("gd_dc_total_", "DOUBLE_CHANCE_AND_TOTAL"),
@@ -66,7 +67,7 @@ FAMILIES = frozenset(f for _, f in _FAMILY_BY_PREFIX)
 PARTITION_FAMILIES = frozenset({
     "HALF_MOST_GOALS", "GOALS_ODD_EVEN", "EXACT_TOTAL_GOALS", "WINNING_MARGIN", "WIN_BY_EXACTLY",
     "HT_FT", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "TEAM_TO_SCORE", "WIN_TO_NIL", "WIN_TO_NIL_HALF", "CLEAN_SHEET", "RESULT_AND_BTTS",
-    "BTTS_AND_ANY_WIN", "BTTS_AND_TOTAL", "WIN_BOTH_HALVES", "H1_RESULT_AND_TOTAL",
+    "WIN_AND_BTTS", "BTTS_AND_ANY_WIN", "BTTS_AND_TOTAL", "WIN_BOTH_HALVES", "H1_RESULT_AND_TOTAL",
 })
 MAX_HALF_GOALS = 7  # truncado por equipo y mitad al enumerar 1.ª × 2.ª parte
 
@@ -253,6 +254,11 @@ def _classify_key(header: str, sel: str, side_of: SideOf) -> str | None:  # noqa
             if {w, l} == {"h", "a"}:
                 return f"gd_res_btts_{w}_no"
         return None
+    # "<Equipo> gana y ambos equipos marcan | Sí/No" (2026-12-08): binario por equipo; el Sí es el mismo
+    # suceso que gd_res_btts_<x>_yes, pero el No es su complemento, así que va en su propia familia.
+    m = re.fullmatch(r"(.+?) gana y ambos equipos marcan", base)
+    if m and yn and _code(m.group(1), side_of) in ("h", "a"):
+        return f"gd_win_btts_{_code(m.group(1), side_of)}_{yn}"
     if base == "ambos equipos marcan y cualquier equipo gana" and yn:
         return f"gd_btts_any_win_{yn}"
     m = re.fullmatch(r"ambos equipos marcan y total de goles (\d+[.,]5)", base)
@@ -448,6 +454,8 @@ def outcome(key: str, fh: int, fa: int, hh: int | None = None, ha: int | None = 
         return r == res and btts == (yn == "yes")
     if fam == "BTTS_AND_ANY_WIN":
         return (fh > 0 and fa > 0 and r != "d") == (parts[-1] == "yes")
+    if fam == "WIN_AND_BTTS":  # gd_win_btts_{h|a}_{yes|no}
+        return (fh > 0 and fa > 0 and r == parts[3]) == (parts[4] == "yes")
     if fam == "BTTS_AND_TOTAL":
         yn, direction, line = parts[3], parts[4], f"{parts[5]}_{parts[6]}"
         return ((fh > 0 and fa > 0) == (yn == "yes")) and _ou(total, direction, line)
@@ -545,7 +553,7 @@ def _group_id(key: str) -> str | None:
         return f"{fam}:{p[4]}"
     if fam == "WIN_TO_NIL_HALF":
         return f"{fam}:{p[5]}:{p[6]}"
-    if fam == "CLEAN_SHEET":
+    if fam in ("CLEAN_SHEET", "WIN_AND_BTTS"):
         return f"{fam}:{p[3]}"
     return fam
 

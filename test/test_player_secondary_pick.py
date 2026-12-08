@@ -109,13 +109,16 @@ class PlayerSettlementTest(unittest.TestCase):
         self.assertIs(run("PLAYER_CARDS", "player_player_cards_1_plus_nicolas_raskin", "Raskin, Nicolas"), True)
         self.assertEqual(run("PLAYER_CARDS", "player_player_cards_1_plus_luka_modric", "Luka Modric"), "PUSH")
         self.assertEqual(run("PLAYER_CARDS", "player_player_cards_1_plus_x", "Fulano Inexistente"), "NOT_SUPPORTED")
-        # Faltas = cometidas + recibidas; remates por estadística de jugador (solo partidos a 90').
+        # Faltas = solo cometidas (regla 60 de Bwin): 1 cometida + 1 recibida no llega a 2+, sí a 1+.
+        # Remates por estadística de jugador (solo partidos a 90').
         fx = {**self.FX, "fixture": {"status": {"short": "FT"}},
               "players": [{"players": [{"player": {"id": 0}, "statistics": [{"games": {"minutes": 90},
                                                                               "fouls": {"committed": 1, "drawn": 1},
                                                                               "shots": {"total": None, "on": None}}]}]}]}
         f2 = MatchFacts(hg=2, ag=1, status="FT", players=ps.player_summary(fx))
         self.assertIs(settle_any("PLAYER_FOULS_COMMITTED", "player_player_fouls_committed_2_plus_n_raskin", hg=2, ag=1,
+                                 facts=f2, literal="Nicolas Raskin"), False)
+        self.assertIs(settle_any("PLAYER_FOULS_COMMITTED", "player_player_fouls_committed_1_plus_n_raskin", hg=2, ag=1,
                                  facts=f2, literal="Nicolas Raskin"), True)
         self.assertIs(settle_any("PLAYER_SHOTS", "player_player_shots_1_plus_n_raskin", hg=2, ag=1,
                                  facts=f2, literal="Nicolas Raskin"), False)

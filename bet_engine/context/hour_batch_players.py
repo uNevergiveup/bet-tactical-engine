@@ -14,15 +14,20 @@ from prematch_cache_record import acquisition_before, historical_available, temp
 METRICS = {
     "PLAYER_SHOTS": ("total_shots", (("shots", "total"),)),
     "PLAYER_ON_TARGET": ("shots_on_target", (("shots", "on"),)),
-    # Bwin "Jugador - Total de faltas (N+)" cuenta faltas COMETIDAS + RECIBIDAS (inferido el 2026-12-07:
-    # 1.530 cuotas de 22 partidos terminados; implícita 79,5/50,7/26,3 % en 1+/2+/3+ frente a 77,6/51,7/
-    # 27,6 % de cometidas + recibidas y 53,9/23,4/10,0 % de solo cometidas). La familia conserva su nombre.
-    "PLAYER_FOULS_COMMITTED": ("fouls_committed_plus_drawn", (("fouls", "committed"), ("fouls", "drawn"))),
+    # Bwin "Jugador - Total de faltas (N+)" sin "a favor" = regla 60: solo faltas COMETIDAS (reglamento
+    # Bwin, confirmado por el usuario el 2026-12-08; sustituye a la inferencia del 2026-12-07 de cometidas +
+    # recibidas). Las recibidas solo cuentan en mercados "a favor" (regla 61), que no se modelan aquí.
+    "PLAYER_FOULS_COMMITTED": ("fouls_committed", (("fouls", "committed"),)),
     "PLAYER_ASSISTS": ("assists", (("goals", "assists"),)),
     # Bwin "Recibe una tarjeta": amarilla o roja (2026-12-07; antes solo amarillas y sin precio).
     "PLAYER_CARDS": ("cards_yellow_or_red", (("cards", "yellow"), ("cards", "red"))),
     "PLAYER_SCORER": ("goals", (("goals", "total"),)),
     "PLAYER_GOAL_OR_ASSIST": ("goals_plus_assists", (("goals", "total"), ("goals", "assists"))),
+    # 2026-12-08: fuera de juego = `offsides` (campo suelto del bloque de estadísticas, clave None).
+    # Entradas = solo `tackles.total`: la regla 56 de Bwin dice que interceptar un pase no es entrada
+    # (confirmado por el usuario; sustituye a la inferencia de entradas + intercepciones de ~4.300 cuotas).
+    "PLAYER_TACKLES": ("tackles", (("tackles", "total"),)),
+    "PLAYER_OFFSIDES": ("offsides", (("offsides", None),)),
 }
 
 
@@ -213,6 +218,11 @@ def stat_value(stats, block, key):
     caché, 2026-12-07), así que `null` dentro de un bloque presente es 0. Tratarlo como dato
     ausente dejaba en la muestra solo los partidos con el suceso e inflaba la tasa. Bloque ausente
     = sin dato."""
+    if key is None:  # campo suelto (p. ej. `offsides`): presente con null = 0; ausente = sin dato
+        if block not in stats:
+            return None
+        value = stats.get(block)
+        return 0 if value is None else _count(value)
     block_doc = stats.get(block)
     if not isinstance(block_doc, dict):
         return None

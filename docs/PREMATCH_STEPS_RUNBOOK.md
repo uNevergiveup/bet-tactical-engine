@@ -1131,10 +1131,19 @@ API-Football, por id de jugador):
 | 2+ | 50,7 % | 23,4 % | 23,7 % | 51,7 % |
 | 3+ | 26,3 % | 10,0 % | 7,9 % | 27,6 % |
 
-`hour_batch_players.METRICS["PLAYER_FOULS_COMMITTED"]` suma `fouls.committed` y `fouls.drawn` (la
-familia conserva el nombre) y `config/player_props.json` se reajustó con ese contrato (fuera de
-muestra: 54,3 % predicho frente a 51,5 % real). No hay texto de reglas de Bwin que lo confirme: si el
-usuario lo verifica en las reglas, anotarlo aquí.
+**Corrección 2026-12-08 (reglamento de Bwin, confirmado por el usuario):** "Total de faltas" sin "a
+favor" se liquida por la **regla 60**: solo cuentan las faltas **cometidas**, es decir, las
+infracciones pitadas que dan tiro libre o penalti (con ventaja no cuenta, aunque luego haya
+tarjeta). Las recibidas solo cuentan si el título dice "a favor" (**regla 61**). Bwin toma el dato
+de StatsBomb. La tabla de arriba queda como registro de una inferencia equivocada: la implícita de
+Bwin cuadraba con la suma, pero el reglamento manda. Por eso
+`hour_batch_players.METRICS["PLAYER_FOULS_COMMITTED"]` y `player_settlement._STAT_FIELDS` cuentan ya
+solo `fouls.committed`, y `config/player_props.json` se reajustó con ese contrato (fuera de muestra:
+log-loss 0,4749 frente a 0,4977 antes del ajuste; previas por 90' D 1,00, M 1,22, F 1,19;
+encogimiento de 540 minutos; factor rival k=10, β=1). El informe está en
+`audit/iteracion_2_9_faltas_cometidas/informe.json`. Si la implícita de Bwin sigue cuadrando con la
+suma, el motor verá ahora sistemáticamente que las faltas de jugador están caras (ventaja en «Menos»
+o ninguna): es lo esperado, no un fallo.
 
 
 ## Cuotas de referencia: Pinnacle vía The Odds API (plan gratuito, 2026-12-07)
@@ -1161,6 +1170,13 @@ llamada queda en la tabla `odds_api_calls` con lo que la API dice que queda; `bu
 Props, córners y tarjetas no se piden (en The Odds API, los props de fútbol solo están en casas de
 EE. UU.).
 
+**Desde la consola (2026-12-08).** En «Lotes por hora», el paso 4 «Precio de referencia Pinnacle» pide
+solo las ligas de los prefinalistas del lote, en la ventana de sus horarios
+(`capture --fixture-ids …`; la etapa `early`/`mid`/`close` sale de lo que falta para el primero). Hazlo antes de
+«Actualizar»: el refresh añade la justa de Pinnacle a `numeros_motor.json` y al encargo del cierre
+(`referencia_externa`, solo 1X2 y goles a 90'). Repetirlo en las 2 h previas deja la captura de cierre para el CLV.
+La pestaña «Cuotas de referencia» sigue para capturas por etapa de todo el día, `compare` y `value-report`.
+
 **Rutina diaria.**
 1. Temprano (T-48h a T-20h): Bwin con `tools/horizon_scan.py` para D+1 y, a la vez,
    `odds_api_cli.py plan --stage early` → `capture --stage early --confirm-external`.
@@ -1184,3 +1200,24 @@ poisson`); si Pinnacle ofrece la x.5, se usa directa. Poisson no recoge la sobre
 trata el EV de esas filas con más cautela que el de 1X2. Betfair Exchange también devuelve `h2h_lay`
 aunque no se pida; se guarda sin `canonical_key` y no se usa. Primera captura real (2026-12-07,
 etapa early, Champions): 18 partidos, 2 créditos, Pinnacle con 1X2 y totales en los 18.
+
+## Reglamento de fútbol de Bwin en la liquidación (2026-12-08)
+
+El usuario compartió el reglamento de fútbol de Bwin. Correcciones aplicadas:
+
+- **Goleador (reglas 17c y 49)**: vale si el jugador sale al campo, aunque sea suplente; solo se anula si
+  no juega. `player_settlement.player_summary` guarda `played` (jugadores con minutos) y `settle` liquida el
+  goleador del suplente que entró. El resto de props de jugador se sigue anulando si no es titular.
+- **Entradas (regla 56)**: interceptar un pase no es entrada. Motor y liquidación cuentan solo
+  `tackles.total`; `config/player_props.json` reajustado (log-loss fuera de muestra 0,4484 frente a 0,4796;
+  previas por 90' D 1,64, M 1,71, F 0,84). Informe: `audit/iteracion_2_10_entradas_solo_tackles/`.
+- **Va por delante en cualquier momento (regla 30)**: los goles en propia meta no cuentan.
+  `match_facts.goal_timeline` añade un 4.º campo (`True` si es propia meta) y
+  `half_goal_markets.settle_lead` los salta; una línea antigua de 3 campos se lee como sin propia meta.
+- **Faltas (reglas 60 y 61)**: solo cometidas, salvo mercados "a favor" (ver arriba).
+
+Ya cuadraban: prórroga y penaltis fuera; tarjetas 1/2/3 con rango conservador; palo no es a puerta y el
+bloqueado es remate; paradas de todos los porteros del equipo; propia meta no cuenta para goleador y sí
+para el equipo. No medible con API-Football: córners concedidos y no sacados, tarjetas a quien no está en el
+campo y la diferencia de proveedor (Opta/StatsBomb frente a API-Football).
+

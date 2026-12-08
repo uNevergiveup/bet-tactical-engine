@@ -161,7 +161,7 @@ def _verified_catalog_prices(entries):
 # Familias con regla comercial documentada pero sin reconciliar API-Football ↔ Opta/Bwin: el motor
 # las valora (números para el analista, PICK_LLM) y la política las deja sin stake del motor.
 MODELABLE_UNVERIFIED_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY",
-                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE"})
+                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "SAVES_TEAM"})
 
 
 def _is_modelable_unverified(entry):
@@ -645,6 +645,7 @@ def _match_dossier(steps, args, event_dir, target, pre, now, options=None):
                     "request_statuses": statuses}
         dossier = build_dossier(ident, inputs["rows_by_id"], inputs["history_ids"],
                                 standings=inputs["standings"], injuries=inputs["injuries"],
+                                domestic_standings=inputs.get("domestic_standings"),
                                 h2h_rows=inputs["h2h_rows"], target_row=inputs["target_row"],
                                 history_cap=getattr(args, "dossier_history", 20), now_utc=now.isoformat(),
                                 prop_options=options)
@@ -773,13 +774,20 @@ def _market_review_rules():
         "Usa las agregaciones ya calculadas en `ficha_partido.md` (misma sede, solo liga, solo entrenador actual, por fuerza del "
         "rival, contra rivales de perfil parecido) en lugar de recalcular medias globales.",
         "Indica qué cambio concreto de XI, rol o precio cambiaría el análisis. Un vínculo indirecto equipo→total requiere justificar la contribución del rival.",
-        "En cada candidato escribe requires_confirmed_xi como booleano. Usa false solo si es un mercado colectivo y "
-        "la tesis se sostiene con las variantes plausibles de XI. Explica esas variantes en lineup_condition. "
-        "Usa true si depende de una titularidad, un rol, minutos o una estructura aún por confirmar.",
+        "En cada candidato escribe requires_confirmed_xi como booleano. Usa false si la tesis se sostiene con las "
+        "variantes plausibles de XI y true si depende de una titularidad, un rol, minutos o una estructura aún por "
+        "confirmar; explica el XI probable y sus variantes en lineup_condition. Desde 2026-12-08 el flag ya no aparta "
+        "a un mercado colectivo del cierre sin XI: el cierre decide con el XI probable (picks tempranos, antes de que "
+        "la cuota se ajuste) y el refresh de T-75 solo puede vetar si el XI real rompe la tesis. Los props de jugador "
+        "sí esperan al XI.",
         "Compara el precio con una estimación acreditada para el mismo contrato. Usa 1/cuota como umbral bruto en contratos binarios sin devolución.",
         "Revisa `quant_policy` en cada opción: prioriza contratos con `bet_authorized = true` o `CANDIDATO_PROP_PENDIENTE_XI` (`GOALS_FT` con n>=12 y EV>=+5%, "
-        "y `PLAYER_PROPS` de tiros/faltas con muestra titular). Descarta opciones con `leak_guard_blocked = true` (Córners UNDER con n<14, 1ª parte con muestra corta "
-        "y 1X2/DNB/DC inter-liga sin ajuste Elo) y no repitas dos contratos del mismo `correlation_axis` en un mismo partido.",
+        "y `PLAYER_PROPS` de tiros/faltas con muestra titular). Descarta opciones con `leak_guard_blocked = true` (Córners UNDER con n<14, 1ª parte con muestra corta), "
+        "salvo las familias de resultado (1X2, DNB, DC, hándicap, descanso/final, resultado al minuto, margen...) "
+        "frenadas solo por el cruce entre ligas sin Elo: su ancla es el precio sin margen y siguen valiendo para "
+        "PICK_LLM, pero la `p_model` del motor y su EV NO son señal (`aviso_motor` en `numeros_preseleccion`; en el "
+        "lote 2026-12-08 el motor daba 47 % al Bayern en el 1X2 frente al 79 % del mercado). No elijas un candidato "
+        "por su divergencia motor-precio en esas familias. No repitas dos contratos del mismo `correlation_axis` en un mismo partido.",
         "Trata diagnostic_uncalibrated y card_review como exploratorios. Distingue amarillas de API-Football de tarjetas liquidadas en Bwin.",
         "Para props de jugador, revisa player_prop_coverage y player_evidence. Coteja identidad, competición, minutos, "
         "titularidad histórica, posición, muestra válida y ausencias de datos para el umbral exacto. "
@@ -815,24 +823,57 @@ def _attach_preselection_numbers(row):
     except Exception as exc:  # noqa: BLE001 - informativo, nunca aborta prepare
         print(f"  [WARN] {row.get('fixture_id')}: números de preselección no calculados: {exc}")
         return
+    refs = _preselection_references(row.get("fixture_id"))
     for option in options:
         if option.get("selection_id") in numbers:
             option["numeros_preseleccion"] = numbers[option["selection_id"]]
+            ref = refs.get(option.get("canonical_key") or "")
+            odd = option.get("odd")
+            if ref and odd:
+                p = float(ref["p_fair"])
+                option["numeros_preseleccion"]["referencia_externa"] = {
+                    "casa": ref["bookmaker"], "p_justa": round(p, 4), "cuota_justa": round(1.0 / p, 3),
+                    "ev_bwin_vs_ref": round(float(odd) * p - 1.0, 4), "capturada_utc": ref["captured_at_utc"],
+                    "metodo": ref.get("method")}
+
+
+def _preselection_references(fixture_id):
+    """Pinnacle (The Odds API) ya capturado en el ledger para este fixture, sin red. Lote 2026-12-08
+    20:00: la captura llegó después de la preselección y el analista eligió sin esa señal; si se captura
+    antes de `hour-batch-prepare`, cada opción 1X2/goles a 90' la trae en `numeros_preseleccion`."""
+    if fixture_id is None:
+        return {}
+    try:
+        from bet_engine.acquisition import odds_api
+        from bet_engine.ledger import external_odds, store
+
+        return external_odds.latest_reference(store.default_db_path(), odds_api.load_config(), int(fixture_id))
+    except Exception:  # noqa: BLE001 - informativo, nunca aborta prepare
+        return {}
 
 
 def _preselection_reach_lines(results, per_fixture=5):
     """Encargo, Fase 2: qué puede llegar a apuesta en el cierre y las opciones más cercanas a un
     PICK_LLM por partido. Sin esto se elegían prefinalistas que pedían 5-6 pp y acababan en NO_BET."""
     from bet_engine.context.engine_numbers import (ANCHOR_BLEND_SUFFIX, MIN_CONTEXT_PP_FOR_PICK_LLM,
-                                                   PRESELECTION_LIST_MIN_ANCHOR, PRESELECTION_MAX_PP,
+                                                   PREFERRED_ODD_BAND, PRESELECTION_LIST_MIN_ANCHOR,
+                                                   PRESELECTION_MAX_PP, PRESELECTION_MAX_PP_CAP,
+                                                   PRESELECTION_MAX_PP_REL, price_anchored_despite_leak,
                                                    preselection_reach)
+
+    lo, hi = PREFERRED_ODD_BAND
 
     lines = [
         "### Alcance en el cierre (`numeros_preseleccion` en cada opción de lote.json)",
         "Cada opción trae la misma **ancla** que verá el cierre y `pp_para_pick_llm`: los puntos de contexto que el "
         "analista de cierre tendría que justificar con hechos que la cuota no recoge para un PICK_LLM (EV >= +3 %). "
         "Que la familia esté calibrada no basta: el motor casi nunca autoriza stake (`stake_motor_autorizado`).",
-        f"Regla: un prefinalista sin stake autorizado por el motor debe pedir como mucho {PRESELECTION_MAX_PP:+.1f} pp. "
+        "Regla: un prefinalista sin stake autorizado por el motor debe pedir como mucho `pp_max_preseleccion`: el "
+        f"{PRESELECTION_MAX_PP_REL:.0%} del ancla, entre {PRESELECTION_MAX_PP:+.1f} y {PRESELECTION_MAX_PP_CAP:+.1f} pp "
+        "(una cuota baja pide más pp absolutos por el margen, pero el mismo salto relativo). "
+        f"**Franja preferida de cuotas: {lo:.2f}–{hi:.2f}** (`en_franja_preferida`). Elige primero dentro de ella; "
+        "una cuota fuera de la franja solo si es claramente el mejor ángulo del partido, y entonces "
+        "`exploratory_reason` debe decir por qué compensa el riesgo de esa cuota. "
         "En `exploratory_reason` di cuántos pp pide y qué hecho concreto, todavía no recogido por la cuota (baja "
         "reciente, rol nuevo, incentivo, descanso, clima, árbitro), podría cubrirlos. Si ningún mercado del partido "
         "queda a tiro, no lo elijas: un NO_BET seguro no merece research ni cierre. `hour-batch-research` y "
@@ -842,6 +883,11 @@ def _preselection_reach_lines(results, per_fixture=5):
         f"al menos {MIN_CONTEXT_PP_FOR_PICK_LLM:+.1f} pp de contexto fuera de precio, aunque el ancla ya llegue a EV "
         ">= +3 % (`pp_hasta_ev_minimo` <= 0): con una fuente `+DATOS` esa ventaja sale solo del empuje de datos de "
         "una familia sin calibrar, que en el ledger no mejora al precio sin margen.",
+        "Si el partido tiene captura de Pinnacle (The Odds API) anterior a este prepare, las opciones 1X2 y goles a 90' "
+        "traen `referencia_externa` en `numeros_preseleccion`: `ev_bwin_vs_ref` es lo que Bwin paga por encima (+) o "
+        "por debajo (−) del precio justo de Pinnacle. Con −5 % o peor el mercado afilado no ve ese lado; >= +2 % es "
+        "valor externo, independiente del motor, y merece prioridad. Es precio, no contexto. Para que llegue aquí, "
+        "captura Pinnacle antes de `hour-batch-prepare`.",
     ]
     for row in results:
         if row.get("status") != "REVISABLE":
@@ -851,26 +897,42 @@ def _preselection_reach_lines(results, per_fixture=5):
             nums = option.get("numeros_preseleccion") or {}
             if nums.get("pp_para_pick_llm") is None and not nums.get("stake_motor_autorizado"):
                 continue
-            if (option.get("quant_policy") or {}).get("leak_guard_blocked"):
+            qp = option.get("quant_policy") or {}
+            if qp.get("leak_guard_blocked") and not price_anchored_despite_leak(option.get("market_family"), qp):
                 continue
             if (nums.get("ancla") or 0.0) < PRESELECTION_LIST_MIN_ANCHOR and not nums.get("stake_motor_autorizado"):
                 continue
             gap = nums.get("pp_hasta_ev_minimo")
-            ranked.append((not nums.get("stake_motor_autorizado"),
-                           gap if gap is not None else (nums.get("pp_para_pick_llm") or 0.0), option, nums))
-        ranked.sort(key=lambda t: (t[0], t[1]))
+            pp = gap if gap is not None else (nums.get("pp_para_pick_llm") or 0.0)
+            # Orden: stake del motor, a tiro, franja preferida, y dentro de cada grupo el hueco relativo al ancla
+            # (en pp absolutos las cuotas bajas siempre salían las últimas).
+            rel = pp / max(float(nums.get("ancla") or 0.0), 0.01)
+            ranked.append(((not nums.get("stake_motor_autorizado"), preselection_reach(nums) is not None,
+                            not nums.get("en_franja_preferida"), rel),
+                           pp, option, nums))
+        ranked.sort(key=lambda t: t[0])
         if not ranked:
             lines.append(f"- {row['fixture_id']} {row['home']} – {row['away']}: ninguna opción con PICK_LLM posible "
                          f"y ancla >= {PRESELECTION_LIST_MIN_ANCHOR:.0%}.")
             continue
         within = sum(1 for _, pp, _, nums in ranked if preselection_reach(nums) is None)
+        in_band = sum(1 for _, _, _, nums in ranked if preselection_reach(nums) is None and nums.get("en_franja_preferida"))
         lines.append(f"- {row['fixture_id']} {row['home']} – {row['away']}: {within} opciones a tiro con ancla "
-                     f">= {PRESELECTION_LIST_MIN_ANCHOR:.0%} (<= {PRESELECTION_MAX_PP:+.1f} pp o con stake del motor). "
-                     "Las más cercanas:")
+                     f">= {PRESELECTION_LIST_MIN_ANCHOR:.0%} (<= `pp_max_preseleccion` o con stake del motor), "
+                     f"{in_band} en la franja {lo:.2f}–{hi:.2f}. Las más cercanas:")
         for _, pp, option, nums in ranked[:per_fixture]:
             stake = " · stake del motor AUTORIZADO" if nums.get("stake_motor_autorizado") else ""
+            stake += "" if nums.get("en_franja_preferida") else " · fuera de franja"
+            if nums.get("pp_max_preseleccion") is not None and preselection_reach(nums) is not None:
+                stake += f" · pide más de {nums['pp_max_preseleccion']:+.1f} pp"
             if pp <= 0 and str(nums.get("fuente") or "").endswith(ANCHOR_BLEND_SUFFIX):
                 stake += " · ventaja solo por datos sin calibrar"
+            ref = nums.get("referencia_externa")
+            if ref:
+                stake += (f" · Pinnacle: Bwin {float(ref['ev_bwin_vs_ref']) * 100:+.1f} % frente a su justa"
+                          + (" (VALOR EXTERNO)" if float(ref["ev_bwin_vs_ref"]) >= 0.02 else ""))
+            if nums.get("aviso_motor"):
+                stake += " · p del motor NO fiable (entre ligas sin Elo): ancla = precio, el contexto de fuerza lo pones tú"
             lines.append(f"  - `{option['selection_id']}` {option.get('market_header_literal')} → "
                          f"{option.get('selection_literal')} @ {option.get('odd')}: ancla {nums['ancla'] * 100:.1f} % "
                          f"({nums['fuente']}) · faltan {pp:+.1f} pp{stake}")
@@ -1331,7 +1393,8 @@ def prepare(args, steps):
         "MUESTRA_INSUFICIENTE no inventes el efecto: dilo. Pregúntate quién hereda su papel (misma posición o banda) y "
         "qué mercados de segundo orden cambian (tiros o goles/asistencias del heredero, córners por esa banda, goles del "
         "equipo); el mercado principal suele descontar ya una baja conocida. Si la tesis depende del heredero, marca "
-        "`requires_confirmed_xi: true` y nombra al heredero en `watch_players`: se confirma con el XI (API o XI manual).",
+        "`requires_confirmed_xi: true` y nombra al heredero en `watch_players`: el cierre decide con el XI probable "
+        "y el refresh de T-75 comprueba al heredero con el XI (API o XI manual) para vetar si no juega.",
         "5. Descartar es un resultado válido, pero con motivo futbolístico o de precio (\"la cuota es justa porque…\", "
         "\"el guion probable no favorece ningún mercado ofrecido\"), nunca solo \"falta evidencia\". Si de verdad faltan "
         "datos, la ficha lo dirá en `Suficiencia`.",
@@ -1712,6 +1775,16 @@ def _watch_player_warnings(selections, packet_root) -> list[str]:
     return out
 
 
+def _waits_for_confirmed_xi(option):
+    """Solo los mercados fuera de partido/equipo (props de jugador) esperan al XI confirmado.
+
+    Decisión del usuario (2026-12-08): con picks tempranos (T-48h a T-20h) nunca habrá XI, y apartar
+    del cierre a los colectivos con `requires_confirmed_xi = true` dejaba el partido sin números del
+    motor y forzaba NO_BET. Ahora ese flag marca un candidato sensible al XI: el cierre decide con el
+    XI probable y el refresh de T-75 (modo solo-veto) lo contrasta con el XI real."""
+    return (option or {}).get("target_scope") not in {"MATCH", "HOME", "AWAY"}
+
+
 def _print_refresh_schedule(selections, rows, packet_root=None):
     if packet_root is not None:
         for warning in _watch_player_warnings(selections, packet_root):
@@ -1722,9 +1795,10 @@ def _print_refresh_schedule(selections, rows, packet_root=None):
             print(f"  {fid}: {folder}")
     print("[hour-batch] Horario de refresh por partido (hora de Madrid):")
     seen = {}
-    for item, _row, _option in selections:
+    for item, _row, option in selections:
         fid = item["fixture_id"]
-        needs_xi = seen.get(fid, False) or item.get("requires_confirmed_xi", True) is not False
+        # 2026-12-08: solo los props esperan al XI; los colectivos se deciden sin XI aunque sean sensibles a él.
+        needs_xi = seen.get(fid, False) or _waits_for_confirmed_xi(option)
         seen[fid] = needs_xi
     for fid, needs_xi in sorted(seen.items(), key=lambda kv: rows[kv[0]]["kickoff_utc"]):
         row = rows[fid]
@@ -1741,6 +1815,30 @@ def schedule(args, steps):
     _print_refresh_schedule(selections, {row["fixture_id"]: row for row in packet["fixtures"]},
                             packet_root=folder / "packets" / packet_id)
     return 0
+
+
+def _link_prefinalist_events(packet_root, rows, fixture_ids):
+    """Carpeta `prefinalistas/` del paquete con un enlace simbólico por prefinalista hacia su
+    `events/<fixture_id>/`, para navegar solo los partidos elegidos sin recorrer todo `events/`.
+    Se reconstruye en cada llamada (quita los enlaces de partidos que ya no son prefinalistas).
+    Nunca aborta: si el sistema de archivos no admite enlaces, el flujo sigue igual."""
+    try:
+        base = Path(packet_root) / "prefinalistas"
+        base.mkdir(parents=True, exist_ok=True)
+        for old in base.iterdir():
+            if old.is_symlink():
+                old.unlink()
+        for fid in sorted(set(fixture_ids)):
+            row = rows.get(fid) or {}
+            label = f"{row.get('home', '')}-{row.get('away', '')}"
+            label = "".join(c if c.isalnum() else "_" for c in label).strip("_")
+            target = Path(packet_root) / "events" / str(fid)
+            if target.is_dir():
+                (base / f"{fid}_{label}" if label else base / str(fid)).symlink_to(target.resolve(), target_is_directory=True)
+        return base
+    except OSError as exc:
+        print(f"  [WARN] no se pudo crear prefinalistas/: {exc}")
+        return None
 
 
 def research(args, steps):
@@ -1766,6 +1864,11 @@ def research(args, steps):
             grouped[item["fixture_id"]].append((item, option))
     if not grouped:
         raise ValueError("NO_SHORTLIST_FIXTURES_SELECTED_FOR_RESEARCH")
+
+    shortlist_dir = _link_prefinalist_events(
+        packet_root, rows, [item["fixture_id"] for item, _, _ in selections])
+    if shortlist_dir:
+        print(f"[hour-batch-research] prefinalistas: {shortlist_dir}")
 
     generated = 0
     for fid, candidates in sorted(grouped.items()):
@@ -2391,6 +2494,42 @@ def _prop_estimates_from_packet(steps, lote_path):
     return out
 
 
+def _attach_external_reference(numbers, cat_entries, fixture_id, *, db_path=None, cfg=None, now=None):
+    """Añade a cada fila 1X2/goles a 90' la probabilidad justa de Pinnacle/Betfair (The Odds API) ya
+    capturada en el ledger (`tools/odds_api_cli.py capture`, o la pantalla «Cuotas de referencia» de la
+    consola). Sin red: si no hay captura de ese partido, no añade nada. Informativo, nunca bloquea."""
+    from bet_engine.acquisition import odds_api
+    from bet_engine.ledger import external_odds, store
+
+    try:
+        cfg = cfg or odds_api.load_config()
+        refs = external_odds.latest_reference(db_path or store.default_db_path(), cfg, int(fixture_id), now=now)
+    except Exception as exc:  # noqa: BLE001 - informativo
+        print(f"[hour-batch-refresh] {fixture_id} aviso: referencia externa no leída ({exc})")
+        return
+    if not refs:
+        return
+    keys = {e.get("selection_id"): e.get("canonical_key") for e in cat_entries or []}
+    attached = 0
+    for r in numbers.get("filas") or []:
+        ref = refs.get(keys.get(r.get("selection_id")) or "")
+        if not ref or not r.get("cuota"):
+            continue
+        p = float(ref["p_fair"])
+        r["referencia_externa"] = {
+            "casa": ref["bookmaker"], "p_justa": round(p, 4), "cuota_justa": round(1.0 / p, 3),
+            "ev_bwin_vs_ref": round(float(r["cuota"]) * p - 1.0, 4), "capturada_utc": ref["captured_at_utc"],
+            "etapa": ref.get("stage"), "metodo": ref.get("method"),
+        }
+        attached += 1
+    numbers["referencia_externa_nota"] = (
+        "referencia_externa = precio justo (sin margen) de la casa afilada vía The Odds API, capturado antes que "
+        "este refresh. Es PRECIO, no contexto: no lo metas en context_factors. Si Bwin paga por encima "
+        "(ev_bwin_vs_ref >= +2 %) es una señal de valor independiente del motor; si paga por debajo, el mercado "
+        "afilado no ve la ventaja y el ancla merece desconfianza. metodo 'poisson' = derivada de línea asiática.")
+    numbers["referencias_externas_adjuntas"] = attached
+
+
 def _write_engine_numbers(steps, output, row, cat_entries, v_odds, devig_map, calibration, cross_league,
                           candidate_decisions, prop_estimates=None):
     """`numeros_motor.json` del fixture: probabilidades del motor y del mercado, ancla y estado de
@@ -2432,6 +2571,7 @@ def _write_engine_numbers(steps, output, row, cat_entries, v_odds, devig_map, ca
     except Exception as exc:  # noqa: BLE001 - informativo, nunca bloquea el cierre
         print(f"[hour-batch-refresh] {row['fixture_id']} aviso: numeros_motor no generado ({exc})")
         return
+    _attach_external_reference(numbers, cat_entries, row["fixture_id"])
     path = output / str(row["fixture_id"]) / "numeros_motor.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     steps._atomic_json(path, numbers)
@@ -2702,16 +2842,17 @@ def refresh(args, steps):
                               else "sin-xi")
         event_args = argparse.Namespace(**vars(args))
         event_args.lineup_mode = effective_mode
-        eligible, pending = [], []
+        eligible, pending, xi_sensitive = [], [], []
         for item, row, option in previous:
             reason = None
             if effective_mode == "sin-xi":
-                if option["target_scope"] not in {"MATCH", "HOME", "AWAY"}:
+                if _waits_for_confirmed_xi(option):
                     reason = "MARKET_SCOPE_REQUIRES_CONFIRMED_XI"
-                elif "requires_confirmed_xi" not in item:
-                    reason = "XI_DEPENDENCY_NOT_DECLARED"
-                elif item["requires_confirmed_xi"]:
-                    reason = "REQUIRES_CONFIRMED_XI"
+                elif item.get("requires_confirmed_xi", True) is not False:
+                    # 2026-12-08: ya no se aparta; se decide con el XI probable y T-75 puede vetar.
+                    xi_sensitive.append({"selection_id": item.get("selection_id"),
+                                         "lineup_condition": item.get("lineup_condition"),
+                                         "watch_players": item.get("watch_players") or []})
             if reason:
                 pending.append({**item, "reason": reason})
             else:
@@ -2727,7 +2868,8 @@ def refresh(args, steps):
                   "requested_lineup_mode": args.lineup_mode, "effective_lineup_mode": effective_mode,
                   "auto_lineup_check_reason": auto_lineup_reason,
                   "fixture_schedule_check": (target or {}).get("fixture_schedule_check"),
-                  "pending_lineup_candidates": pending}
+                  "pending_lineup_candidates": pending,
+                  "xi_sensitive_candidates": xi_sensitive}
         from bet_engine.context.closing_brief import (
             audit_prefinalist_player_attributions,
             build_closing_brief,
@@ -2877,8 +3019,13 @@ def refresh(args, steps):
             "árbitro y clima. Redacta esa lectura antes de mirar los números.",
             "Verifica identidad, corte, periodo, alcance, línea, política de liquidación y precio literal del mismo contrato en el TXT. "
             "Distingue muestra y patrón descriptivo de estimación probabilística y precio. Una línea vecina o pivote post-XI requiere evaluación propia.",
-            "En sin-xi, verifica la robustez de cada candidato a los escenarios plausibles de XI. Registra qué información sigue incierta. "
-            "Si la tesis depende de un XI concreto, déjala pendiente. Excluye los pending_lineup_candidates de la decisión financiera. "
+            "En sin-xi (picks tempranos: lo normal es que aún no haya alineaciones y **eso no es motivo de NO_BET ni de "
+            "dejar el candidato pendiente**), decide con el **XI probable**: el de las previas y el research, las bajas "
+            "confirmadas y el patrón de rotación del entrenador. Escribe qué XI das por hecho y qué variante plausible "
+            "rompería la tesis. Si una variante con probabilidad real la rompe, recógelo como `context_factor` negativo "
+            "(o veta si es la más probable), no como falta de datos. Los `xi_sensitive_candidates` se deciden igual, con "
+            "ese XI probable; el refresh de T-75 (modo solo-veto) los contrastará con el XI real. Solo los "
+            "`pending_lineup_candidates` (props de jugador) quedan fuera de la decisión financiera hasta el XI. "
             "En xi-confirmado, comprueba las condiciones de la tesis con la alineación registrada: posición real en el dibujo, "
             "emparejamientos frente a titulares reales del rival (descartando argumentos basados en jugadores que quedaron en el banquillo), "
             "riesgo de sustitución temprana y coherencia entre muestra larga y ventana reciente (últimas 3 y 5 titularidades).",
@@ -2926,6 +3073,9 @@ def refresh(args, steps):
                 "política, **ancla** y puntos de contexto que harían falta para un PICK_LLM. Es grande: busca las "
                 "filas por `selection_id` en vez de leerla entera. "
                 + numbers_doc.get("regla_ancla", ""))
+            if numbers_doc.get("referencias_externas_adjuntas"):
+                lines.append("**Referencia de casa afilada (Pinnacle vía The Odds API).** "
+                             + numbers_doc.get("referencia_externa_nota", ""))
             lines.extend(candidate_summary_lines(numbers_doc)
                          or ["- Ningún candidato tiene precio verificado con número del motor: consulta la tabla completa."])
             board = numbers_doc.get("props_para_pick_secundario") or []

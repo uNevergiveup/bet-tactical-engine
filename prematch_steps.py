@@ -2321,12 +2321,13 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     verdict = validate_cierre_llm_markdown(
         response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids, allocations=allocations
     )
+    decision_note = _record_llm_decision(args, response_path, offered_ids, allocations) if args.cierre_json else ""
     if verdict["status"] != "OK":
-        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}")
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}{decision_note}")
         return 1
     block = verdict["decision_block"]
     pivots = block.get("paper_pivots") or []
-    pivot_note = ""
+    pivot_note = decision_note
     if block["decision"] == "PICK_LLM":
         if not args.cierre_json:
             print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_REQUIRES_CIERRE_JSON")
@@ -2364,6 +2365,21 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         f"ratifies_quant_decision={block['ratifies_quant_decision']}{pivot_note}"
     )
     return 0
+
+
+def _record_llm_decision(args: argparse.Namespace, response_path: Path, offered_ids, allocations) -> str:
+    """Guarda la decisión final del cierre en `llm_decisions` (2026-12-08). Antes solo se ingería al
+    reprocesar `cierre.json`, que el refresh escribe antes de que exista la respuesta del LLM, así que la
+    tabla se quedó en el 2026-12-02. Clave (fixture_id, refresh_id): repetir el check la actualiza."""
+    from bet_engine.ledger.sync import ingest_llm_decision_file
+
+    refresh_id = args.cierre_json.expanduser().resolve().parent.name
+    try:
+        ingest_llm_decision_file(response_path, _ledger_db(args), fixture_id=args.fixture_id, refresh_id=refresh_id,
+                                 offered_selection_ids=offered_ids, allocations=allocations)
+    except Exception as exc:  # noqa: BLE001 - el registro nunca cambia el veredicto del check
+        return f"\nAVISO decisión no guardada en llm_decisions: {exc}"
+    return f"\nDecisión guardada en llm_decisions (refresh {refresh_id})"
 
 
 def _cierre_catalog_path(args: argparse.Namespace, row: dict) -> Path:

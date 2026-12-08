@@ -21,13 +21,15 @@ from typing import Any
 NOT_SUPPORTED = "NOT_SUPPORTED"
 PUSH = "PUSH"
 FAMILIES = frozenset({"PLAYER_SCORER", "PLAYER_CARDS", "PLAYER_SHOTS", "PLAYER_ON_TARGET",
-                      "PLAYER_FOULS_COMMITTED", "PLAYER_ASSISTS"})
-_KEY_RE = re.compile(r"^player_player_(scorer|cards|shots|on_target|fouls_committed|assists)_(\d+)_plus_")
+                      "PLAYER_FOULS_COMMITTED", "PLAYER_ASSISTS", "PLAYER_TACKLES", "PLAYER_OFFSIDES"})
+_KEY_RE = re.compile(r"^player_player_(scorer|cards|shots|on_target|fouls_committed|assists|tackles|offsides)_(\d+)_plus_")
 # Estadística de jugador de API-Football por clave (null dentro de un bloque presente = 0). Las faltas
-# de Bwin son cometidas + recibidas (2026-12-07). Remates y a puerta siguen la definición de la API,
+# de Bwin sin "a favor" son solo cometidas (regla 60, confirmado por el usuario el 2026-12-08).
+# Remates y a puerta siguen la definición de la API,
 # que cuenta el bloqueado como remate y el palo como no a puerta, igual que Bwin/Opta.
 _STAT_FIELDS = {"shots": (("shots", "total"),), "on_target": (("shots", "on"),),
-                "fouls_committed": (("fouls", "committed"), ("fouls", "drawn")), "assists": (("goals", "assists"),)}
+                "fouls_committed": (("fouls", "committed"),), "assists": (("goals", "assists"),),
+                "tackles": (("tackles", "total"),), "offsides": (("offsides", None),)}
 
 
 def _norm(text: Any) -> str:
@@ -69,12 +71,14 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
         return None
     subs = [(p.get("player") or {}).get("name") for team in lineups for p in team.get("substitutes") or []]
     stats: dict[str, dict[str, int]] = {}
+    played: list[list[Any]] = []  # [id, nombre] de quien jugó minutos (goleador: el suplente que entra cuenta)
     for block in fx.get("players") or []:
         for p in block.get("players") or []:
             pid = (p.get("player") or {}).get("id")
             st = (p.get("statistics") or [{}])[0]
             if pid is None or not (st.get("games") or {}).get("minutes"):
                 continue
+            played.append([pid, (p.get("player") or {}).get("name")])
             row = {}
             for kind, fields in _STAT_FIELDS.items():
                 vals = [_stat(st, b, k) for b, k in fields]
@@ -94,10 +98,15 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
             cards.append(pid)
     # Las estadísticas de jugador incluyen la prórroga: solo valen para partidos terminados en 90'.
     return {"starters": starters, "subs": [n for n in subs if n], "goals": goals, "cards": cards,
-            "stats": stats if status == "FT" else {}}
+            "played": played, "stats": stats if status == "FT" else {}}
 
 
-def _stat(stats: dict, block: str, key: str) -> int | None:
+def _stat(stats: dict, block: str, key: str | None) -> int | None:
+    if key is None:  # campo suelto (offsides)
+        if block not in stats:
+            return None
+        v = stats.get(block)
+        return 0 if v is None else (int(v) if isinstance(v, (int, float)) and v >= 0 else None)
     doc = stats.get(block)
     if not isinstance(doc, dict):
         return None
@@ -114,8 +123,16 @@ def settle(market_family: str | None, canonical_key: str | None, literal: Any,
     hits = [pid for pid, name in summary.get("starters") or [] if same_player(literal, name)]
     if len(hits) > 1:
         return NOT_SUPPORTED
+    if not hits and kind == "scorer" and summary.get("played") is not None:
+        # Goleador (reglas 17c y 49 de Bwin): vale si el jugador sale al campo, aunque sea suplente;
+        # solo se anula si no llega a jugar.
+        sub_hits = [pid for pid, name in summary.get("played") or [] if same_player(literal, name)]
+        if len(sub_hits) > 1:
+            return NOT_SUPPORTED
+        if sub_hits:
+            return sum(1 for pid in summary.get("goals") or [] if pid == sub_hits[0]) >= threshold
     if not hits:
-        # Suplente: Bwin anula. Sin casar con nadie de la convocatoria puede ser un nombre mal
+        # Suplente sin jugar, o prop que exige titular (tarjeta, estadísticas): Bwin anula. Sin casar con nadie de la convocatoria puede ser un nombre mal
         # escrito: no se arriesga un nulo.
         return PUSH if any(same_player(literal, n) for n in summary.get("subs") or []) else NOT_SUPPORTED
     if kind in ("scorer", "cards"):

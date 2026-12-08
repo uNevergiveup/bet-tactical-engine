@@ -297,6 +297,11 @@ def fit_total_lambda(line: float, over_price: float, under_price: float) -> floa
     return (lo + hi) / 2
 
 
+# Distancia máxima (en goles) entre una línea Bwin y la línea más cercana cotizada por la referencia
+# para derivarla por Poisson.
+MAX_POISSON_DISTANCE = 1.0
+
+
 def _total_key(side: str, line: float) -> str:
     return f"{side}_{str(float(line)).replace('.', '_')}_goals"
 
@@ -319,9 +324,13 @@ def total_lines_from_prices(lines: dict[float, dict[str, float]], *, max_line: f
             out[_total_key("under", point)] = (fair["under"], "directo")
     if lams:
         pmf = _poisson_cdf_table(sum(lams) / len(lams))
+        points = [p for p, sides in lines.items() if "over" in sides and "under" in sides]
         line = 0.5
         while line <= max_line:
-            if _total_key("over", line) not in out:
+            # Solo a ±1 gol de una línea que la casa cotiza (lote 2026-12-08 20:00): más lejos el Poisson
+            # simple infravalora el 0-0 y las colas (Menos de 0,5 salía a −43 %/−51 % frente a Bwin).
+            near = any(abs(line - p) <= MAX_POISSON_DISTANCE for p in points)
+            if near and _total_key("over", line) not in out:
                 p_over = sum(pmf[k] for k in range(len(pmf)) if k > line)
                 out[_total_key("over", line)] = (p_over, "poisson")
                 out[_total_key("under", line)] = (1.0 - p_over, "poisson")
@@ -497,10 +506,61 @@ def value_report(db_path: Path | str, cfg: dict[str, Any], *, threshold: float |
     }
 
 
+def latest_reference(db_path: Path | str, cfg: dict[str, Any], fixture_id: int, *,
+                     now: datetime | None = None) -> dict[str, dict[str, Any]]:
+    """canonical_key -> referencia justa más reciente (anterior a `now`) de un fixture, para el encargo
+    del cierre. Vacío si no hay capturas casadas con ese fixture: nunca llama a la red."""
+    try:
+        refs = reference_fair(db_path, cfg, [int(fixture_id)])
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    limit = now or datetime.now(timezone.utc)
+    out: dict[str, dict[str, Any]] = {}
+    for r in refs:
+        at = _parse_utc(r["captured_at_utc"])
+        if at is None or at > limit:
+            continue
+        prev = out.get(r["canonical_key"])
+        if prev is None or r["captured_at_utc"] > prev["captured_at_utc"]:
+            out[r["canonical_key"]] = r
+    return out
+
+
 def window_for_stage(kickoff_from: datetime, stage: str) -> tuple[datetime, datetime]:
     """Ventana de `commence_time` que conviene pedir en cada etapa, contada desde `kickoff_from` (ahora)."""
     if stage == "early":
         return kickoff_from + timedelta(hours=20), kickoff_from + timedelta(hours=48)
+    if stage == "mid":
+        return kickoff_from + timedelta(hours=2), kickoff_from + timedelta(hours=20)
     if stage == "close":
         return kickoff_from, kickoff_from + timedelta(hours=2)
-    raise ValueError("stage debe ser early o close")
+    raise ValueError("stage debe ser early, mid o close")
+
+
+def stage_for_lead(hours_to_kickoff: float) -> str:
+    """Etapa que corresponde a una captura hecha `hours_to_kickoff` horas antes del inicio."""
+    if hours_to_kickoff >= 20:
+        return "early"
+    if hours_to_kickoff > 2:
+        return "mid"
+    return "close"
+
+
+def fixtures_by_id(db_path: Path | str, fixture_ids: Iterable[int]) -> list[dict[str, Any]]:
+    ids = [int(x) for x in fixture_ids]
+    if not ids:
+        return []
+    _, rows = store.query_readonly(
+        db_path,
+        f"SELECT fixture_id, league_id, league, home, away, kickoff_utc, bwin_event_id FROM fixtures "
+        f"WHERE fixture_id IN ({','.join('?' for _ in ids)}) ORDER BY kickoff_utc", tuple(ids))
+    return rows
+
+
+def window_for_fixtures(rows: list[dict[str, Any]], *, margin_hours: float = 1.0) -> tuple[datetime, datetime]:
+    """Ventana de `commence_time` que cubre justo esos partidos (los de un lote), con margen."""
+    kicks = [k for k in (_parse_utc(r.get("kickoff_utc")) for r in rows) if k is not None]
+    if not kicks:
+        raise ValueError("Sin kickoff para esos partidos en el ledger")
+    margin = timedelta(hours=margin_hours)
+    return min(kicks) - margin, max(kicks) + margin

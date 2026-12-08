@@ -115,7 +115,7 @@ def settle_first_to_score(key: str, goals: Any) -> bool | str:
         return "NOT_SUPPORTED"
     period, pick = parsed
     in_period = []
-    for side, elapsed, _extra in goals:
+    for side, elapsed, _extra, *_ in goals:
         if elapsed is None:
             return "NOT_SUPPORTED"
         half = 1 if int(elapsed) <= 45 else 2
@@ -168,9 +168,13 @@ def settle_lead(key: str, goals: Any) -> bool | str:
         return "NOT_SUPPORTED"
     side, yes = parsed
     diff, led = 0, False
-    for g_side, elapsed, extra in sorted(goals, key=lambda g: (int(g[1]), int(g[2] or 0))):
+    # Regla 30 de Bwin: los goles en propia meta no cuentan para ir por delante. Una línea antigua sin
+    # el 4.º campo se lee como sin propia meta.
+    for g_side, elapsed, extra, *rest in sorted(goals, key=lambda g: (int(g[1]), int(g[2] or 0))):
         if elapsed is None:
             return "NOT_SUPPORTED"
+        if rest and rest[0]:
+            continue
         diff += 1 if g_side == "home" else -1
         led = led or (diff > 0 if side == "home" else diff < 0)
     return led == yes

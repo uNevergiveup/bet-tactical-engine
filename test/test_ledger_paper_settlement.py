@@ -65,7 +65,7 @@ class PaperSettlementTests(unittest.TestCase):
             self.assertEqual(rows[sid]["settlement_status"], "SETTLED")
 
     def test_familia_no_soportada_queda_not_supported(self) -> None:
-        store.upsert_observation(self.db, _row("eh", "EUROPEAN_HANDICAP_1X2", "eh_m1_home"))
+        store.upsert_observation(self.db, _row("eh", "EUROPEAN_HANDICAP_1X2", "eh_m4_home"))
         self._write_liquidacion(5001, hg=2, ag=1)
         res = settle_paper_observations(
             self.db, now_utc="2026-12-01T20:00:00Z", min_hours_after_kickoff=3, outputs_root=self.outputs,

@@ -12,8 +12,9 @@ Uso:
   .venv/bin/python tools/odds_api_cli.py compare [--fixture-id ID] [--min-ev 0.02] [--format table|json]
   .venv/bin/python tools/odds_api_cli.py value-report [--min-ev 0.02] [--format table|json]
 
-Etapas: `early` pide los partidos que empiezan entre 20 y 48 h desde ahora; `close`, los de las
-próximas 2 h. Cada llamada cuesta nº de mercados (h2h + totals = 2) por liga y solo cobra si hay
+Etapas: `early` pide los partidos que empiezan entre 20 y 48 h desde ahora; `mid`, entre 2 y 20 h;
+`close`, los de las próximas 2 h. Con `--fixture-ids 1,2,3` (lo que usa la consola en cada lote) pide
+solo las ligas de esos partidos, en la ventana de sus horarios, y la etapa sale de cuánto falta. Cada llamada cuesta nº de mercados (h2h + totals = 2) por liga y solo cobra si hay
 partidos. Topes por defecto en config/odds_api.json: 450 créditos/mes y 15/día.
 """
 
@@ -49,15 +50,35 @@ def _table(cols: list[str], rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def build_plan(db: Path, cfg: dict[str, Any], stage: str, *, now: datetime,
-               leagues: list[int] | None = None) -> dict[str, Any]:
-    """Ligas a pedir en esta etapa (las del mapeo con partidos en el ledger, o las indicadas),
-    ordenadas por nº de partidos, con su coste y si caben en el presupuesto."""
+def _window(db: Path, stage: str | None, now: datetime, fixture_ids: list[int] | None):
+    """(stage, inicio, fin, partidos) de la captura: por etapa fija o, con `fixture_ids` (un lote de la
+    consola), la ventana justa de esos partidos y la etapa según cuánto falta para el primero."""
+    if fixture_ids:
+        rows = external_odds.fixtures_by_id(db, fixture_ids)
+        start, end = external_odds.window_for_fixtures(rows)
+        first = min(external_odds._parse_utc(r["kickoff_utc"]) for r in rows)
+        stage = stage or external_odds.stage_for_lead((first - now).total_seconds() / 3600)
+        return stage, max(start, now), end, rows
+    if not stage:
+        raise ValueError("Falta --stage (o --fixture-ids)")
     start, end = external_odds.window_for_stage(now, stage)
+    return stage, start, end, None
+
+
+def build_plan(db: Path, cfg: dict[str, Any], stage: str | None, *, now: datetime,
+               leagues: list[int] | None = None, fixture_ids: list[int] | None = None) -> dict[str, Any]:
+    """Ligas a pedir en esta etapa (las del mapeo con partidos en el ledger, o las indicadas),
+    ordenadas por nº de partidos, con su coste y si caben en el presupuesto. Con `fixture_ids`
+    solo las ligas de esos partidos y la ventana de sus horarios."""
+    stage, start, end, chosen = _window(db, stage, now, fixture_ids)
     mapping = {int(k): v for k, v in cfg["league_to_sport_key"].items()}
     cost = odds_api.credit_cost(cfg["markets"], cfg["bookmakers"])
-    fixtures = external_odds.fixtures_for_leagues(
-        db, leagues if leagues else mapping.keys(), start_utc=start.isoformat(), end_utc=end.isoformat())
+    if chosen is not None:
+        fixtures = chosen
+        leagues = sorted({int(f["league_id"]) for f in chosen if f.get("league_id") is not None})
+    else:
+        fixtures = external_odds.fixtures_for_leagues(
+            db, leagues if leagues else mapping.keys(), start_utc=start.isoformat(), end_utc=end.isoformat())
     by_league: dict[int, list[dict[str, Any]]] = {}
     for fx in fixtures:
         by_league.setdefault(int(fx["league_id"]), []).append(fx)
@@ -76,14 +97,19 @@ def build_plan(db: Path, cfg: dict[str, Any], stage: str, *, now: datetime,
                         "cost": cost, "action": "PEDIR" if ok else f"SALTAR: {why}"})
         if ok:
             spent += cost
+    for item in planned:
+        item["league"] = next((f.get("league") for f in by_league.get(item["league_id"], [])), None)
+        item["matches"] = [f"{f.get('home')} – {f.get('away')}" for f in by_league.get(item["league_id"], [])]
     return {"stage": stage, "window_utc": [start.isoformat(), end.isoformat()], "budget": status,
-            "planned_cost": spent, "leagues": planned}
+            "planned_cost": spent, "leagues": planned,
+            "missing_fixture_ids": sorted(set(fixture_ids or []) - {int(f["fixture_id"]) for f in fixtures})}
 
 
-def run_capture(db: Path, cfg: dict[str, Any], client: odds_api.OddsApiClient, stage: str, *,
-                now: datetime, leagues: list[int] | None = None, max_credits: int | None = None) -> dict[str, Any]:
-    plan = build_plan(db, cfg, stage, now=now, leagues=leagues)
-    start, end = external_odds.window_for_stage(now, stage)
+def run_capture(db: Path, cfg: dict[str, Any], client: odds_api.OddsApiClient, stage: str | None, *,
+                now: datetime, leagues: list[int] | None = None, max_credits: int | None = None,
+                fixture_ids: list[int] | None = None) -> dict[str, Any]:
+    plan = build_plan(db, cfg, stage, now=now, leagues=leagues, fixture_ids=fixture_ids)
+    stage, start, end, _ = _window(db, plan["stage"], now, fixture_ids)
     captured_at = now.replace(microsecond=0).isoformat()
     tol = float(cfg.get("match_kickoff_tolerance_hours", 3.0))
     out = {"stage": stage, "captured_at_utc": captured_at, "calls": [], "credits": 0}
@@ -147,6 +173,10 @@ def rematch(db: Path, cfg: dict[str, Any]) -> dict[str, int]:
     return {"unmatched_events": len(rows), "matched_now": matched}
 
 
+def _ids(raw: str | None) -> list[int] | None:
+    return [int(x) for x in raw.split(",") if x.strip()] if raw else None
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Cuotas de referencia (The Odds API, plan gratuito)")
     p.add_argument("--db", type=Path, default=None)
@@ -162,11 +192,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("sports", help="Lista competiciones (gratis) y valida el mapeo de ligas")
     sp.add_argument("--check-mapping", action="store_true")
     pl = add("plan", help="Qué ligas se pedirían y cuánto costaría (sin red)")
-    pl.add_argument("--stage", choices=("early", "close"), required=True)
+    pl.add_argument("--stage", choices=("early", "mid", "close"), default=None)
     pl.add_argument("--leagues", default=None, help="IDs API-Football separados por coma")
+    pl.add_argument("--fixture-ids", default=None, help="Partidos de un lote (fixture_id separados por coma)")
     cp = add("capture", help="Pide cuotas de referencia y las guarda en el ledger")
-    cp.add_argument("--stage", choices=("early", "close"), required=True)
+    cp.add_argument("--stage", choices=("early", "mid", "close"), default=None)
     cp.add_argument("--leagues", default=None)
+    cp.add_argument("--fixture-ids", default=None)
     cp.add_argument("--max-credits", type=int, default=None)
     cp.add_argument("--confirm-external", action="store_true")
     add("rematch", help="Casa con fixtures las capturas guardadas sin partido (sin red)")
@@ -184,6 +216,7 @@ def json_result(args: argparse.Namespace, db: Path, cfg: dict[str, Any], *, now:
                 client: odds_api.OddsApiClient | None) -> tuple[int, dict[str, Any]]:
     """Mismo trabajo que la salida de texto, como un objeto (contrato 1.0-console-contract)."""
     leagues = [int(x) for x in args.leagues.split(",") if x.strip()] if getattr(args, "leagues", None) else None
+    fids = _ids(getattr(args, "fixture_ids", None))
     cmd = f"odds-{args.command}"
 
     def res(status: str, reason: str, data: Any, *, code: int = 0, counts: dict | None = None,
@@ -206,15 +239,16 @@ def json_result(args: argparse.Namespace, db: Path, cfg: dict[str, Any], *, now:
                        {"sports": soccer, "bad_mapping": bad}, code=0 if not bad else 2,
                        counts={"soccer": len(soccer), "bad_mapping": len(bad)})
         if args.command == "plan":
-            plan = build_plan(db, cfg, args.stage, now=now, leagues=leagues)
-            return res("OK", f"Plan {args.stage}: {plan['planned_cost']} créditos", plan,
+            plan = build_plan(db, cfg, args.stage, now=now, leagues=leagues, fixture_ids=fids)
+            return res("OK", f"Plan {plan['stage']}: {plan['planned_cost']} créditos", plan,
                        counts={"leagues": len(plan["leagues"]), "planned_cost": plan["planned_cost"]},
                        hint=None if plan["leagues"] else "Sin partidos de ligas mapeadas: corre phase1 o indica ligas")
         if args.command == "capture":
             if not args.confirm_external:
                 return res("NEEDS_MANUAL", "capture llama a The Odds API: falta --confirm-external", None, code=2)
-            out = run_capture(db, cfg, get_client(), args.stage, now=now, leagues=leagues, max_credits=args.max_credits)
-            return res("OK", f"Captura {args.stage}: {out['credits']} créditos", out,
+            out = run_capture(db, cfg, get_client(), args.stage, now=now, leagues=leagues, max_credits=args.max_credits,
+                              fixture_ids=fids)
+            return res("OK", f"Captura {out['stage']}: {out['credits']} créditos", out,
                        counts={"credits": out["credits"],
                                "events": sum(c.get("events", 0) for c in out["calls"]),
                                "matched": sum(c.get("matched", 0) for c in out["calls"])})
@@ -242,6 +276,8 @@ def json_result(args: argparse.Namespace, db: Path, cfg: dict[str, Any], *, now:
             return res("OK", f"Estado {rep['gate']}", rep, counts={"candidates": rep["candidates"], "settled": rep["settled"]})
     except odds_api.OddsApiError as exc:
         return res("ERROR", "Fallo de The Odds API", None, code=1, error=str(exc))
+    except ValueError as exc:
+        return res("ERROR", "Parámetros inválidos", None, code=1, error=str(exc))
     return res("ERROR", "Comando desconocido", None, code=1)
 
 
@@ -258,6 +294,7 @@ def main(argv: list[str] | None = None, *, client: odds_api.OddsApiClient | None
     cfg = odds_api.load_config(args.config)
     now = now or datetime.now(timezone.utc)
     leagues = [int(x) for x in args.leagues.split(",") if x.strip()] if getattr(args, "leagues", None) else None
+    fids = _ids(getattr(args, "fixture_ids", None))
 
     def get_client() -> odds_api.OddsApiClient:
         return client or odds_api.OddsApiClient(api_key=odds_api.load_api_key(), base_url=cfg["base_url"])
@@ -283,7 +320,7 @@ def main(argv: list[str] | None = None, *, client: odds_api.OddsApiClient | None
             print(f"  liga {lid}: {key}")
         return 0 if not bad else 1
     if args.command == "plan":
-        plan = build_plan(db, cfg, args.stage, now=now, leagues=leagues)
+        plan = build_plan(db, cfg, args.stage, now=now, leagues=leagues, fixture_ids=fids)
         b = plan["budget"]
         print(f"Etapa {plan['stage']} · partidos entre {plan['window_utc'][0]} y {plan['window_utc'][1]}")
         print(f"Créditos: mes {b['month_spent']}/{b['month_cap']} · hoy {b['day_spent']}/{b['day_cap']} · "
@@ -299,7 +336,7 @@ def main(argv: list[str] | None = None, *, client: odds_api.OddsApiClient | None
             raise SystemExit("capture llama a The Odds API: exige --confirm-external")
         try:
             out = run_capture(db, cfg, get_client(), args.stage, now=now, leagues=leagues,
-                              max_credits=args.max_credits)
+                              max_credits=args.max_credits, fixture_ids=fids)
         except odds_api.OddsApiError as exc:
             print(f"✗ {exc}")
             return 1

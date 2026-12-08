@@ -198,11 +198,22 @@ def _level_block(metric: str) -> dict | None:
     return json.loads(COUNT_LEVEL_JSON.read_text(encoding="utf-8")).get("metrics", {}).get(metric)
 
 
-def count_rows(family: str) -> tuple[list[tuple[str, str, float, int]], list[str]]:
+CUP_DIR = ROOT / "audit/iteracion_2_8_copas"
+STRATA = ("DOMESTIC_LEAGUE", "DOMESTIC_CUP", "CONTINENTAL_CLUB")
+
+
+def _count_path(family: str, stratum: str) -> Path:
+    """CSV del walk-forward; copas y continentales (2026-12-08) en su propia carpeta."""
+    path = COUNT_FAMILIES[family][1]
+    return path if stratum == "DOMESTIC_LEAGUE" else CUP_DIR / path.name.replace(".csv", f"_{stratum}.csv")
+
+
+def count_rows(family: str, stratum: str = "DOMESTIC_LEAGUE") -> tuple[list[tuple[str, str, float, int]], list[str]]:
     """Filas del walk-forward de una métrica de conteo. Si la métrica tiene nivel por sede y liga en
     config/count_level.json, solo la mitad de prueba (posterior al tramo de ajuste), para que todo sea
     fuera de muestra; sin factores, el walk-forward entero ya lo es."""
-    metric, path, total_lines, team_lines = COUNT_FAMILIES[family]
+    metric, _, total_lines, team_lines = COUNT_FAMILIES[family]
+    path = _count_path(family, stratum)
     with path.open(newline="", encoding="utf-8") as fh:
         data = list(csv.DictReader(fh))
     block = _level_block(metric)
@@ -225,7 +236,9 @@ def h2_rows(family: str) -> tuple[list[tuple[str, str, float, int]], list[str]]:
     return rows, sorted(r["kickoff_utc"] for r in data)
 
 
-def build_artifact(family: str, now: datetime | None = None) -> dict:
+def build_artifact(family: str, now: datetime | None = None, stratum: str = "DOMESTIC_LEAGUE") -> dict:
+    if stratum != "DOMESTIC_LEAGUE" and family not in COUNT_FAMILIES:
+        raise SystemExit(f"{family}: solo las familias de conteo tienen walk-forward de copas")
     if family in H2_FAMILIES:
         rows, kickoffs = h2_rows(family)
         sources = (H2_CSV,)
@@ -235,16 +248,17 @@ def build_artifact(family: str, now: datetime | None = None) -> dict:
                   "goles Poisson independientes; solo partidos posteriores al ajuste. Referencia: tasa observada "
                   "por línea y sede. IC por bootstrap de partidos.")
     elif family in COUNT_FAMILIES:
-        metric, path, _, _ = COUNT_FAMILIES[family]
-        rows, kickoffs = count_rows(family)
+        metric = COUNT_FAMILIES[family][0]
+        path = _count_path(family, stratum)
+        rows, kickoffs = count_rows(family, stratum)
         sources = (path,)
         hashed = tuple(p for p in (DISTRIBUTIONS_PY, BACKTEST_PY, COUNT_LEVEL_JSON,
                                    CARD_MODEL_PY if metric == "cards" else None) if p and p.is_file())
         level = ("nivel por sede y liga de config/count_level.json y solo partidos posteriores a su ajuste"
                  if _level_block(metric) else "sin factores de nivel (no mejoraban fuera de muestra)")
         method = (f"Walk-forward ({metric}) con el camino del motor en vivo (enhance_match_model + fuerza del rival "
-                  "a la fecha) sobre caché de API-Football + api_fixture_stats + preselection enriquecidos; liga "
-                  f"nacional, >= 10 partidos previos por equipo; {level}. Referencia: tasa observada por línea y "
+                  "a la fecha) sobre caché de API-Football + api_fixture_stats + preselection enriquecidos; "
+                  f"{'liga nacional' if stratum == 'DOMESTIC_LEAGUE' else stratum + ' (historial en todas las competiciones)'}, >= 10 partidos previos por equipo; {level}. Referencia: tasa observada por línea y "
                   "sede. IC por bootstrap de partidos.")
     else:
         matches = load_matches()
@@ -257,10 +271,11 @@ def build_artifact(family: str, now: datetime | None = None) -> dict:
     return {
         "schema_version": "1.0-calibration-accreditation",
         "family": family,
-        "competition_type": "DOMESTIC_LEAGUE",
+        "competition_type": stratum,
         "model_version": MODEL_VERSION,
         "generated_utc": (now or datetime.now(timezone.utc)).isoformat(),
-        "generator_command": f"PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family {family}",
+        "generator_command": (f"PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family {family}"
+                              + ("" if stratum == "DOMESTIC_LEAGUE" else f" --stratum {stratum}")),
         "code_hashes": {str(p.relative_to(ROOT)): _sha256(p) for p in hashed},
         "corpus_sources": [{"path": str(p.relative_to(ROOT)), "sha256": _sha256(p)} for p in sources],
         "oos_window": {"start_utc": kickoffs[0], "end_utc": kickoffs[-1]},
@@ -276,10 +291,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--family", choices=FAMILIES, action="append")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--stratum", choices=STRATA, default="DOMESTIC_LEAGUE")
     args = parser.parse_args(argv)
-    for family in args.family or FAMILIES:
-        doc = build_artifact(family)
-        path = OUT_DIR / f"{family.lower()}_domestic_league.json"
+    default = FAMILIES if args.stratum == "DOMESTIC_LEAGUE" else tuple(COUNT_FAMILIES)
+    for family in args.family or default:
+        doc = build_artifact(family, stratum=args.stratum)
+        path = OUT_DIR / f"{family.lower()}_{args.stratum.lower()}.json"
         old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         if old.get("market_comparison"):
             doc["market_comparison"] = old["market_comparison"]  # lo renueva update_market_benchmark.py

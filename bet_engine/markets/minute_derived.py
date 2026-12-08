@@ -251,7 +251,7 @@ def outcome(key: str, goals: Iterable[Sequence[Any]] | None, hg: int, ag: int,
     if family_of(key) is None or goals is None or status != "FT":
         return NOT_SUPPORTED
     spans = []
-    for side, elapsed, extra in goals:
+    for side, elapsed, extra, *_ in goals:
         sp = _span(int(elapsed), extra)
         code = {"home": "h", "away": "a"}.get(side)
         if sp is None or code is None:

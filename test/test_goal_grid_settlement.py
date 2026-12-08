@@ -67,7 +67,8 @@ class TestGoalGridSettlement(unittest.TestCase):
         self.assertTrue(settle_goal_grid_selection("RESULT_AND_GOALS", "result_and_goals_draw_under_2_5", hg=1, ag=1))
 
     def test_unsupported_family_or_key_never_guesses(self) -> None:
-        self.assertEqual(settle_goal_grid_selection("EUROPEAN_HANDICAP_1X2", "eh_m1_home", hg=1, ag=0), NOT_SUPPORTED)
+        # Desde 2026-12-08 el hándicap europeo ±1..±3 se liquida; una línea fuera de soporte no se adivina.
+        self.assertEqual(settle_goal_grid_selection("EUROPEAN_HANDICAP_1X2", "eh_m4_home", hg=1, ag=0), NOT_SUPPORTED)
         self.assertEqual(settle_goal_grid_selection("CORNERS_TOTAL", "over_8_5_corners", hg=1, ag=0), NOT_SUPPORTED)
         self.assertEqual(settle_goal_grid_selection("GOALS_FT", "unparseable_key", hg=1, ag=0), NOT_SUPPORTED)
         self.assertEqual(settle_goal_grid_selection(None, None, hg=1, ag=0), NOT_SUPPORTED)
@@ -83,7 +84,7 @@ class TestGoalGridSettlement(unittest.TestCase):
         self.assertEqual(rec["selection_id"], "s1")
 
         rec_unsupported = settle_selection_record(
-            {"selection_id": "s2", "market_family": "HANDICAP_1_2", "canonical_key": "ah_home_m0_5"},
+            {"selection_id": "s2", "market_family": "HANDICAP_1_2", "canonical_key": "ah_home_m1_0"},
             hg=1, ag=0,
         )
         self.assertEqual(rec_unsupported["status"], NOT_SUPPORTED)

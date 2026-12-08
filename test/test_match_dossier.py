@@ -69,6 +69,30 @@ class MatchViewTest(TestCase):
         assert len(view["timeline"]) == 2 and view["timeline_status"] == "OK"
 
 
+    def test_phantom_goal_after_var_cancel_is_dropped(self):
+        # Barcelona–Celta 2026-12-05 (4-1, 1-0 al descanso): penalti anulado por el VAR en el 4' y un
+        # "gol" sin jugador en el 5'. Antes la ficha daba 5 goles locales y 3-0 al 60'.
+        row = _row(4, "2026-12-05", HOME, AWAY, (4, 1), ht=(1, 0))
+        named = lambda m, team, who: {"type": "Goal", "detail": "Normal Goal", "time": {"elapsed": m, "extra": None},
+                                      "team": {"id": team}, "player": {"name": who}}  # noqa: E731
+        row["events"] = [
+            {"type": "Var", "detail": "Penalty cancelled", "time": {"elapsed": 4, "extra": None},
+             "team": {"id": HOME}, "player": {"name": "Adeyemi"}},
+            {"type": "Goal", "detail": "Normal Goal", "time": {"elapsed": 5, "extra": None},
+             "team": {"id": HOME}, "player": {"name": None}},
+            named(42, HOME, "Gavi"), named(57, HOME, "Gordon"), named(68, HOME, "Raphinha"),
+            named(81, HOME, "Raphinha"), named(89, AWAY, "Swedberg")]
+        view = md.match_view(row, HOME)
+        assert view["timeline_status"] == "OK_GOL_ANULADO_DESCARTADO"
+        assert len(view["timeline"]) == 5
+        assert view["score_60"] == [2, 0]
+
+    def test_timeline_that_does_not_match_score_is_not_used(self):
+        row = _row(5, "2026-11-01", HOME, AWAY, (2, 0), events=[("Goal", "Normal Goal", 20, HOME)])
+        view = md.match_view(row, HOME)
+        assert view["timeline_status"] == "NO_CUADRA_CON_MARCADOR"
+        assert view["timeline"] is None and view["score_60"] is None
+
     def test_altitude_lookup_is_accent_insensitive(self):
         assert md.city_altitude("Huancayo") == 3259
         assert md.city_altitude("Bogotá") == 2640
@@ -113,6 +137,31 @@ class DossierBuildTest(TestCase):
         assert d["absences"]["home"][0]["is_regular"] is False
         text = md.render_markdown(d)
         assert "Suficiencia de datos: SUFICIENTE" in text and "| Fecha |" in text
+
+    def test_friendlies_shown_apart_and_cups_count_as_official(self):
+        # Decisión del usuario (2026-12-08): copas y continentales cuentan; los amistosos no se tiran,
+        # salen aparte y fuera de las medias.
+        home_rows = _history(HOME, 10)
+        home_rows[-1]["league"] = {"id": 667, "name": "Friendlies Clubs", "type": "Friendly"}
+        home_rows[-1]["goals"] = {"home": 0, "away": 7}  # aquí el local de hoy juega fuera
+        home_rows[-1]["score"]["fulltime"] = {"home": 0, "away": 7}
+        home_rows[-2]["league"] = {"id": 20, "name": "CAF Confederation Cup", "type": "Cup"}
+        away_rows = _history(AWAY, 10)
+        rows = {r["fixture"]["id"]: r for r in home_rows + away_rows}
+        hist = {"home": [r["fixture"]["id"] for r in reversed(home_rows)],
+                "away": [r["fixture"]["id"] for r in reversed(away_rows)]}
+        target = {"fixture_id": 1, "home": "Local", "away": "Visita", "home_id": HOME, "away_id": AWAY,
+                  "kickoff_utc": "2026-12-05T01:30:00+00:00", "league_id": 281}
+        d = md.build_dossier(target, rows, hist, now_utc="2026-12-04T00:00:00+00:00")
+        home = d["sides"]["home"]
+        assert home["by_competition_kind"] == {"LIGA": 8, "CONTINENTAL": 1, "AMISTOSO": 1}
+        assert home["friendlies"]["n"] == 1 and home["friendlies"]["gf"] == 7
+        assert home["cups_and_continental"]["n"] == 1
+        assert home["windows"]["last_10"]["n"] == 9 and home["windows"]["last_10"]["gf"] < 2
+        assert len(home["matches"]) == 10  # siguen en la tabla
+        assert "HOME_AMISTOSOS_EN_MUESTRA_1" in " ".join(d["context_flags"])
+        text = md.render_markdown(d)
+        assert "(AMISTOSO)" in text and "- Amistosos (aparte" in text
 
     def test_same_coach_under_two_api_ids_is_not_a_coach_change(self):
         assert md.same_coach("Fabian Bustos", "F. Bustos")
@@ -301,3 +350,46 @@ class LateDossierTest(TestCase):
             late = hb._late_dossier(event)
             assert late["sufficiency"] == "SUFICIENTE" and late["late"] is True
             assert late["context_flags"] == ["HOME_CAMBIO_DE_ENTRENADOR: a -> b"]
+
+
+class CompetitionTodayTests(TestCase):
+    """Ronda, global de la ida, tabla con zonas y puesto en la liga propia (2026-12-08)."""
+
+    @staticmethod
+    def _table(entries):
+        return [[{"rank": r, "team": {"id": t}, "points": p, "description": z, "group": "UEFA Champions League",
+                  "all": {"played": 5}, "form": "WWDLW"} for r, t, p, z in entries]]
+
+    def test_table_position_and_zones(self):
+        table = self._table([(1, 1, 15, "Top 8"), (8, 2, 10, "Top 8"), (9, HOME, 9, "Play-off"),
+                             (24, 3, 6, "Play-off"), (25, AWAY, 5, None)])
+        pos = md.table_position(table, HOME)
+        assert (pos["rank"], pos["zone"], pos["leader_gap"]) == (9, "Play-off", 6)
+        assert pos["zone_above"] == {"zone": "Top 8", "rank": 8, "points_behind": 1}
+        assert pos["zone_below"] == {"zone": "sin premio", "rank": 25, "points_ahead": 4}
+        text = md._fmt_position(pos)
+        assert "a 1 pt de 'Top 8'" in text and "(UEFA" not in text
+        assert md.table_position(table, 999) is None
+
+    def test_first_leg_aggregate_and_domestic_rotation_context(self):
+        league = {"id": 2, "name": "UEFA Champions League", "season": 2026, "round": "Round of 16"}
+        ida = _row(500, "2026-11-25", AWAY, HOME, (2, 1))
+        ida["league"] = dict(league)
+        target = {"fixture_id": 1, "home": "Local", "away": "Visita", "home_id": HOME, "away_id": AWAY,
+                  "kickoff_utc": "2026-12-03T20:00:00+00:00", "league_id": 2, "season": 2026}
+        target_row = {"fixture": {"venue": {"city": "Lima"}}, "league": league}
+        domestic = {"home": {"league": "Liga", "league_id": 281, "season": 2026,
+                             "groups": self._table([(1, 7, 30, "Champions"), (3, HOME, 26, "Champions"),
+                                                    (5, 8, 22, None)])}}
+        c = md.competition_today(target, target_row, None, [ida], {}, domestic)
+        assert c["knockout"] and c["kind"] == "CONTINENTAL"
+        assert (c["first_leg"]["gf"], c["first_leg"]["ga"], c["first_leg"]["venue_for_today_home"]) == (1, 2, "A")
+        assert "necesita remontar 1 gol" in c["first_leg"]["needs"]
+        assert c["domestic"]["home"]["rank"] == 3 and "away" not in c["domestic"]
+        text = "\n".join(md.render_competition_today({"competition_today": c, "home": "Local", "away": "Visita"}))
+        assert "Ida: 2026-11-25 · Local 1-2 Visita (en casa del visitante de hoy)" in text
+        assert "En su liga (Liga): 3.º de 3" in text
+        # La fase de liga no es eliminatoria: sin línea de ida.
+        target_row["league"] = {**league, "round": "League Stage - 6"}
+        c2 = md.competition_today(target, target_row, None, [ida], {}, None)
+        assert not c2["knockout"] and c2["first_leg"] is None

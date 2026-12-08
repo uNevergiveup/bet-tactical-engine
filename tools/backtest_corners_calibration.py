@@ -218,7 +218,8 @@ def strength_table_at(index: dict, league_id: int, season: int, t_ko) -> dict | 
             "teams": {str(k): v for k, v in teams.items()}}
 
 
-def run(db: Path | None = None, metric: str = "corners", opponent_strength: bool = True) -> tuple[list[dict], dict]:
+def run(db: Path | None = None, metric: str = "corners", opponent_strength: bool = True,
+        stratum: str = STRATUM) -> tuple[list[dict], dict]:
     """Walk-forward de una métrica de conteo con el camino del motor en vivo: `build_model` +
     `enhance_match_model` (tarjetas como las liquida Bwin y, si hay clasificación, remates, tiros a
     puerta y córners ajustados por la fuerza del rival)."""
@@ -235,7 +236,7 @@ def run(db: Path | None = None, metric: str = "corners", opponent_strength: bool
     rows, skipped = [], {"NOT_DOMESTIC": 0, "UNKNOWN_VENUE": 0, "SHORT_HISTORY": 0, "NO_MODEL": 0}
     for fid in sorted(targets):
         hm = targets[fid]
-        if hm.competition_stratum != STRATUM:
+        if hm.competition_stratum != stratum:
             skipped["NOT_DOMESTIC"] += 1
             continue
         if hm.venue not in ("HOME", "AWAY"):
@@ -281,9 +282,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metric", choices=sorted(METRICS), default="corners")
     parser.add_argument("--no-opponent-strength", action="store_true",
                         help="modelo sin ajuste por rival (solo para comparar)")
+    parser.add_argument("--stratum", choices=("DOMESTIC_LEAGUE", "DOMESTIC_CUP", "CONTINENTAL_CLUB"),
+                        default=STRATUM, help="competición objetivo (copas y continentales: 2026-12-08); el "
+                        "historial de cada equipo usa todas sus competiciones, como el motor en vivo")
     args = parser.parse_args(argv)
-    rows, skipped = run(metric=args.metric, opponent_strength=not args.no_opponent_strength)
+    rows, skipped = run(metric=args.metric, opponent_strength=not args.no_opponent_strength, stratum=args.stratum)
+    if not rows:
+        print(f"{args.metric}: 0 partidos elegibles en {args.stratum} · descartados {skipped}")
+        return 1
     out = METRICS[args.metric]["csv"]
+    if args.stratum != STRATUM:
+        out = ROOT / "audit/iteracion_2_8_copas" / out.name.replace(".csv", f"_{args.stratum}.csv")
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=list(rows[0]))

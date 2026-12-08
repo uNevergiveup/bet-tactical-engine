@@ -107,12 +107,13 @@ class TestHandicapsEquivalencesAndEnhancements(unittest.TestCase):
         self.assertEqual(by_cid["FT_DRAW_OR_AWAY"]["best_odd"], 1.67)
         self.assertEqual(by_cid["FT_HOME_PLUS_1_5"]["best_selection_key"], "ah_home_p1_5")
 
-        # En el catálogo comercial: H1 lleva temporal_scope=H1 y 'Hándicap empate' queda fuera de modelo
+        # En el catálogo comercial: H1 lleva temporal_scope=H1. 'Hándicap empate' se modela desde 2026-12-08
+        # (decisión del usuario: modelar el hándicap europeo completo).
         h1_entries = [e for e in cat["entries"] if "1ª parte" in e["market_header_literal"]]
         self.assertTrue(all(e["temporal_scope"] == "H1" for e in h1_entries))
         ft_draw = next(e for e in cat["entries"] if "Hándicap empate - Querétaro FC (-1)" == e["selection_literal"] and e["temporal_scope"] == "FT")
-        self.assertIsNone(ft_draw["canonical_key"])
-        self.assertEqual(ft_draw["commercial_coverage"], "OFFERED_NOT_MODELED")
+        self.assertEqual(ft_draw["canonical_key"], "eh_m1_draw")
+        self.assertEqual(ft_draw["commercial_coverage"], "OFFERED_AND_MODELED")
         ah_entry = next(e for e in cat["entries"] if e["selection_literal"] == "Club Necaxa (0,5)")
         self.assertEqual(ah_entry["canonical_key"], "ah_away_p0_5")
         self.assertEqual(ah_entry["commercial_coverage"], "OFFERED_AND_MODELED")
@@ -167,7 +168,7 @@ class TestHandicapsEquivalencesAndEnhancements(unittest.TestCase):
             "under_0_5_goals": 9.75,
         }
         opts = {o.selection_key: o for o in BwinMarketEvaluator.evaluate_standard_markets(bundle, enh_model, odds_map=odds)}
-        self.assertEqual(opts["eh_m1_draw"].decision_category, "MERCADO_NO_MODELADO")
+        self.assertIsNotNone(opts["eh_m1_draw"].p_model)  # modelado desde 2026-12-08
         self.assertEqual(opts["exact_score_2_1"].decision_category, "MERCADO_NO_MODELADO")
         self.assertIsNotNone(opts["eh_m1_away"].p_model)
         self.assertIsNotNone(opts["ah_away_p0_5"].p_model)

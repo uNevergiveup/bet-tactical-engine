@@ -19,7 +19,7 @@ convención que `settle_goal_grid_selection`. Reglas Bwin/Opta confirmadas por e
 
 Fuera de alcance (siguen NOT_SUPPORTED): córners y tarjetas por mitades (API-Football no da
 estadísticas por mitad en la respuesta que se guarda), CARDS_FT_UNKNOWN, tarjeta roja sí/no,
-hándicaps y props de jugador.
+hándicap 1-2 de línea entera y props sin liquidación propia.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import goal_derived, half_goal_markets, half_stats_markets, minute_derived, player_settlement
-from .goal_grid_settlement import NOT_SUPPORTED, PUSH, settle_goal_grid_selection
+from .goal_grid_settlement import NOT_SUPPORTED, PUSH, settle_european_handicap, settle_goal_grid_selection
 
 # Familia de mitad → (familia de tiempo completo equivalente, mitad).
 HALF_FAMILIES = {
@@ -45,7 +45,8 @@ CARD_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY", "CAR
 # P8 fase 1: mercados derivados de goles (goal_derived), con marcador final y descanso.
 SUPPORTED_FAMILIES = (frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES | goal_derived.FAMILIES
                       | minute_derived.FAMILIES | half_stats_markets.FAMILIES
-                      | half_goal_markets.TIMELINE_FAMILIES | player_settlement.FAMILIES)
+                      | half_goal_markets.TIMELINE_FAMILIES | player_settlement.FAMILIES
+                      | {"EUROPEAN_HANDICAP_1X2_H1", "SAVES_TEAM"})
 
 _COUNT_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 _BOTH_RE = re.compile(r"^\s*(\d+)\s*\+\s*·\s*(s[ií]|no)\s*$", re.I)
@@ -67,6 +68,7 @@ class MatchFacts:
     half_corners: dict[int, tuple[int, int]] | None = None   # {1: (l, v), 2: (l, v)} (P8 fase 3)
     half_cards: dict[int, tuple[int, int, int, int]] | None = None  # {mitad: (amar. l, roj. l, amar. v, roj. v)}
     players: dict[str, Any] | None = None  # titulares, goleadores y amonestados a 90' (player_settlement)
+    saves: tuple[int, int] | None = None   # paradas del portero (local, visitante), 2026-12-08
 
     def half_facts(self) -> "half_stats_markets.HalfFacts":
         cards = None
@@ -229,6 +231,16 @@ def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int,
                 or (facts.hg, facts.ag) != (hg, ag) or facts.status != "FT"):
             return NOT_SUPPORTED
         return half_goal_markets.settle_lead(str(canonical_key), facts.goals)
+    if str(market_family or "").upper() == "SAVES_TEAM":
+        m_sv = re.fullmatch(r"(home|away)_saves_(\d+)_plus", str(canonical_key or ""))
+        # Las estadísticas de equipo de API-Football incluyen la prórroga: solo partidos terminados en 90'.
+        if not m_sv or facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.saves is None or facts.status != "FT":
+            return NOT_SUPPORTED
+        return facts.saves[0 if m_sv.group(1) == "home" else 1] >= int(m_sv.group(2))
+    if str(market_family or "").upper() == "EUROPEAN_HANDICAP_1X2_H1":
+        if facts is None or (facts.hg, facts.ag) != (hg, ag) or not facts.ht or None in facts.ht:
+            return NOT_SUPPORTED
+        return settle_european_handicap(str(canonical_key or ""), int(facts.ht[0]), int(facts.ht[1]), prefix="h1_")
     if str(market_family or "").upper() in player_settlement.FAMILIES:
         if facts is None or (facts.hg, facts.ag) != (hg, ag):  # eventos > 90' ya excluidos (prórroga)
             return NOT_SUPPORTED

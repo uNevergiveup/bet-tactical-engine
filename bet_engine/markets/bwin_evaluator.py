@@ -27,6 +27,8 @@ _DYNAMIC_OU_KEY_RE = re.compile(
     r"^(?:(h1)_)?(?:(home|away)_)?(over|under)_(\d+_\d+)_(goals|corners|cards|shots|on_target|fouls)$"
 )
 
+_SAVES_KEY_RE = re.compile(r"^(home|away)_saves_(\d+)_plus$")
+
 _METRIC_TO_FAMILY = {
     ("goals", False): ("GOALS_FT", "goals", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("goals", True): ("GOALS_H1", "goals_h1", "OVER_UNDER_HALF_LINE_FIRST_HALF"),
@@ -203,12 +205,6 @@ def _effective_n_for_family(fdist: Any, scope: str = "total") -> float | None:
 
 
 def _classify_unmodelled_parsed_selection(sel_key: str) -> tuple[str, str, str]:
-    if sel_key.startswith("eh_") and sel_key.endswith("_draw"):
-        return (
-            "EUROPEAN_HANDICAP_1X2",
-            f"NO_MODELO_VALIDO:EMPATE_EXACTO_HANDICAP_EXCLUIDO_POR_MARGEN({sel_key})",
-            "EXCLUDED_HIGH_VIG_EXACT_MARGIN_DRAW",
-        )
     if sel_key.startswith("eh_"):
         return (
             "EUROPEAN_HANDICAP_1X2",
@@ -812,10 +808,41 @@ class BwinMarketEvaluator:
                 )
             )
 
+        # 3b) Paradas del portero por equipo (2026-12-08): paradas del portero local ≈ tiros a puerta del
+        # visitante − goles del visitante (y al revés). Binomial negativa con la dispersión de los tiros a
+        # puerta de ese lado. Liquidación Bwin sin verificar: sin stake del motor, solo número.
+        saves_keys = [k for k in odds if _SAVES_KEY_RE.match(k)]
+        ot_fam, g_fam = model.families.get("ON_TARGET"), model.families.get("GOALS_FT")
+        if saves_keys and ot_fam is not None and g_fam is not None:
+            from bet_engine.modeling.distributions import _pmf_with_disp
+
+            for sk in saves_keys:
+                keeper_side, n_min = _SAVES_KEY_RE.match(sk).groups()
+                shooter = "away" if keeper_side == "home" else "home"
+                lam_ot = getattr(ot_fam, f"lambda_{shooter}")
+                lam_g = getattr(g_fam, f"lambda_{shooter}")
+                disp = getattr(ot_fam, f"dispersion_{shooter}")
+                bands = []
+                for suffix in ("", "_low", "_high"):
+                    lo = getattr(ot_fam, f"lambda_{shooter}{suffix}", None)
+                    lg = getattr(g_fam, f"lambda_{shooter}{suffix}", None)
+                    if lo is None or lg is None:
+                        continue
+                    pmf = _pmf_with_disp(max(0.3, float(lo) - float(lg)), disp, 25)
+                    bands.append(sum(pmf[int(n_min):]))
+                if lam_ot is None or lam_g is None or not bands:
+                    continue
+                pc = round(max(0.001, min(0.999, bands[0])), 4)
+                _append_saves = dict(p_mod=pc, p_lo=round(max(0.001, min(bands)), 4),
+                                     p_hi=round(min(0.999, max(bands)), 4))
+                _append_quoted_derived(fam="SAVES_TEAM", skey=sk, settlement="GOALKEEPER_SAVES_REGULATION",
+                                       s_n=min(ot_fam.home_sample_n, ot_fam.away_sample_n), **_append_saves)
+
         ft_center, ft_grids = model.joint_grid_with_corners("FT")
         if ft_center:
             mg_ft = len(ft_center) - 1
-            # Hándicap Europeo FT: solo lados direccionales (±1, ±2, ±3); se excluye 'empate de hándicap' por sobre-margen
+            # Hándicap Europeo FT (±1, ±2, ±3), los tres lados. El empate de hándicap entra desde 2026-12-08
+            # (decisión del usuario): su margen alto lo absorbe el ancla sin margen de la partición.
             for offset_tag, h_off in (
                 ("eh_m1", -1),
                 ("eh_m2", -2),
@@ -826,6 +853,7 @@ class BwinMarketEvaluator:
             ):
                 for s_name, pred in (
                     ("home", lambda i, j, o=h_off: (i + o) > j),
+                    ("draw", lambda i, j, o=h_off: (i + o) == j),
                     ("away", lambda i, j, o=h_off: (i + o) < j),
                 ):
                     sk = f"{offset_tag}_{s_name}"
@@ -837,7 +865,7 @@ class BwinMarketEvaluator:
                             p_mod=pm,
                             p_lo=pl,
                             p_hi=ph,
-                            settlement="BINARY_REGULATION_TIME",
+                            settlement="THREE_WAY_EUROPEAN_HANDICAP" if s_name == "draw" else "BINARY_REGULATION_TIME",
                             s_n=sample_ft,
                         )
 
@@ -985,6 +1013,20 @@ class BwinMarketEvaluator:
                 if sk in odds:
                     pm, pl, ph = _eval_grid_predicate(h1_grids, h1_center, pred)
                     _append_quoted_derived(fam=fam, skey=sk, p_mod=pm, p_lo=pl, p_hi=ph, settlement=stl, s_n=sample_h1, eff_w=eff_h1)
+
+            # Hándicap europeo 1.ª parte (±1, ±2, ±3), tres lados, sobre la rejilla del descanso (2026-12-08).
+            for h_off in (-3, -2, -1, 1, 2, 3):
+                tag = f"m{abs(h_off)}" if h_off < 0 else f"p{h_off}"
+                for s_name, pred in (
+                    ("home", lambda i, j, o=h_off: (i + o) > j),
+                    ("draw", lambda i, j, o=h_off: (i + o) == j),
+                    ("away", lambda i, j, o=h_off: (i + o) < j),
+                ):
+                    sk = f"h1_eh_{tag}_{s_name}"
+                    if sk in odds:
+                        pm, pl, ph = _eval_grid_predicate(h1_grids, h1_center, pred)
+                        _append_quoted_derived(fam="EUROPEAN_HANDICAP_1X2_H1", skey=sk, p_mod=pm, p_lo=pl, p_hi=ph,
+                                               settlement="THREE_WAY_EUROPEAN_HANDICAP_FIRST_HALF", s_n=sample_h1, eff_w=eff_h1)
 
             # Ganador sin empate 1ª parte (con devolución explícita por empate al descanso)
             if "h1_dnb_home" in odds or "h1_dnb_away" in odds:

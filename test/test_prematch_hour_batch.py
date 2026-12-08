@@ -393,11 +393,13 @@ class HourBatchTests(TestCase):
         response_path = Path(ready["brief_cierre"]).with_name("resultado_cierre_llm.md")
         selection_id = ready["comparisons"][0]["selection_id"]
 
+        ledger = directory / "ledger_test.sqlite"  # nunca el ledger real
         response_path.write_text("## DECISIÓN\nNO BET sin bloque estructurado.\n", encoding="utf-8")
         out = StringIO()
         with redirect_stdout(out):
             code = steps.main(["check-cierre-decision", "--response", str(response_path),
-                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid)])
+                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid),
+                               "--db", str(ledger)])
         self.assertEqual(code, 1)
         self.assertIn("INVALIDO_FORMATO", out.getvalue())
         self.assertIn("DECISION_BLOCK_NOT_FOUND_OR_NOT_JSON", out.getvalue())
@@ -408,10 +410,17 @@ class HourBatchTests(TestCase):
         out = StringIO()
         with redirect_stdout(out):
             code = steps.main(["check-cierre-decision", "--response", str(response_path),
-                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid)])
+                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid),
+                               "--db", str(ledger)])
         self.assertEqual(code, 0)
         self.assertIn("OK", out.getvalue())
         self.assertIn(selection_id, out.getvalue())
+        # La decisión final queda en llm_decisions (2026-12-08); el inválido anterior se sobrescribe.
+        import sqlite3
+        with sqlite3.connect(ledger) as conn:
+            rows = conn.execute("SELECT fixture_id, refresh_id, decision, selection_id, validation_status "
+                                "FROM llm_decisions").fetchall()
+        self.assertEqual(rows, [(self.fid, cierre_json.parent.name, "NO_BET", selection_id, "OK")])
 
         fabricated_block = json.dumps({"decision": "NO_BET", "selection_id": "no-existe", "stake_pct": 0.0,
                                         "veto_reasons": [], "ratifies_quant_decision": True})
@@ -419,7 +428,8 @@ class HourBatchTests(TestCase):
         out = StringIO()
         with redirect_stdout(out):
             code = steps.main(["check-cierre-decision", "--response", str(response_path),
-                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid)])
+                               "--cierre-json", str(cierre_json), "--fixture-id", str(self.fid),
+                               "--db", str(ledger)])
         self.assertEqual(code, 1)
         self.assertIn("DECISION_BLOCK_SELECTION_ID_NOT_IN_PACKET", out.getvalue())
 
@@ -604,10 +614,8 @@ class HourBatchTests(TestCase):
         steps._atomic_json(shortlist, {"packet_id": packet["packet_id"], "candidates": candidates})
         self.now = self.now.replace(hour=13)
         command = ("--shortlist", str(shortlist), "--confirm-external", "--lineup-mode", "sin-xi")
-        with patch.object(batch, "_fetch_lineups") as fetch, patch.object(batch, "_capture") as capture:
-            self.assertIn("NO_CANDIDATES_EXPLICITLY_INDEPENDENT_OF_CONFIRMED_XI", self.cli("hour-batch-refresh", *command))
-            fetch.assert_not_called()
-            capture.assert_not_called()
+        # 2026-12-08: un colectivo sin `requires_confirmed_xi = false` ya no se aparta en sin-xi (picks
+        # tempranos): se decide con el XI probable y queda marcado como sensible al XI.
         candidates[0]["requires_confirmed_xi"] = False
         steps._atomic_json(shortlist, {"packet_id": packet["packet_id"], "candidates": candidates})
         research_out = self.cli("hour-batch-research", "--shortlist", str(shortlist), "--provider", "gemini",
@@ -638,12 +646,14 @@ class HourBatchTests(TestCase):
         self.assertEqual(ready["lineup_mode"], "sin-xi")
         row = ready["fixtures"][0]
         self.assertIsNone(row["lineup"])
-        self.assertEqual(row["pending_lineup_candidates"][0]["selection_id"], candidates[1]["selection_id"])
-        [comparison] = row["comparisons"]
-        self.assertEqual(comparison["selection_id"], candidates[0]["selection_id"])
+        self.assertEqual(row["pending_lineup_candidates"], [])
+        self.assertEqual([c["selection_id"] for c in row["xi_sensitive_candidates"]], [candidates[1]["selection_id"]])
+        self.assertEqual({c["selection_id"] for c in row["comparisons"]}, {c["selection_id"] for c in candidates})
+        comparison = next(c for c in row["comparisons"] if c["selection_id"] == candidates[0]["selection_id"])
         report = steps._read_json(Path(row["model_json"]))
         self.assertFalse(report["lineup_gate"]["confirmed_complete_22"])
-        self.assertEqual(report["lineup_gate"]["lineup_independent_selection_keys"], [comparison["canonical_key"]])
+        self.assertEqual(set(report["lineup_gate"]["lineup_independent_selection_keys"]),
+                         {c["canonical_key"] for c in row["comparisons"]})
         self.assertFalse(any(reason.startswith("LINEUPS_NOT_CONFIRMED") for reason in report["no_bet_reasons"]))
         priced = {o["selection_key"]: o for o in report["market_comparisons"] if o["odd"] is not None}
         self.assertIn(comparison["canonical_key"], priced)

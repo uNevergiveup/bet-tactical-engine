@@ -75,6 +75,9 @@ _PLAYER_PRIOR_PER90: dict[str, dict[str, float]] = {
     # 2026-12-07: goleador (goles por 90') y tarjeta (amarilla o roja por 90'), referencias de ligas top.
     "PLAYER_SCORER": {"F": 0.36, "M": 0.12, "D": 0.04, "G": 0.0, "DEFAULT": 0.15},
     "PLAYER_CARDS": {"F": 0.13, "M": 0.20, "D": 0.21, "G": 0.04, "DEFAULT": 0.18},
+    # 2026-12-08: entradas (tackles) y fuera de juego por 90'; los ajusta tools/evaluate_player_props.py.
+    "PLAYER_TACKLES": {"F": 1.13, "M": 2.48, "D": 2.77, "G": 0.04, "DEFAULT": 2.13},  # entradas + intercepciones
+    "PLAYER_OFFSIDES": {"F": 0.47, "M": 0.12, "D": 0.06, "G": 0.0, "DEFAULT": 0.14},
 }
 _PLAYER_SHRINK_MINUTES: float = 180.0  # Equivalente a 2 partidos completos de 90'
 _PLAYER_NB_DISPERSION: float = 9.0
@@ -177,6 +180,10 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     _register_group(("h1_btts_yes", "h1_btts_no"))
     _register_group(("dnb_home", "dnb_away"))
     _register_group(("h1_dnb_home", "h1_dnb_away"))
+    # Hándicap europeo FT y 1.ª parte: partición de 3 vías por línea (2026-12-08, empate incluido).
+    for eh_pref in ("", "h1_"):
+        for eh_tag in ("m1", "m2", "m3", "p1", "p2", "p3"):
+            _register_group(tuple(f"{eh_pref}eh_{eh_tag}_{side}" for side in ("home", "draw", "away")))
     # P8 fase 1: mercados derivados de goles cuyas selecciones forman una partición exacta
     # (comprobada enumerando marcadores): margen del propio mercado.
     from .goal_derived import partition_groups
@@ -626,7 +633,12 @@ def evaluate_collective_quant_policy(
             elif ev_mod < 0.06:
                 blocks.append(f"EV_CORNERS_INSUFICIENTE({ev_mod:+.3f}<+0.060)")
 
-    if any(tok in fam for tok in ("MATCH_RESULT", "1X2", "DOUBLE_CHANCE", "DRAW_NO_BET", "DNB", "HANDICAP")):
+    # Derivadas que dependen de quién gana (descanso/final, resultado al minuto, margen, gana sin
+    # recibir...): el mismo sesgo inter-liga que el 1X2. Lote 2026-12-08 20:00: Bayern–Slavia
+    # "Descanso o final → X" salía con motor 49,5 % frente a 31,5 % de precio (el motor daba al Bayern
+    # un 47 % en el 1X2 frente al 79 % del mercado) y se eligió prefinalista por esa "divergencia".
+    from bet_engine.context.engine_numbers import RESULT_FAMILIES
+    if fam in RESULT_FAMILIES or any(tok in fam for tok in ("MATCH_RESULT", "1X2", "DOUBLE_CHANCE", "DRAW_NO_BET", "DNB", "HANDICAP")):
         if is_cross_league:
             leak_blocked = True
             blocks.append("FUGA_1X2_INTERLIGA_SIN_AJUSTE_ELO")

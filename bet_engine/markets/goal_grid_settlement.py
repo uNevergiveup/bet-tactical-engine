@@ -7,9 +7,10 @@ sumada sobre la grilla de probabilidad. Alcance deliberadamente acotado a las fa
 de verdad llegan a `boleta_ejecucion.json` según la auditoría (GOALS_FT/GOALS_TEAM,
 MATCH_RESULT_1X2, DOUBLE_CHANCE, BTTS, DRAW_NO_BET, MULTIGOAL_TEAM, RESULT_AND_GOALS).
 
-NO cubre EUROPEAN_HANDICAP_1X2 ni HANDICAP_1_2 todavía: liquidarlos mal por un error de
-signo en la línea es peor que no liquidarlos; se devuelve NOT_SUPPORTED explícito en vez
-de arriesgar un resultado incorrecto. Córners y tarjetas FT y los mercados de mitades se
+EUROPEAN_HANDICAP_1X2 y HANDICAP_1_2 (semilíneas) se liquidan desde 2026-12-08 con el MISMO
+predicado que `bwin_evaluator.py` (`eh_mN` = local -N, `eh_pN` = local +N; local gana si
+hg + offset > ag, empate de hándicap si ==, visitante si <), probado en
+`test/test_european_handicap.py`. Una clave que no encaja exactamente sigue en NOT_SUPPORTED. Córners y tarjetas FT y los mercados de mitades se
 liquidan aparte con estadísticas del partido en `stats_settlement.py` (P7, 2026-12-06);
 tiros, faltas y props de jugador siguen sin liquidarse.
 
@@ -36,8 +37,21 @@ NOT_SUPPORTED = "NOT_SUPPORTED"
 # "1X2" real nunca coincidía con "MATCH_RESULT_1X2" y siempre salía NOT_SUPPORTED).
 SUPPORTED_FAMILIES = frozenset({
     "GOALS_FT", "GOALS_TEAM", "MATCH_RESULT_1X2", "DOUBLE_CHANCE", "BTTS", "DRAW_NO_BET",
-    "MULTIGOAL_TEAM", "RESULT_AND_GOALS",
+    "MULTIGOAL_TEAM", "RESULT_AND_GOALS", "EUROPEAN_HANDICAP_1X2", "HANDICAP_1_2",
 })
+
+_EH_RE = re.compile(r"^eh_([mp])([123])_(home|draw|away)$")
+_AH_HALF_RE = re.compile(r"^ah_(home|away)_([mp])(\d)_5$")
+
+
+def settle_european_handicap(key: str, hg: int, ag: int, *, prefix: str = "") -> bool | str:
+    """Hándicap europeo 1X2 (`eh_m1_home`, `h1_eh_p2_draw`…) contra el marcador del periodo."""
+    m = _EH_RE.match(key[len(prefix):]) if key.startswith(prefix) else None
+    if not m:
+        return NOT_SUPPORTED
+    sign, n, side = m.groups()
+    diff = hg + (int(n) if sign == "p" else -int(n)) - ag
+    return diff > 0 if side == "home" else (diff == 0 if side == "draw" else diff < 0)
 
 _GOALS_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_goals$")
 _MULTIGOAL_RANGE_RE = re.compile(r"^(home|away)_multigoal_(\d+)_(\d+)$")
@@ -123,6 +137,17 @@ def settle_goal_grid_selection(
             total = hg if side == "home" else ag
             return total >= int(lo)
         return NOT_SUPPORTED
+
+    if fam == "EUROPEAN_HANDICAP_1X2":
+        return settle_european_handicap(ck, hg, ag)
+
+    if fam == "HANDICAP_1_2":
+        m = _AH_HALF_RE.match(ck)
+        if not m:
+            return NOT_SUPPORTED
+        side, sign, whole = m.groups()
+        line = (int(whole) + 0.5) * (-1.0 if sign == "m" else 1.0)
+        return (hg + line > ag) if side == "home" else (ag + line > hg)
 
     if fam == "RESULT_AND_GOALS":
         m = _RESULT_AND_GOALS_RE.match(ck)

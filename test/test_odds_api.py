@@ -105,6 +105,51 @@ class OddsApiTests(unittest.TestCase):
         self.assertAlmostEqual(rep["roi_flat"], 0.95, places=4)
         self.assertEqual(rep["gate"], "SIN_DATOS")
 
+    def test_reference_attached_to_engine_numbers(self) -> None:
+        """El refresh añade a numeros_motor.json la justa de Pinnacle ya capturada (sin red) y el encargo la cita."""
+        import prematch_hour_batch as batch
+        from bet_engine.context.engine_numbers import candidate_summary_lines
+
+        cli.run_capture(self.db, self.cfg, self._client([]), "early", now=NOW)
+        later = datetime(2026, 12, 9, 13, 0, tzinfo=timezone.utc)
+        refs = external_odds.latest_reference(self.db, self.cfg, 7, now=later)
+        self.assertLessEqual({"home_win", "draw", "away_win", "over_2_5_goals", "under_2_5_goals"}, set(refs))
+        self.assertEqual(external_odds.latest_reference(self.db, self.cfg, 7, now=NOW.replace(hour=11)), {})
+
+        numbers = {"filas": [
+            {"selection_id": "s1", "candidato": True, "cuota": 1.95, "mercado": "Resultado", "seleccion": "1",
+             "p_equilibrio": 0.51, "p_mercado_sin_margen": 0.5, "p_motor": None, "calibracion": "NO_ACREDITADA",
+             "ancla": {"p": 0.5, "fuente": "PRECIO"}, "pp_para_pick_llm": 3.0, "puede_tener_stake_motor": False},
+            {"selection_id": "s2", "candidato": False, "cuota": 2.0},
+        ]}
+        cat = [{"selection_id": "s1", "canonical_key": "home_win"}, {"selection_id": "s2", "canonical_key": "btts_yes"}]
+        batch._attach_external_reference(numbers, cat, 7, db_path=self.db, cfg=self.cfg, now=later)
+        ref = numbers["filas"][0]["referencia_externa"]
+        self.assertEqual(ref["casa"], "pinnacle")
+        self.assertGreater(ref["ev_bwin_vs_ref"], 0.02)
+        self.assertNotIn("referencia_externa", numbers["filas"][1])
+        self.assertEqual(numbers["referencias_externas_adjuntas"], 1)
+        self.assertIn("referencia pinnacle", candidate_summary_lines(numbers)[0])
+
+        empty = {"filas": [dict(numbers["filas"][1])]}
+        batch._attach_external_reference(empty, cat, 99, db_path=self.db, cfg=self.cfg, now=later)
+        self.assertNotIn("referencias_externas_adjuntas", empty)
+
+    def test_capture_by_batch_fixture_ids(self) -> None:
+        """La consola captura solo los partidos del lote: su liga, su ventana y la etapa según lo que falta."""
+        plan = cli.build_plan(self.db, self.cfg, None, now=NOW, fixture_ids=[7, 999])
+        self.assertEqual(plan["stage"], "early")              # faltan 27 h
+        self.assertEqual([l["league_id"] for l in plan["leagues"]], [39])
+        self.assertEqual(plan["leagues"][0]["matches"], ["Brighton – Wolves"])
+        self.assertEqual(plan["missing_fixture_ids"], [999])
+        mid = cli.build_plan(self.db, self.cfg, None, now=datetime(2026, 12, 9, 5, 0, tzinfo=timezone.utc), fixture_ids=[7])
+        self.assertEqual(mid["stage"], "mid")
+        calls = []
+        out = cli.run_capture(self.db, self.cfg, self._client(calls), None, now=NOW, fixture_ids=[7])
+        self.assertEqual(out["stage"], "early")
+        self.assertEqual(calls[0][1]["commenceTimeFrom"], "2026-12-09T14:00:00Z")
+        self.assertEqual(out["calls"][0]["matched"], 1)
+
     def test_asian_total_line_to_bwin_lines(self) -> None:
         # 3.0 a 50/50 sin margen: P(≥4) = P(≤2) con goles ~ Poisson(λ)
         lam = external_odds.fit_total_lambda(3.0, 1.95, 1.95)
@@ -121,6 +166,10 @@ class OddsApiTests(unittest.TestCase):
         self.assertEqual(mixed["over_3_5_goals"][1], "poisson")
         # 3.75 = medio stake a 3.5 y medio a 4.0
         self.assertEqual(external_odds._components(3.75), [3.5, 4.0])
+        # Colas lejos de la línea cotizada: Poisson no es fiable ahí y no se deriva.
+        self.assertNotIn("under_0_5_goals", lines)
+        self.assertNotIn("over_5_5_goals", lines)
+        self.assertIn("over_3_5_goals", lines)
 
     def test_budget_blocks_capture(self) -> None:
         self.cfg["daily_credit_cap"] = 1

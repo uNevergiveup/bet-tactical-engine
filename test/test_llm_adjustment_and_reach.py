@@ -171,6 +171,11 @@ class PreselectionNumbersTest(TestCase):
             "calibration_level": "NO_ACREDITADA", "p_model_raw": 0.632, "p_model": 0.632, "p_market_fair": 0.563,
             "market_overround": 0.0898, "opposite_odd": 2.1, "raw_sample_n": 16, "effective_sample_n": 10.8,
             "bet_authorized": False}, family="BTTS")
+        # Cuota muy baja sin calibrar: pide más que el tope relativo (6,5 pp como mucho).
+        self.short = _option("O05", 1.25, {
+            "calibration_level": "NO_ACREDITADA", "p_model_raw": 0.75, "p_model": 0.75, "p_market_fair": 0.75,
+            "market_overround": 0.07, "opposite_odd": 3.75, "raw_sample_n": 16, "effective_sample_n": 10.8,
+            "bet_authorized": False}, family="BTTS")
 
     def test_numbers_match_the_close_rule(self):
         numbers = engine_numbers.preselection_numbers([self.calibrated, self.uncalibrated])
@@ -182,31 +187,46 @@ class PreselectionNumbersTest(TestCase):
         self.assertEqual(numbers["BTTS"]["pp_para_pick_llm"], 5.0)
 
     def test_reach(self):
-        numbers = engine_numbers.preselection_numbers([self.calibrated, self.uncalibrated])
+        numbers = engine_numbers.preselection_numbers([self.calibrated, self.uncalibrated, self.short])
         self.assertIsNone(engine_numbers.preselection_reach(numbers["U25"]))
-        self.assertTrue(engine_numbers.preselection_reach(numbers["BTTS"]).startswith("PP_PARA_PICK_LLM_ALTO"))
-        self.assertIsNone(engine_numbers.preselection_reach({**numbers["BTTS"], "stake_motor_autorizado": True}))
+        # Tope ajustado a la cuota (2026-12-08): BTTS @ 1.63 pide 5,0 pp y su tope es el 10 % de 58,2 %.
+        self.assertEqual(numbers["BTTS"]["pp_max_preseleccion"], 5.8)
+        self.assertIsNone(engine_numbers.preselection_reach(numbers["BTTS"]))
+        self.assertEqual(numbers["O05"]["pp_max_preseleccion"], 6.5)
+        self.assertTrue(engine_numbers.preselection_reach(numbers["O05"]).startswith("PP_PARA_PICK_LLM_ALTO"))
+        self.assertIsNone(engine_numbers.preselection_reach({**numbers["O05"], "stake_motor_autorizado": True}))
+        self.assertEqual(engine_numbers.preselection_max_pp(0.30), 4.0)
+        self.assertTrue(numbers["BTTS"]["en_franja_preferida"])
+        self.assertFalse(numbers["O05"]["en_franja_preferida"])
+        # Sin el tope en los números (paquete anterior) se aplica el fijo de 4 pp.
+        legacy = {k: v for k, v in numbers["BTTS"].items() if k != "pp_max_preseleccion"}
+        self.assertTrue(engine_numbers.preselection_reach(legacy).startswith("PP_PARA_PICK_LLM_ALTO"))
         self.assertEqual(engine_numbers.preselection_reach(None), "SIN_ANCLA_DEL_MOTOR")
 
     def test_prepare_attaches_numbers_hides_them_from_evidence_and_lists_reach(self):
         row = {"fixture_id": 1, "home": "A", "away": "B", "status": "REVISABLE",
-               "priced_and_linked_options": [self.calibrated, self.uncalibrated]}
+               "priced_and_linked_options": [self.calibrated, self.uncalibrated, self.short]}
         prematch_hour_batch._attach_preselection_numbers(row)
         self.assertIn("numeros_preseleccion", row["priced_and_linked_options"][0])
         evidence = prematch_hour_batch._evidence_only_packet({"fixtures": [row]})
         self.assertNotIn("numeros_preseleccion", evidence["fixtures"][0]["priced_and_linked_options"][0])
         text = "\n".join(prematch_hour_batch._preselection_reach_lines([row]))
-        self.assertIn("1 opciones a tiro", text)
-        self.assertLess(text.index("`U25`"), text.index("`BTTS`"))
+        self.assertIn("2 opciones a tiro", text)
+        self.assertIn("2 en la franja 1.40–2.30", text)
+        # Hueco relativo: BTTS (5,0 / 58 %) y U25 (2,6 / 43 %) a tiro antes que la cuota baja fuera de alcance.
+        self.assertLess(text.index("`U25`"), text.index("`O05`"))
+        self.assertLess(text.index("`BTTS`"), text.index("`O05`"))
+        self.assertIn("fuera de franja · pide más de +6.5 pp", text)
 
     def test_out_of_reach_prefinalist_is_warned_not_blocked(self):
         row = {"fixture_id": 1, "home": "A", "away": "B", "status": "REVISABLE",
-               "priced_and_linked_options": [self.calibrated, self.uncalibrated]}
+               "priced_and_linked_options": [self.calibrated, self.uncalibrated, self.short]}
         prematch_hour_batch._attach_preselection_numbers(row)
         out = io.StringIO()
         with redirect_stdout(out):
             prematch_hour_batch._warn_out_of_reach(
-                [({}, row, row["priced_and_linked_options"][1]), ({}, row, row["priced_and_linked_options"][0]),
+                [({}, row, row["priced_and_linked_options"][2]), ({}, row, row["priced_and_linked_options"][1]),
+                 ({}, row, row["priced_and_linked_options"][0]),
                  ({}, row, _option("OLD", 2.0, {}))])  # paquete antiguo sin números: sin aviso
         self.assertEqual(out.getvalue().count("fuera de alcance"), 1)
-        self.assertIn("BTTS", out.getvalue())
+        self.assertIn("O05", out.getvalue())

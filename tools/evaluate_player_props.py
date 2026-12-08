@@ -37,7 +37,8 @@ CACHE = ROOT / "outputs" / ".api_football_history_cache" / "fixtures"
 OUT_DIR = ROOT / "audit" / "iteracion_2_6_props"
 CONFIG = ROOT / "config" / "player_props.json"
 THRESHOLDS = {"PLAYER_SHOTS": (1, 2, 3), "PLAYER_ON_TARGET": (1, 2), "PLAYER_FOULS_COMMITTED": (1, 2, 3),
-              "PLAYER_SCORER": (1, 2), "PLAYER_CARDS": (1,), "PLAYER_ASSISTS": (1,), "PLAYER_GOAL_OR_ASSIST": (1,)}
+              "PLAYER_SCORER": (1, 2), "PLAYER_CARDS": (1,), "PLAYER_ASSISTS": (1,), "PLAYER_GOAL_OR_ASSIST": (1,),
+              "PLAYER_TACKLES": (1, 2, 3, 4), "PLAYER_OFFSIDES": (1, 2)}
 TEAM_STAT = {"Total Shots": "shots", "Shots on Goal": "on_target", "Fouls": "fouls", "Yellow Cards": "yellow"}
 SHRINK_GRID = (180.0, 360.0, 540.0, 900.0, 1350.0)
 OPP_GRID = ((10.0, 0.5), (10.0, 1.0), (5.0, 1.0), (20.0, 1.0))
@@ -112,7 +113,7 @@ def build_events(fixtures):
                 for fam, (_, fields) in METRICS.items():
                     vals = [stat_value(stats, b, k) for b, k in fields]
                     new[fam] = sum(vals) if all(v is not None for v in vals) else None
-                    raw = [(stats.get(b) or {}).get(k) for b, k in fields]
+                    raw = [stats.get(b) if k is None else (stats.get(b) or {}).get(k) for b, k in fields]
                     old[fam] = sum(raw) if all(isinstance(v, (int, float)) for v in raw) else None
                 apps[(league["id"], league["season"], tid)].append((kickoff, fx["fixture"]["id"], pid, {
                     "minutes": minutes, "role": "SUBSTITUTE" if games.get("substitute") else "STARTER",
@@ -160,7 +161,9 @@ def evidence(prev, fam, th, mode):
 def opp_factor(case, fam, spec):
     if not spec:
         return 1.0
-    metric = OPPONENT_METRIC[fam]
+    metric = OPPONENT_METRIC.get(fam)
+    if not metric:  # entradas / fuera de juego: sin estadística de equipo del rival en la API
+        return 1.0
     _, _, _, _, _, opp_hist, own_hist = case
     conceded = [(r.get("conceded") or {}).get(metric) for r in opp_hist]
     league = [(r.get(k) or {}).get(metric) for r in opp_hist + own_hist for k in ("own", "conceded")]
@@ -210,6 +213,9 @@ def fit_priors(train):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--families", nargs="*", help="solo estas familias; con --write se fusionan en el config "
+                    "existente sin tocar las demás")
+    ap.add_argument("--report", type=Path, help="ruta del informe (por defecto audit/iteracion_2_6_props/)")
     args = ap.parse_args()
     fixtures = load_fixtures()
     apps, team_hist = build_events(fixtures)
@@ -222,7 +228,7 @@ def main() -> int:
     report = {"generated_from": "tools/evaluate_player_props.py", "cut_utc": cut.isoformat(),
               "n_fixtures": len(fixtures), "families": {}}
     config = {"families": {}}
-    for fam in THRESHOLDS:
+    for fam in (args.families or THRESHOLDS):
         tr = [c for c in train if c[1] == fam]
         te = [c for c in test if c[1] == fam]
         base_params = {}
@@ -274,8 +280,24 @@ def main() -> int:
                 config.setdefault("opponent", {})[fam] = {"k_matches": best_opp[0], "beta": best_opp[1]}
     sp.PLAYER_PROPS_OVERRIDE = None
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / "BACKTEST_PROPS.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    config.update({"cut_utc": cut.isoformat(), "source": "tools/evaluate_player_props.py",
+    report_path = args.report or (OUT_DIR / "BACKTEST_PROPS.json")
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    if args.families:
+        merged = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {"families": {}}
+        for fam in args.families:
+            merged.setdefault("families", {}).pop(fam, None)
+            (merged.get("opponent") or {}).pop(fam, None)
+        # El corte global describe a las familias ya escritas; las nuevas llevan el suyo.
+        for entry in config["families"].values():
+            entry["cut_utc"] = cut.isoformat()
+        merged["families"].update(config["families"])
+        for fam, spec in (config.get("opponent") or {}).items():
+            merged.setdefault("opponent", {})[fam] = spec
+        config = merged
+    else:
+        config.update({"cut_utc": cut.isoformat()})
+    config.update({"source": "tools/evaluate_player_props.py",
                    "note": "nulos de API-Football = 0; priors de titulares por posición; encogimiento y rival fuera de muestra"})
     if args.write:
         CONFIG.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

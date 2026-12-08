@@ -93,6 +93,8 @@ PLAYER_OPTA_PROPS_SETTLEMENT_POLICY = {
         "PLAYER_FOULS_COMMITTED",
         "PLAYER_ASSISTS",
         "PLAYER_GOAL_OR_ASSIST",
+        "PLAYER_TACKLES",
+        "PLAYER_OFFSIDES",
     ],
     "settlement_provider": "OPTA_STATS_PERFORM",
     "settlement_basis": "BWIN_ES_STANDARD_OPTA_PLAYER_STATS_RULES",
@@ -232,12 +234,15 @@ def is_default_modeled_key(canonical_key: str | None, market_family: str) -> boo
         "GOALS_TEAM",
         "CORNERS_TOTAL",
         "CORNERS_TEAM",
-        "EUROPEAN_HANDICAP_1X2",
         "HANDICAP_1_2",
         "MULTIGOAL_TEAM",
         "RESULT_AND_GOALS",
     }:
         return not canonical_key.endswith("_draw")
+    if market_family == "EUROPEAN_HANDICAP_1X2":
+        return bool(_EH_FT_KEY_RE.fullmatch(canonical_key))
+    if market_family == "EUROPEAN_HANDICAP_1X2_H1":
+        return bool(_EH_H1_KEY_RE.fullmatch(canonical_key))
     # Etiqueta igual a lo que valora bwin_evaluator (2026-12-07: la 1.ª parte salía "no modelada" en el
     # inventario del cierre aunque tenía probabilidad, y el marcador exacto al revés).
     if market_family in {"1X2_H1", "DOUBLE_CHANCE_H1", "BTTS_H1", "DNB_H1"}:
@@ -262,6 +267,9 @@ def is_default_modeled_key(canonical_key: str | None, market_family: str) -> boo
     return False
 
 
+_EH_FT_KEY_RE = re.compile(r"eh_[mp][123]_(?:home|draw|away)")
+_EH_H1_KEY_RE = re.compile(r"h1_eh_[mp][123]_(?:home|draw|away)")
+
 _DYNAMIC_COUNT_KEY_RE = re.compile(
     r"(?:(?:h1|h2)_)?(?:(?:home|away)_)?(?:over|under)_\d+_\d+_(?:shots|on_target|fouls|offsides)"
 )
@@ -285,6 +293,8 @@ def _policy_for_family(family: str, status: str) -> dict[str, Any]:
         "PLAYER_FOULS_COMMITTED",
         "PLAYER_ASSISTS",
         "PLAYER_GOAL_OR_ASSIST",
+        "PLAYER_TACKLES",
+        "PLAYER_OFFSIDES",
     }:
         return PLAYER_OPTA_PROPS_SETTLEMENT_POLICY
     if family.startswith("CARDS_") or family in {"PLAYER_CARDS", "RED_CARD_YES_NO"}:
@@ -419,6 +429,19 @@ def extract_bwin_catalog(
 
     home_keys = _expand_team_keys(home_name, home_aliases)
     away_keys = _expand_team_keys(away_name, away_aliases)
+    # Alias de Bwin (2026-12-08): API-Football y Bwin pueden nombrar distinto a un equipo ("El Mokawloon" /
+    # "Al Mokawloon Al Arab") y entonces sus 1X2, "no cuenta", "gana y ambos marcan"… quedaban sin mapear.
+    # El 1X2 a 90' de Bwin siempre va local · X · visitante: si un extremo no casa con ningún equipo, se toma
+    # su literal como alias de ese lado.
+    for block in parsed.get("markets", []):
+        if _norm(block.get("market")) not in {"resultado del partido | tiempo reglamentario", "resultado del partido"}:
+            continue
+        names = [str(sel.get("name") or sel.get("selection") or "").strip() for sel in (block.get("selections") or [])]
+        if len(names) == 3 and _norm(names[1]) == "x":
+            for lit, keys in ((names[0], home_keys), (names[2], away_keys)):
+                if lit and not _match_team_key(lit, home_keys) and not _match_team_key(lit, away_keys):
+                    keys |= _expand_team_keys(lit, ())
+        break
 
     entries: list[BwinCatalogEntry] = []
     seen_quotes = set()
@@ -663,7 +686,7 @@ def _classify_selection(
 
     # 1. Player props: Jugador - Total de tiros (2+), tiros a porteria (2+), faltas (2+), asistencias (1+)
     m_player = re.match(
-        r"^jugador\s*-\s*total de\s+(tiros a porter[ií]a|tiros|faltas|asistencias)\s*\((\d+)\+\)",
+        r"^jugador\s*-\s*(?:total de\s+)?(tiros a porter[ií]a|tiros|faltas|asistencias|entradas|fuera de juego)\s*\((\d+)\+\)",
         m_low,
     )
     if m_player:
@@ -675,6 +698,9 @@ def _classify_selection(
             "tiros a portería": "PLAYER_ON_TARGET",
             "faltas": "PLAYER_FOULS_COMMITTED",
             "asistencias": "PLAYER_ASSISTS",
+            # 2026-12-08: entradas (tackles de API-Football) y fuera de juego del jugador, con modelo propio.
+            "entradas": "PLAYER_TACKLES",
+            "fuera de juego": "PLAYER_OFFSIDES",
         }
         fam = fam_map.get(kind_raw, "PLAYER_PROP")
         slug = f"{thresh}_plus"
@@ -950,21 +976,36 @@ def _classify_selection(
 
     if m_low.startswith("handicap 1x2") or m_low.startswith("hándicap 1x2"):
         fam = f"EUROPEAN_HANDICAP_1X2_{t_scope}" if t_scope != "FT" else "EUROPEAN_HANDICAP_1X2"
-        if t_scope == "FT":
+        if t_scope in ("FT", "H1"):
+            pref = "h1_" if t_scope == "H1" else ""
             m_h = re.search(r"\(([+-]?\d+)\)", m_low)
             if m_h:
                 h_val = int(m_h.group(1))
                 if 1 <= abs(h_val) <= 3:
                     tag = f"m{abs(h_val)}" if h_val < 0 else f"p{h_val}"
                     if "empate" in sel_low or sel_low == "x":
-                        # El empate exacto de hándicap carga el sobre-margen principal; se inventaría sin promover a modelo
-                        return fam, None, "draw", str(h_val), "MATCH", None, True, "VERIFIED_STANDARD", "HANDICAP_EXACT_MARGIN_DRAW_EXCLUDED"
+                        # 2026-12-08 (decisión del usuario): el empate de hándicap también se modela. Su
+                        # margen alto lo absorbe el ancla (precio sin margen de la partición de 3 vías).
+                        return fam, f"{pref}eh_{tag}_draw", "draw", str(h_val), "MATCH", None, True, "VERIFIED_STANDARD", "OK"
                     sel_team = re.sub(r"\s+[+-]?\d+$", "", sel_low).strip()
                     if _match_team_key(sel_team, home_keys):
-                        return fam, f"eh_{tag}_home", "home", str(h_val), "HOME", home_name, True, "VERIFIED_STANDARD", "OK"
+                        return fam, f"{pref}eh_{tag}_home", "home", str(h_val), "HOME", home_name, True, "VERIFIED_STANDARD", "OK"
                     if _match_team_key(sel_team, away_keys):
-                        return fam, f"eh_{tag}_away", "away", str(-h_val), "AWAY", away_name, True, "VERIFIED_STANDARD", "OK"
+                        return fam, f"{pref}eh_{tag}_away", "away", str(-h_val), "AWAY", away_name, True, "VERIFIED_STANDARD", "OK"
         return fam, None, None, None, "MATCH", None, True, "VERIFIED_STANDARD", "OK"
+
+    # Paradas del portero por equipo (2026-12-08): "<Equipo>: Paradas del portero" · "N+ paradas".
+    m_saves = re.fullmatch(r"(.+?):\s*paradas del portero", m_low)
+    if m_saves:
+        team_part = m_saves.group(1).strip()
+        side = "home" if _match_team_key(team_part, home_keys) else ("away" if _match_team_key(team_part, away_keys) else None)
+        m_n = re.fullmatch(r"(\d+)\s*\+\s*paradas?", sel_low)
+        if side and m_n:
+            n = int(m_n.group(1))
+            return ("SAVES_TEAM", f"{side}_saves_{n}_plus", f"{n}+", str(n), side.upper(),
+                    home_name if side == "home" else away_name, False, "SETTLEMENT_UNVERIFIED",
+                    "GOALKEEPER_SAVES_OPTA_UNRECONCILED")
+        return ("SAVES_TEAM", None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "GOALKEEPER_SAVES_UNPARSED")
 
     if m_low.startswith("handicap 1-2") or m_low.startswith("hándicap 1-2"):
         fam = f"HANDICAP_1_2_{t_scope}" if t_scope != "FT" else "HANDICAP_1_2"

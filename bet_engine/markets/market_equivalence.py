@@ -44,7 +44,7 @@ def are_contracts_equivalent(sel_a: str, sel_b: str) -> bool:
 
 
 _EXACT_SCORE_KEY_RE = re.compile(r"^(?:(h1)_)?exact_score_(\d+)_(\d+)$")
-_EH_KEY_RE = re.compile(r"^eh_([mp]\d+)_(home|draw|away)$")
+_EH_KEY_RE = re.compile(r"^(h1_)?eh_([mp]\d+)_(home|draw|away)$")
 _AH_HALF_KEY_RE = re.compile(r"^ah_(home|away)_([mp])(\d+)_5$")
 
 
@@ -165,11 +165,17 @@ def canonicalize_selection_key(selection_key: str) -> CanonicalContract | None:
 
     m_eh = _EH_KEY_RE.match(k)
     if m_eh:
-        tag, side = m_eh.groups()
+        h1, tag, side = m_eh.groups()
         val = int(tag[1:]) * (-1 if tag.startswith("m") else 1)
-        pred = f"H+({val})>A" if side == "home" else f"H+({val})==A" if side == "draw" else f"H+({val})<A"
-        rule = "THREE_WAY_EUROPEAN_HANDICAP" if side == "draw" else "BINARY_REGULATION_TIME"
-        return CanonicalContract(f"FT_EH_{tag.upper()}_{side.upper()}", "FT", "match", pred, rule, None)
+        per = "H1" if h1 else "FT"
+        pref = "H1_" if h1 else ""
+        pred = f"{pref}H+({val})>{pref}A" if side == "home" else (
+            f"{pref}H+({val})=={pref}A" if side == "draw" else f"{pref}H+({val})<{pref}A")
+        if h1:
+            rule = "THREE_WAY_EUROPEAN_HANDICAP_FIRST_HALF"
+        else:
+            rule = "THREE_WAY_EUROPEAN_HANDICAP" if side == "draw" else "BINARY_REGULATION_TIME"
+        return CanonicalContract(f"{per}_EH_{tag.upper()}_{side.upper()}", per, "match", pred, rule, None)
 
     return None
 
