@@ -22,6 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yosports_bwin_dialect as dialect
 import yosports_kambi as yk
 from config.constants import (HEADLESS, SLOW_MO, MAX_INTENTOS_SCRAPER, ESPERA_ENTRE_INTENTOS_SEGUNDOS,
                               OUTPUT_DIR_SCRAPER)
@@ -46,18 +47,24 @@ def guardar(rows, header, event_id, url, captured_at, metrics, inputs: Path, nom
     home, away = (header or {}).get("homeName", ""), (header or {}).get("awayName", "")
     partido = f"{home} vs {away}" if home and away else (header or {}).get("name", "")
     start = yk.parse_start((header or {}).get("start"))
+    # El TXT va en "dialecto Bwin" para que el motor lo lea igual que una captura de Bwin.
+    bwin_rows, cobertura = dialect.to_bwin_dialect(rows, home, away)
+    metrics = {**metrics, "dialecto_bwin": cobertura}
     grupos: dict[str, list[dict]] = {}
-    for r in rows:
+    for r in bwin_rows:
         grupos.setdefault(r["mercado"], []).append(r)
     lineas = [
         "=" * 60,
         "YOSPORTS - CUOTAS",
+        "Casa: yosports",
         f"Partido: {partido}",
         f"Event ID: {event_id}",
         f"URL: {url}",
         f"Inicio: {start.astimezone(yk.TZ).isoformat() if start else 'NO_DISPONIBLE'}",
         f"Captura: {captured_at}",
-        f"Mercados: {len(grupos)} | Selecciones: {len(rows)} | Ofertas suspendidas: {metrics['suspended_offers']}",
+        f"Mercados: {len(grupos)} | Selecciones: {len(bwin_rows)} | Ofertas suspendidas: {metrics['suspended_offers']}",
+        (f"Formato: dialecto Bwin ({cobertura['translated']} selecciones traducidas; "
+         f"{cobertura['native']} sin equivalente, con sufijo{dialect.NATIVE_SUFFIX})"),
         "",
     ]
     for mercado, items in grupos.items():
@@ -72,7 +79,7 @@ def guardar(rows, header, event_id, url, captured_at, metrics, inputs: Path, nom
                     "event_url": url, "partido": partido, "home": home, "away": away,
                     "start_utc": start.isoformat() if start else None,
                     "competition": " / ".join(p.get("name", "") for p in (header or {}).get("path", [])[1:]),
-                    "captured_at": captured_at, "metrics": metrics, "rows": rows}
+                    "captured_at": captured_at, "metrics": metrics, "rows": bwin_rows}
     jpath = inputs / f"{nombre}.json"
     jtmp = jpath.with_suffix(".json.tmp")
     jtmp.write_text(json.dumps(estructurado, ensure_ascii=False, indent=2), encoding="utf-8")
