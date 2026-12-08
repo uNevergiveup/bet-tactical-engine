@@ -87,6 +87,25 @@ def research_scouting_lines(home: str, away: str, competition: Any) -> list[str]
         "Después, **el cruce**: dónde choca la fortaleza de uno con la grieta del otro, qué duelos individuales "
         "deciden (lateral contra extremo, central contra delantero que baja, zona 14) y qué guion es más probable "
         "(quién tendrá la pelota, quién correrá, qué pasa si hay gol temprano).",
+        "",
+        "## Factor humano y magnitud del partido (obligatorio)", "",
+        "Un analista profesional no se queda en la pizarra. Para este partido reúne, con fuente y fecha:",
+        "a) **Estado anímico y motivación:** racha y cómo llegan (confianza, crisis, presión de la afición o la "
+        "prensa), la magnitud del partido (final, eliminatoria, derbi, clásico, partido decisivo por el título, la "
+        "permanencia o la clasificación), revancha o cuentas pendientes (una final o eliminatoria perdida contra "
+        "ese rival o esa selección, un traspaso polémico, declaraciones cruzadas), lesiones o sanciones "
+        "recientes que cambian el ánimo. Distingue el hecho documentado de tu lectura: lo segundo va INFERIDO.",
+        "b) **Choques previos entre estos equipos y estos jugadores:** últimos 3–5 duelos directos (marcador, "
+        "tarjetas, faltas, expulsiones, incidentes, quién dominó y por qué), con el árbitro y los protagonistas "
+        "si se repiten. Si el último cruce fue tenso, dilo y cita el partido.",
+        "c) **Perfil individual de los jugadores clave:** estilo de juego y de contacto (quién va fuerte al "
+        "duelo, quién recupera con falta, quién provoca faltas, quién se calienta o protesta), historial "
+        "disciplinario (tarjetas recientes, ciclo de amonestaciones, suspensión en el aire), y cómo el estilo "
+        "del rival lo expone (p. ej. un rival que juega el balón en espacios reducidos y obliga al interior que "
+        "presiona a cometer faltas; un lateral que defiende en inferioridad contra un extremo que desborda).",
+        "d) **Árbitro y ambiente:** quién pita, su tendencia con las faltas y las tarjetas en partidos de esta "
+        "magnitud, estadio y público, clima.",
+        "Esto va en su propio apartado del informe, aparte del scouting táctico; no lo mezcles con los números.",
         _tier_sources(tier),
         "Cada rasgo con su etiqueta (CONFIRMADO_OFICIAL, PUBLICADO_PREPARTIDO, PROBABLE, INFERIDO, NO_VERIFICADO) y su "
         "fuente enlazada con fecha. No inventes estadísticas: si das un número, di de dónde sale.",
@@ -121,6 +140,18 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "6. **De la lectura al mercado:** qué mercados apoya o desmonta ese plan (goles, por mitades, córners, "
         "tarjetas, resultado, props) y por qué. De aquí salen el candidato, los pivotes y el pick de respaldo; si "
         "tu lectura contradice al candidato, dilo.",
+        "7. **Factor humano y magnitud del partido:** no te guíes solo por los números. Valora el estado anímico "
+        "(racha, presión, importancia del partido: final, eliminatoria, derbi), la revancha o las cuentas "
+        "pendientes, los choques previos entre estos equipos y jugadores (tarjetas, faltas, tensión), el perfil de "
+        "contacto de cada jugador clave frente al estilo del rival y el árbitro. Un estilo que choca con el del "
+        "rival (el que va fuerte al duelo contra el equipo que juega en espacios reducidos) puede apoyar un prop "
+        "de faltas o tarjetas que el motor no ve.",
+        "   - Un factor documentado (choque previo, sanción, ciclo de tarjetas, declaración) cuenta como cualquier "
+        "otro `context_factor`, con `en_precio` honesto.",
+        "   - Una lectura anímica sin fuente (\"tiene una deuda\", \"llega con ganas de revancha\") **sí se "
+        "razona y se escribe**, marcada INFERIDO: pesa poco (hasta ±2 pp), nunca es la única base de un `PICK_LLM` "
+        "y puede inclinar un veto, un `pick_secundario` o el pick de respaldo. Decir que no hay factor humano "
+        "relevante también es una conclusión; razónala en una línea.",
         depth,
         "Cada afirmación con su apoyo: fila de la ficha, rasgo del scouting del research con su etiqueta o dato del "
         "brief. Un rasgo sin apoyo no cuenta como argumento.",

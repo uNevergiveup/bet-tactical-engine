@@ -11,6 +11,8 @@ Todo lo de aquí es una capa fina por encima de los comandos existentes:
 - `batch-list`: lotes por hora de una corrida con su estado.
 - `llm-export` / `llm-import`: encargo del LLM listo para copiar y entrada de la respuesta pegada.
 - `picks-list`: picks del ledger por partido y tipo (prefinalista, decisión final, respaldo, secundario, pivote).
+- `results-settle`: trae los marcadores finales que faltan (API-Football, solo con `--confirm-external`) y
+  liquida en el ledger las selecciones y los pivotes de los partidos ya jugados.
 
 Sin el flag `--json` los comandos de siempre se comportan exactamente igual que antes.
 """
@@ -582,6 +584,75 @@ def cmd_picks_list(args: argparse.Namespace, steps) -> int:
     return 0
 
 
+# ─────────────────────────────── results-settle ───────────────────────────────
+
+def _ledger_cli(root: Path):
+    """`tools/ledger_cli.py` como módulo (la carpeta `tools` no es un paquete)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("_ledger_cli_console", Path(root) / "tools" / "ledger_cli.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fetch_scores_for_picks(args: argparse.Namespace, db: Path) -> dict[str, Any]:
+    """Marcadores solo de los partidos con picks de `--date/--days` que ya deberían haber terminado
+    (inicio + 2 h) y aún no tienen marcador guardado: una llamada cubre 20 partidos."""
+    from bet_engine.acquisition.deep_api import api_client
+    from bet_engine.ledger import paper_settlement, picks_view
+
+    outputs = Path(args.root) / "outputs"
+    date_from, date_to = picks_view.date_window(args.date, args.days)
+    doc = picks_view.list_picks(db, date_from=date_from, date_to=date_to, outputs_root=outputs)
+    limit = datetime.now(timezone.utc) - timedelta(hours=2)
+    ids = []
+    for m in doc["matches"]:
+        kickoff = picks_view._parse_dt(m.get("kickoff_utc") or m.get("kickoff_madrid"))
+        if m.get("marcador") is None and kickoff is not None and kickoff <= limit:
+            ids.append(m["fixture_id"])
+    if not ids:
+        return {"requested": 0, "written": 0, "fixtures": []}
+    with api_client(Path(args.root), confirm_external=True, max_calls=args.max_api_calls) as client:
+        res = paper_settlement.fetch_final_scores(client, sorted(ids), outputs_root=outputs)
+    return {**res, "fixtures": sorted(ids)}
+
+
+def cmd_results_settle(args: argparse.Namespace, steps) -> int:
+    """Marcadores finales y liquidación de lo ya jugado: `settle-paper [--fetch-scores]` con contrato JSON.
+    Sin `--confirm-external` solo liquida con los marcadores que ya están en disco (sin red)."""
+    from bet_engine.ledger.store import default_db_path
+
+    cli = _ledger_cli(args.root)
+    db = args.db or default_db_path(args.root)
+    fetched: dict[str, Any] | None = None
+    if args.confirm_external and args.date:
+        fetched = _fetch_scores_for_picks(args, db)
+    elif args.confirm_external:
+        fetched = cli.fetch_scores(db, max_api_calls=args.max_api_calls)
+        _human([f"Marcadores pedidos a API-Football: {fetched.get('requested', 0)} · nuevos {fetched.get('written', 0)}"
+                + (f" · sin terminar {fetched['not_finished']}" if fetched.get("not_finished") else "")])
+        for err in fetched.get("errors") or []:
+            _human([f"AVISO {err}"])
+    settled = cli.settle_paper(db)
+    piv = settled.get("pivots") or {}
+    _human([f"Liquidadas {settled.get('settled', 0)} selecciones (nulas {settled.get('void', 0)}) y "
+            f"{piv.get('settled', 0)} pivotes · sin marcador {settled.get('sin_marcador', 0)}"])
+    counts = {"scores_requested": (fetched or {}).get("requested", 0), "scores_new": (fetched or {}).get("written", 0),
+              "settled": settled.get("settled", 0), "void": settled.get("void", 0),
+              "resettled": settled.get("resettled", 0), "pivots_settled": piv.get("settled", 0),
+              "sin_marcador": settled.get("sin_marcador", 0)}
+    errors = (fetched or {}).get("errors") or []
+    record("results-settle", "COMPLETED", "RESULTS_SETTLED" if args.confirm_external else "SETTLED_LOCAL_ONLY",
+           counts, {"db": db},
+           next_action=None if args.confirm_external else {
+               "command": "results-settle --confirm-external",
+               "hint": "Sin --confirm-external no se piden marcadores nuevos a API-Football."},
+           data={"fetch": fetched, "settle": settled, "errors": errors})
+    return 0
+
+
 # ─────────────────────────────── llm-export / llm-import ───────────────────────────────
 
 def _scope_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -841,6 +912,16 @@ def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
     p_pk.add_argument("--fixture-id", type=int)
     p_pk.add_argument("--history", action="store_true", help="Mostrar también cierres anteriores en la salida humana")
     p_pk.set_defaults(func=lambda a: cmd_picks_list(a, steps), start=None, end=None, window=None)
+
+    p_rs = sub.add_parser("results-settle",
+                          help="Marcadores finales (API-Football con --confirm-external) y liquidación del ledger")
+    p_rs.add_argument("--root", type=Path, default=root_default)
+    p_rs.add_argument("--db", type=Path, default=None, help="Ledger (por defecto outputs/ledger/ledger.sqlite)")
+    p_rs.add_argument("--confirm-external", action="store_true", help="Autorizar la consulta a API-Football")
+    p_rs.add_argument("--max-api-calls", type=int, default=10, help="Tope de llamadas (20 partidos por llamada)")
+    p_rs.add_argument("--date", help="Pedir solo los marcadores de los partidos con picks hasta este día Madrid")
+    p_rs.add_argument("--days", type=int, default=1, help="Días hacia atrás contando --date (con --date)")
+    p_rs.set_defaults(func=lambda a: cmd_results_settle(a, steps), start=None, end=None, window=None)
 
     for name, helptext in (("llm-export", "Encargo del LLM listo para copiar (preselección, research o cierre)"),
                            ("llm-import", "Guardar la respuesta del LLM en su ruta y validarla")):

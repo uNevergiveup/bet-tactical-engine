@@ -17,7 +17,8 @@ class TacticalMethodTest(TestCase):
     def test_research_scouting_covers_phases_and_cross(self):
         text = "\n".join(tm.research_scouting_lines("Real Madrid", "Arsenal", "UEFA Champions League"))
         for token in ("Salida de balón", "Sin balón", "Transiciones", "Balón parado", "Grietas",
-                      "XI probable con rol", "el cruce", "análisis táctico especializado"):
+                      "XI probable con rol", "el cruce", "análisis táctico especializado",
+                      "Estado anímico", "Choques previos", "Perfil individual", "Árbitro y ambiente"):
             self.assertIn(token, text)
         media = "\n".join(tm.research_scouting_lines("Universitario", "Sport Huancayo", "Liga 1"))
         self.assertIn("INFERIDO", media)
@@ -26,7 +27,7 @@ class TacticalMethodTest(TestCase):
     def test_closing_method_and_prompt_wiring(self):
         text = "\n".join(tm.closing_method_lines("Barcelona", "Manchester City", "UEFA Champions League"))
         for token in ("Qué ha cambiado", "Estructura real", "zona por zona", "Claves de cada entrenador",
-                      "Guiones", "De la lectura al mercado"):
+                      "Guiones", "De la lectura al mercado", "Factor humano", "INFERIDO"):
             self.assertIn(token, text)
         row = {"home": "Barcelona", "away": "Manchester City", "league": "UEFA Champions League"}
         self.assertIn("Competición de élite", "\n".join(hb._closing_method_lines(row)))

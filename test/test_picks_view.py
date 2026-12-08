@@ -103,6 +103,43 @@ class PicksViewTest(unittest.TestCase):
         self.assertEqual([m["fixture_id"] for m in doc["matches"]], [OTHER])
         self.assertEqual(picks_view.list_picks(Path(self.tmp.name) / "no.sqlite")["matches"], [])
 
+    def test_scores_and_settlement(self) -> None:
+        outputs = Path(self.tmp.name) / "outputs"
+        folder = outputs / "ledger" / "final_scores" / str(FID)
+        folder.mkdir(parents=True)
+        (folder / "liquidacion.json").write_text(json.dumps({
+            "fixture_id": FID, "final_score": {"hg": 1, "ag": 1, "status": "FT"},
+            "match_summary": {"halftime": [0, 1], "team_stats": {"home": {"corners": 7, "yellow": 2, "red": 0},
+                                                                  "away": {"corners": 3, "yellow": 4, "red": 1}}}}))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("INSERT INTO observations (fixture_id, selection_id, market_family, result, settlement_status) "
+                         "VALUES (?,?,?,?,?)", (FID, "CAND", "RESULT_AT_MINUTE", 0, "SETTLED"))
+            conn.execute("INSERT INTO observations (fixture_id, selection_id, market_family, settlement_status) "
+                         "VALUES (?,?,?,?)", (FID, "AUTO", "PLAYER_FOULS_COMMITTED", "NOT_SUPPORTED"))
+        match = self._match(picks_view.list_picks(self.db, outputs_root=outputs))
+        self.assertEqual(match["marcador"], {"ft": [1, 1], "ht": [0, 1], "status": "FT", "corners": [7, 3],
+                                             "amarillas": [2, 4], "rojas": [0, 1]})
+        by_sid = {(p["tipo"], p["selection_id"]): p for p in match["picks"] if p["vigente"]}
+        self.assertEqual(by_sid[("FINALISTA", "CAND")]["liquidacion"], "PERDIDA")
+        self.assertEqual(by_sid[("PREFINALISTA", "CAND")]["familia"], "RESULT_AT_MINUTE")
+        self.assertEqual(by_sid[("AUTO_MOTOR", "AUTO")]["liquidacion"], "SIN_LIQUIDACION")
+        self.assertEqual(by_sid[("PIVOTE", "PIV_NEW")]["liquidacion"], "GANADA")
+        self.assertIsNone(by_sid[("RESPALDO", "O25")]["liquidacion"])
+        # Sin marcador guardado no se inventa nada.
+        self.assertIsNone(self._match(picks_view.list_picks(self.db, outputs_root=Path(self.tmp.name)))["marcador"])
+
+    def test_results_settle_local_only(self) -> None:
+        db = Path(self.tmp.name) / "vacio.sqlite"
+        store.init_db(db)
+        llm_pivots.ensure_table(db)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stderr(err):
+            code = ps.main(["results-settle", "--db", str(db), "--json"], json_out=out)
+        doc = json.loads(out.getvalue().strip())
+        self.assertEqual((code, doc["status"], doc["reason"]), (0, "COMPLETED", "SETTLED_LOCAL_ONLY"))
+        self.assertEqual(doc["counts"]["scores_requested"], 0)
+        self.assertEqual(doc["next_action"]["command"], "results-settle --confirm-external")
+
     def test_console_command_json_contract(self) -> None:
         out, err = io.StringIO(), io.StringIO()
         with redirect_stderr(err):

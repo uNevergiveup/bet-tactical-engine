@@ -64,6 +64,19 @@ class PaperPivotLedgerTest(TestCase):
         self.assertEqual(resolved, [])
         self.assertEqual(errors, ["PIVOT_NOT_IN_CATALOG(NOPE)"])
 
+    def test_rerecord_refreshes_odd_and_drops_stale_unsettled(self):
+        def piv(sel, odd):
+            return {"selection_id": sel, "reason": "r", "odd_at_pivot": odd, "market_header_literal": "M",
+                    "selection_literal": sel}
+        base = dict(fixture_id=2, refresh_id="R1", kickoff_utc="2026-12-05T01:30:00+00:00",
+                    llm_decision="NO_BET", vetoed_selection_id=None, kind="PICK_SECUNDARIO")
+        llm_pivots.record_pivots(self.db, pivots=[piv("A", 2.0), piv("B", 3.0)], **base)
+        counts = llm_pivots.record_pivots(self.db, pivots=[piv("A", 1.8)], **base)
+        self.assertEqual(counts, {"inserted": 0, "updated": 1, "removed": 1})
+        rows = {r["selection_id"]: r for r in llm_pivots.pivots(self.db, "fixture_id = 2")}
+        self.assertEqual(set(rows), {"A"})
+        self.assertEqual(rows["A"]["odd_at_pivot"], 1.8)
+
     def test_record_settle_clv_and_report(self):
         model = [{"selection_key": "under_2_5_goals", "p_model": 0.35, "fair_odd": 2.86}]
         resolved, errors = llm_pivots.resolve_pivots(

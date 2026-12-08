@@ -136,13 +136,21 @@ def resolve_pivots(pivots: list[dict[str, Any]], catalog_entries: list[dict[str,
     return resolved, errors
 
 
+# PICK_LLM y AJUSTE_LLM comparten fila cuando recaen en la misma selección: se reemplazan como grupo.
+_KIND_GROUPS = {"PICK_LLM": ("PICK_LLM", "AJUSTE_LLM"), "AJUSTE_LLM": ("PICK_LLM", "AJUSTE_LLM")}
+
+
 def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kickoff_utc: str | None,
                   llm_decision: str | None, vetoed_selection_id: str | None, pivots: list[dict[str, Any]],
                   response_path: str | None = None, kind: str = "PIVOT") -> dict[str, int]:
     """Registra pivotes ya resueltos. Idempotente por (fixture, refresh, selección): repetir
-    `check-cierre-decision` actualiza el motivo pero conserva la cuota del primer registro."""
+    `check-cierre-decision` actualiza motivo, ajustes y, mientras no esté liquidado, la cuota y el modelo
+    (la decisión vigente manda). Las filas del mismo refresh y tipo que la nueva respuesta ya no incluye
+    se borran si siguen sin liquidar; las liquidadas se conservan."""
     ensure_table(db_path)
     counters = {"inserted": 0, "updated": 0}
+    group = _KIND_GROUPS.get(kind, (kind,))
+    keep_ids = {p["selection_id"] for p in pivots}
     with closing(store._connect(db_path)) as conn:
         for p in pivots:
             existing = conn.execute(
@@ -151,6 +159,12 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
             if existing:
                 conn.execute("UPDATE llm_pivots SET reason = ?, llm_decision = ?, response_path = ? WHERE id = ?",
                              (p["reason"], llm_decision, response_path, existing["id"]))
+                # Sin liquidar, la cuota y el modelo son los de la última respuesta (p. ej. tras salir el XI).
+                conn.execute(
+                    "UPDATE llm_pivots SET odd_at_pivot = ?, captured_at_utc = ?, p_model = ?, fair_odd_model = ?, "
+                    "market_header_literal = ?, selection_literal = ? WHERE id = ? AND settlement_status IS NULL",
+                    (p.get("odd_at_pivot"), p.get("captured_at_utc"), p.get("p_model"), p.get("fair_odd_model"),
+                     p.get("market_header_literal"), p.get("selection_literal"), existing["id"]))
                 # Repetir el check tras corregir los factores actualiza el ajuste; la cuota sigue siendo
                 # la del primer registro.
                 if p.get("context_pp") is not None:
@@ -172,6 +186,15 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
             conn.execute(f"INSERT INTO llm_pivots ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                          tuple(row.values()))
             counters["inserted"] += 1
+        if keep_ids:
+            marks = ", ".join("?" for _ in group)
+            stale = conn.execute(
+                f"SELECT id, selection_id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? "
+                f"AND kind IN ({marks}) AND settlement_status IS NULL", (int(fixture_id), str(refresh_id), *group))
+            for row in stale.fetchall():
+                if row["selection_id"] not in keep_ids:
+                    conn.execute("DELETE FROM llm_pivots WHERE id = ?", (row["id"],))
+                    counters["removed"] = counters.get("removed", 0) + 1
         conn.commit()
     return counters
 
