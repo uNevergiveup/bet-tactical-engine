@@ -273,11 +273,25 @@ def _day_run_dir(steps, args, now: datetime) -> tuple[Path, Path, datetime, date
     root, default_dir, begin, end = steps._resolve_eval_dir(args, now)
     if args.eval_dir:
         return root, args.eval_dir.expanduser().resolve(), begin, end, not args.eval_dir.exists()
+    import bookmakers
+
+    stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
+    fresh = default_dir.with_name(f"{default_dir.name}_fase1_{stamp}")
     try:
-        return root, steps._first_phase1_run(root, begin.date(), now), begin, end, False
+        first = steps._first_phase1_run(root, begin.date(), now)
     except steps.StepError:
-        stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
-        return root, default_dir.with_name(f"{default_dir.name}_fase1_{stamp}"), begin, end, True
+        return root, fresh, begin, end, True
+    casa = getattr(args, "casa", None)
+    if casa and bookmakers.run_bookmaker(first) != casa:
+        # La primera corrida del día es de la otra casa: esta casa lleva su propia corrida.
+        for other in sorted(first.parent.glob(f"{default_dir.name}_fase1_*")):
+            if other.is_dir() and (other / bookmakers.FILENAME).is_file() and bookmakers.run_bookmaker(other) == casa:
+                return root, other, begin, end, False
+        if (first / "fixtures.json").is_file():  # mismos partidos de API-Football: no repetir discover
+            fresh.mkdir(parents=True, exist_ok=True)
+            (fresh / "fixtures.json").write_bytes((first / "fixtures.json").read_bytes())
+        return root, fresh, begin, end, True
+    return root, first, begin, end, False
 
 
 def cmd_day_run(args: argparse.Namespace, steps) -> int:
@@ -293,7 +307,12 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
             "started_at_utc": now.isoformat(), "window_date_madrid": args.date, "created_by": "day-run",
             "window": {"start_madrid": begin.isoformat(), "end_madrid": end.isoformat()},
         })
-    print(f"[day-run] corrida: {run}" + (" (nueva)" if created else " (reutilizada)"), flush=True)
+    import bookmakers
+
+    casa = bookmakers.bind_run_bookmaker(run, getattr(args, "casa", None))
+    casa_nombre = bookmakers.NOMBRES[casa]
+    print(f"[day-run] corrida: {run}" + (" (nueva)" if created else " (reutilizada)") + f" · casa: {casa_nombre}",
+          flush=True)
 
     common = ["--root", str(root), "--eval-dir", str(run), "--date", args.date,
               "--start", begin.strftime("%H:%M"), "--end", end.strftime("%H:%M")]
@@ -318,11 +337,12 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
         print(f"[day-run] ⏸ {reason}\n   {hint}\n   → {command}", flush=True)
         record("day-run", NEEDS_MANUAL, reason, {}, {"eval_dir": run},
                next_action={"command": command, "hint": hint},
-               data={"eval_dir": str(run), "stages": stages, **(extra or {})})
+               data={"eval_dir": str(run), "casa": casa, "stages": stages, **(extra or {})})
         return 0  # sin --json el humano ya lo ha leído; con --json NEEDS_MANUAL → exit 2
 
-    again = (f"day-run --eval-dir {run} --date {args.date} --start {begin:%H:%M} --end {end:%H:%M}")
-    confirm_hint = "Esta etapa usa red (API-Football o Bwin). Repite con --confirm-external cuando quieras lanzarla."
+    again = (f"day-run --eval-dir {run} --date {args.date} --start {begin:%H:%M} --end {end:%H:%M} --casa {casa}")
+    confirm_hint = (f"Esta etapa usa red (API-Football o {casa_nombre}). "
+                    "Repite con --confirm-external cuando quieras lanzarla.")
 
     # 1) discover — reutiliza fixtures.json si existe (cmd_discover ya lo hace sin red).
     if (run / "fixtures.json").is_file():
@@ -375,8 +395,11 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
                                         "bwin_state", "reason")} for r in pending]
         return stop(
             "BWIN_QUEUE_PENDING:bwin-list",
-            f"{len(pending)} partidos sin vínculo Bwin verificado. Vincúlalos con `bwin-bind` + "
-            "`bwin-verify --confirm-external`, o sigue sin ellos con --allow-bwin-pending.",
+            (f"{len(pending)} partidos sin vínculo {casa_nombre} verificado. Vincúlalos con `bwin-bind` + "
+             "`bwin-verify --confirm-external`, o sigue sin ellos con --allow-bwin-pending."
+             if casa == "bwin" else
+             f"{len(pending)} partidos sin vínculo {casa_nombre} verificado (no están en su web o hay dudas de "
+             "identidad; el vínculo manual aún es solo para Bwin). Sigue sin ellos con --allow-bwin-pending."),
             again + " --allow-bwin-pending" + (" --confirm-external" if args.confirm_external else ""),
             {"bwin_queue": queue, "bwin_counts": _rel_counts(recon)},
         )
@@ -422,7 +445,7 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
            {"eval_dir": run, "ranking_md": report},
            next_action={"command": f"batch-list --eval-dir {run} --json",
                         "hint": "Elige un lote por hora y lanza hour-batch-prepare --hour HH:00."},
-           data={"eval_dir": str(run), "stages": stages})
+           data={"eval_dir": str(run), "casa": casa, "stages": stages})
     return 0
 
 
@@ -546,7 +569,7 @@ def cmd_batch_list(args: argparse.Namespace, steps) -> int:
            {"batches": len(batches), "open_with_verified": len(open_)}, {"eval_dir": run},
            next_action=({"command": f"hour-batch-prepare --eval-dir {run} --hour {open_[0]['hour']} --confirm-external",
                          "hint": "Primer lote abierto con partidos verificados."} if open_ else None),
-           data={"eval_dir": str(run), "batches": batches})
+           data={"eval_dir": str(run), "casa": __import__("bookmakers").run_bookmaker(run), "batches": batches})
     return 0
 
 

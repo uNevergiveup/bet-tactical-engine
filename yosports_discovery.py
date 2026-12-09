@@ -210,6 +210,49 @@ def load_route(page, capture: KambiCapture, route: str, timeout: int) -> dict:
     return diag
 
 
+def with_bwin_aliases(row: dict) -> dict:
+    """Campos históricos del pipeline: ``bwin_event_id``/``bwin_url`` = ID/URL de la casa activa."""
+    return {**row, "bwin_event_id": row.get("yosports_event_id"), "bwin_url": row.get("yosports_url"),
+            "scanned_at_utc": row.get("scanned_at_utc") or datetime.now(timezone.utc).isoformat()}
+
+
+def scan(browser, fixtures: list[dict], *, timeout: int = 30000, date: str | None = None,
+         routes: list[str] | tuple[str, ...] = (), country_discovery: bool = True,
+         max_country_pages: int = 8) -> tuple[list[dict], list[dict], list[str], list[dict]]:
+    """Carga los listados de YoSports en ``browser`` y empareja ``fixtures``.
+
+    Devuelve (catálogo, páginas, errores de captura, resultados por fixture).
+    """
+    capture = KambiCapture()
+    pages: list[dict] = []
+    context = browser.new_context(locale="es-ES", timezone_id="Europe/Madrid",
+                                  viewport={"width": 1440, "height": 1600})
+    context.route("**/*", lambda route: route.abort()
+                  if route.request.resource_type in {"image", "media", "font"} else route.continue_())
+    page = context.new_page()
+    page.on("response", capture)
+    try:
+        try:
+            open_sportsbook(page, timeout)
+            pages.append({"route": "/", "status": "OK"})
+        except Exception as exc:
+            pages.append({"route": "/", "status": "ERROR", "error": f"{type(exc).__name__}: {exc}"[:300]})
+        if pages[-1]["status"] == "OK":
+            for route in [FOOTBALL_ROUTE, *routes]:
+                pages.append(load_route(page, capture, route, timeout))
+            if country_discovery:
+                catalog = yk.filter_catalog_by_date(yk.catalog_from_payloads(capture.captures), date)
+                missing = {country_term_key(f.get("country") or "") for f in fixtures if not match_catalog(f, catalog)}
+                known = {r["path_term_keys"][1] for r in catalog if len(r.get("path_term_keys", [])) > 2}
+                for key in sorted(k for k in missing if k and k not in known)[:max_country_pages]:
+                    pages.append(load_route(page, capture, f"{FOOTBALL_ROUTE}/{key}", timeout))
+    finally:
+        context.close()
+    catalog = yk.filter_catalog_by_date(yk.catalog_from_payloads(capture.captures), date)
+    results = [summarize(f, match_catalog(f, catalog)) for f in fixtures]
+    return catalog, pages, capture.errors, results
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Descubrimiento verificable de partidos PREMATCH en YoSports.es")
     parser.add_argument("--input", type=Path, required=True, help="fixtures.json, preselection.json o CSV (como Bwin)")
@@ -254,49 +297,23 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         print("Falta Playwright: pip install playwright && python -m playwright install chromium", file=sys.stderr)
         return 3
-    capture = KambiCapture()
-    pages: list[dict] = []
     with sync_playwright() as p:
         kwargs = {"headless": args.headless, "args": ["--disable-blink-features=AutomationControlled"]}
         if args.browser_executable:
             kwargs["executable_path"] = args.browser_executable
         browser = p.chromium.launch(**kwargs)
         try:
-            context = browser.new_context(locale="es-ES", timezone_id="Europe/Madrid",
-                                          viewport={"width": 1440, "height": 1600})
-            context.route("**/*", lambda route: route.abort()
-                          if route.request.resource_type in {"image", "media", "font"} else route.continue_())
-            page = context.new_page()
-            page.on("response", capture)
-            try:
-                open_sportsbook(page, args.timeout)
-                pages.append({"route": "/", "status": "OK"})
-            except Exception as exc:
-                pages.append({"route": "/", "status": "ERROR", "error": f"{type(exc).__name__}: {exc}"[:300]})
-            if pages[-1]["status"] == "OK":
-                for route in [FOOTBALL_ROUTE, *args.route]:
-                    pages.append(load_route(page, capture, route, args.timeout))
-                catalog = yk.filter_catalog_by_date(yk.catalog_from_payloads(capture.captures), args.date)
-                if not args.no_country_discovery:
-                    missing = {country_term_key(f.get("country") or "") for f in chosen
-                               if not match_catalog(f, catalog)}
-                    known = {r["path_term_keys"][1] for r in catalog if len(r.get("path_term_keys", [])) > 2}
-                    for key in sorted(k for k in missing if k)[:args.max_country_pages]:
-                        if key in known:
-                            continue
-                        pages.append(load_route(page, capture, f"{FOOTBALL_ROUTE}/{key}", args.timeout))
+            catalog, pages, capture_errors, results = scan(
+                browser, chosen, timeout=args.timeout, date=args.date, routes=args.route,
+                country_discovery=not args.no_country_discovery, max_country_pages=args.max_country_pages)
         finally:
             browser.close()
-    catalog = yk.filter_catalog_by_date(yk.catalog_from_payloads(capture.captures), args.date)
-    results = []
-    for fixture in chosen:
-        result = summarize(fixture, match_catalog(fixture, catalog))
+    for fixture, result in zip(chosen, results):
         print(f"[{fixture['fixture_id']}] {fixture['home']} - {fixture['away']}: {result['status']}" +
               (f" | yosports={result['yosports_event_id']}" if result["yosports_event_id"] else ""), file=sys.stderr)
-        results.append(result)
     payload = {**base_payload, "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                "methodology": "JSON listView de Kambi cargado por la web pública de YoSports; hora absoluta UTC",
-               "pages": pages, "capture_errors": capture.errors, "catalog_observed": catalog,
+               "pages": pages, "capture_errors": capture_errors, "catalog_observed": catalog,
                "matches": results + skipped}
     write_reports(args.output_dir, payload)
     print(f"Archivos: {args.output_dir / 'yosports_discovery.json'} | .csv | .md | catalog_observed.json",
