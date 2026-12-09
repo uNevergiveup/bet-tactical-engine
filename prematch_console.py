@@ -776,12 +776,32 @@ def _research_header(dest: Path) -> str:
     return ""
 
 
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def _is_empty_template(path: Path) -> bool:
+    """True si `path` es solo la plantilla del encargo: cabecera `clave: valor` + comentarios HTML, sin respuesta."""
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    header = _leading_header(text)
+    body = text.lstrip("\ufeff").lstrip("\n")
+    if header:
+        body = body[len(header):] if body.startswith(header) else body
+    return not _HTML_COMMENT.sub("", body).strip()
+
+
 def _install_file(source: Path, dest: Path, now: datetime) -> Path | None:
-    """Copia `source` a `dest`; si ya había otra respuesta distinta la conserva como copia `.bak`."""
+    """Copia `source` a `dest`; si ya había otra respuesta real distinta la conserva como copia `.bak`.
+
+    La plantilla vacía que dejan `hour-batch-research`/`_prepare_research_inbox` (cabecera +
+    `<!-- PREMATCH: INFORME PENDIENTE -->`) no es una respuesta: se sobrescribe sin `.bak`.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     backup = None
     if dest.is_file():
         if dest.read_bytes() == source.read_bytes():
+            return None
+        if _is_empty_template(dest):
+            shutil.copyfile(source, dest)
             return None
         backup = dest.with_name(f"{dest.name}.{now:%Y%m%dT%H%M%SZ}.bak")
         shutil.copy2(dest, backup)

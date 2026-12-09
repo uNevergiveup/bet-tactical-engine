@@ -366,12 +366,17 @@ class BatchAndLlmTests(ConsoleTestBase):
         self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
         text = dest.read_text(encoding="utf-8")
         self.assertTrue(text.startswith(header + "\n\n# Informe pegado"))
+        # La plantilla vacía no es una respuesta: no deja copia .bak.
+        self.assertIsNone(doc["paths"].get("backup"))
+        self.assertEqual(list(responses.glob("*.bak")), [])
         # Un segundo pegado (la cabecera ya está) no la duplica.
         report.write_text("# Otro informe", encoding="utf-8")
         run_json(args)
         text = dest.read_text(encoding="utf-8")
         self.assertEqual(text.count("fixture_id: 1003"), 1)
         self.assertIn("# Otro informe", text)
+        # Sustituir un informe real sí lo conserva como .bak.
+        self.assertEqual(len(list(responses.glob("*.bak"))), 1)
         # Si el informe ya trae su cabecera, se respeta tal cual.
         report.write_text(header + "\n\n# Con cabecera", encoding="utf-8")
         run_json(args)
