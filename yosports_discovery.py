@@ -299,6 +299,21 @@ def fetch_event(browser, event_id: str, timeout: int = 30000) -> dict:
         context.close()
 
 
+def _fmt_local(moment) -> str:
+    return moment.astimezone(TZ).strftime("%d/%m a las %H:%M") if moment else "sin hora"
+
+
+def _kickoff_problem(expected, observed, diff) -> str:
+    if diff is None:
+        return "no se pudo comparar la hora de inicio (falta en Yo Sports o en API-Football)"
+    gap = f"{diff / 60:.0f} h" if diff >= 120 else f"{diff:.0f} min"
+    text = (f"la hora no coincide: Yo Sports lo tiene el {_fmt_local(observed)} y API-Football el "
+            f"{_fmt_local(expected)} ({gap} de diferencia; se admiten {KICKOFF_TOLERANCE_MIN} min)")
+    if diff >= 24 * 60:
+        text += ". Parece otro partido entre los mismos equipos (otra jornada o la ida/vuelta): busca el del día correcto"
+    return text
+
+
 def verify_manual_link(fixture: dict, event: dict) -> dict:
     """Comprueba un enlace pegado a mano: los dos equipos en su orden y la hora de inicio.
 
@@ -316,12 +331,13 @@ def verify_manual_link(fixture: dict, event: dict) -> dict:
     category = category_compatibility(fixture, evidence_text(event))
     problems = []
     if min(home, away) < NAME_THRESHOLD:
-        problems.append(f"equipos distintos ({event.get('home')} - {event.get('away')})")
+        problems.append(f"los equipos no coinciden: Yo Sports tiene {event.get('home')} – {event.get('away')} y "
+                        f"API-Football {fixture['home']} – {fixture['away']}")
     order = team_order_status(fixture["home"], fixture["away"], f'{event.get("home", "")} {event.get("away", "")}')
     if order in {"AWAY_HOME_CONFLICT", "AWAY_HOME_TOKEN_CONFLICT"}:
         problems.append("local y visitante invertidos")
     if diff is None or diff > KICKOFF_TOLERANCE_MIN:
-        problems.append(f"hora distinta ({event.get('start_madrid')}, {diff} min)")
+        problems.append(_kickoff_problem(expected, observed, diff))
     if category in {"GENDER_CONFLICT", "NON_ADULT_CONFLICT"}:
         problems.append(category)
     if event.get("state") and event["state"] not in yk.PREMATCH_STATES:

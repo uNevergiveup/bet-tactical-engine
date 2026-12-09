@@ -106,5 +106,22 @@ class BookmakerTests(unittest.TestCase):
             self.assertEqual(recon["counts"]["verified"], 1)
             self.assertEqual(recon["verified"][0]["bwin_event_id"], "1030108380")
 
+            # Mismo enlace para un partido de otro día: se rechaza con motivo legible y NEEDS_MANUAL.
+            import prematch_console
+            other = {**event, "start_utc": "2026-12-13T16:00:00+00:00", "start_madrid": "2026-12-13T17:00:00+01:00"}
+            with mock.patch.dict(sys.modules, {"playwright.sync_api": fake_pw}), \
+                    mock.patch.object(ysd, "fetch_event", return_value=other), \
+                    mock.patch.object(steps, "_resolve_eval_dir", return_value=(None, run, None, None)), \
+                    mock.patch.object(steps, "require_external_confirmation"):
+                import io
+                out = io.StringIO()
+                code = prematch_console.run_json(["bwin-bind"], lambda argv: steps.cmd_bwin_bind(args), out=out)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(code, 2)
+            self.assertEqual(payload["status"], "NEEDS_MANUAL")
+            detail = payload["data"]["rejected"][0]["detail"]
+            self.assertIn("13/12 a las 17:00", detail)
+            self.assertIn("otro partido", detail)
+
 if __name__ == "__main__":
     unittest.main()

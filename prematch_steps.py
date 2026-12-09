@@ -848,10 +848,12 @@ def _yosports_bind(args: argparse.Namespace, eval_dir: Path, major_by_id: dict[i
         fixture = major_by_id.get(fid)
         event_id = target if target.isdigit() else yk.event_id_from_url(target)
         if fixture is None:
-            rejected.append({"fixture_id": fid, "reason": "FIXTURE_NOT_IN_RUN"})
+            rejected.append({"fixture_id": fid, "reason": "FIXTURE_NOT_IN_RUN",
+                         "detail": "el partido no está en esta ventana"})
         elif not event_id:
             rejected.append({"fixture_id": fid, "reason": "URL_NO_ES_DE_YOSPORTS",
-                             "detail": "Esperado https://www.yosports.es/#/event/<id> o el número del evento"})
+                             "detail": "el enlace no es de un partido de yosports.es; copia la dirección "
+                                       "del partido (…#event/<número>) o pega solo el número"})
         else:
             bindings.append((fixture, event_id))
 
@@ -867,7 +869,8 @@ def _yosports_bind(args: argparse.Namespace, eval_dir: Path, major_by_id: dict[i
                         event = ysd.fetch_event(browser, event_id, args.timeout)
                     except Exception as exc:  # red, evento inexistente, no fútbol
                         rejected.append({"fixture_id": fixture["fixture_id"], "reason": "EVENTO_NO_DISPONIBLE",
-                                         "detail": f"{type(exc).__name__}: {exc}"[:300]})
+                                         "detail": "no se pudo abrir el partido en Yo Sports (¿ya empezó o se "
+                                                   f"retiró?): {type(exc).__name__}: {exc}"[:300]})
                         continue
                     row = ysd.verify_manual_link(fixture, event)
                     if row["status"] != "IDENTITY_VERIFIED_AUTOMATICALLY":
@@ -888,7 +891,9 @@ def _yosports_bind(args: argparse.Namespace, eval_dir: Path, major_by_id: dict[i
             targeted_fids={int(r["fixture_id"]) for r in rows},
         )
     counts = {"verified": len(rows), "rejected": len(rejected)}
-    status = "COMPLETED" if not rejected else "PARTIAL_OR_CONFLICT"
+    # NEEDS_MANUAL: el enlace no vale y el usuario tiene que decidir (otro enlace o saltarlo);
+    # así la consola recibe el motivo en `data.rejected` en vez de un error genérico.
+    status = "COMPLETED" if not rejected else "NEEDS_MANUAL"
     payload = {"schema_version": SCHEMA_VERSION, "step": "bwin-bind", "casa": "yosports", "status": status,
                "reason": "YOSPORTS_MANUAL_LINKS_VERIFIED", "generated_at_utc": now_utc.isoformat(),
                "counts": counts, "verified": [{"fixture_id": r["fixture_id"], "event_id": r["event_id"],
@@ -900,10 +905,11 @@ def _yosports_bind(args: argparse.Namespace, eval_dir: Path, major_by_id: dict[i
     step_json, step_md = _write_step_artifacts(eval_dir, "bwin_bind", payload, md)
     import prematch_console
 
-    prematch_console.record("bwin-bind", status, "YOSPORTS_MANUAL_LINKS_VERIFIED", counts,
+    reason = "YOSPORTS_MANUAL_LINKS_VERIFIED" if not rejected else "YOSPORTS_MANUAL_LINK_REJECTED"
+    prematch_console.record("bwin-bind", status, reason, counts,
                             {"step_json": step_json, "step_md": step_md},
                             data={"verified": payload["verified"], "rejected": rejected})
-    print(f"[bwin-bind] status={status} | reason=YOSPORTS_MANUAL_LINKS_VERIFIED")
+    print(f"[bwin-bind] status={status} | reason={reason}")
     print("  counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
     for r in rejected:
         print(f"  rechazado {r['fixture_id']}: {r['reason']} {r.get('detail', '')}")

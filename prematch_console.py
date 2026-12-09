@@ -172,7 +172,10 @@ def build_payload(command: str | None, rc: int, error: str | None, output: str,
     if error is not None or (rc != EXIT_OK and status != NEEDS_MANUAL):
         exit_code = EXIT_ERROR
         status = "ERROR"
-        message = error or f"EXIT_CODE_{rc}"
+        # Sin excepción: el comando terminó con código ≠ 0. Se explica con su último paso en vez
+        # de un EXIT_CODE_n sin contexto.
+        message = error or (f"{reason}: el paso {last['step']} terminó con estado {last['status']} (código {rc})"
+                            if last else f"EXIT_CODE_{rc}: el comando terminó con código {rc} sin dejar resultado")
         reason = _error_reason(message)
     elif status == NEEDS_MANUAL:
         exit_code, message = EXIT_MANUAL, None
