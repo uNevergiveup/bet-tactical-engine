@@ -3333,13 +3333,17 @@ def refresh(args, steps):
             "(máximo 3). Es solo registro en papel: no lleva stake, no cambia la decisión ni la regla de monotonía; "
             "sirve para medir si tus pivotes baten al mercado. Ejecuta `check-cierre-decision` con `--cierre-json` "
             "para registrarlos en el ledger. "
-            "Opcional también, **pick secundario** (prop de jugador arriesgado: goleador, tarjeta, tiros, faltas...), "
-            "aparte de la decisión principal y aunque esta sea NO_BET: "
-            '`"pick_secundario": [{"selection_id": "<prop de la tabla de props del motor>", "reason": "..."}]` '
-            "(máximo 2). Sin stake, a unidad fija (el importe lo decide el usuario), fuera de la monotonía; debe ser un "
-            "prop con número del motor. Elígelo por lectura de entrenador (rol en el XI, rival directo que regatea o "
-            "recibe faltas, árbitro, penaltis, minutos) y explica en `reason` por qué destaca; si ninguno destaca, "
-            "no lo pongas. Bwin anula el prop si el jugador no es titular.",
+            "Opcional también, **pick secundario** (el pick arriesgado o «rescatable»: un prop de jugador —goleador, "
+            "tarjeta, tiros, faltas...— o cualquier otra selección del catálogo), aparte de la decisión principal y "
+            "aunque esta sea NO_BET: "
+            '`"pick_secundario": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
+            "(máximo 2). Sin stake, a unidad fija (el importe lo decide el usuario), fuera de la monotonía. **No hace "
+            "falta que tenga número del motor** (decisión del usuario 2026-12-09): basta con que haya datos y un "
+            "razonamiento, p. ej. un lateral de circunstancias contra un regateador de la tabla de duelos aunque el "
+            "lateral tenga pocos minutos. Sin número, el ledger lo mide contra el precio. Elígelo por lectura de "
+            "entrenador (rol en el XI, rival directo que regatea o recibe faltas, árbitro, penaltis, minutos) y "
+            "explica en `reason` los datos que lo sostienen; si ninguno destaca, no lo pongas. Bwin anula el prop "
+            "si el jugador no es titular.",
             "- " + _backup_pick_instruction(),
             "- **Bajas y herederos:** con el XI confirmado, di quién ocupa el puesto de cada baja habitual de la ficha "
             "(bloques 'Sin <jugador>') y si eso abre o cierra algún prop o mercado de córners/goles; cita la muestra "

@@ -201,3 +201,40 @@ class DuelFactorInLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecondaryPickWithoutEngineNumberTests(unittest.TestCase):
+    """Decisión del usuario 2026-12-09: el pick secundario no exige número del motor."""
+
+    def test_prop_without_number_is_registered_against_price(self):
+        import argparse
+        import sqlite3
+        import prematch_steps
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fixture_dir = root / "1635637"
+            fixture_dir.mkdir()
+            entries = [{"selection_id": "RUIBAL_CARD", "target_scope": "PLAYER", "market_family": "PLAYER_CARDS",
+                        "market_header_literal": "Recibe una tarjeta", "selection_literal": "Aitor Ruibal",
+                        "odd": 2.95, "target_entity": "Aitor Ruibal"},
+                       {"selection_id": "UNDER", "target_scope": "MATCH", "market_family": "GOALS_FT",
+                        "market_header_literal": "Total de goles", "selection_literal": "Menos de 3,5", "odd": 1.54}]
+            (fixture_dir / "catalogo_cierre.json").write_text(json.dumps({"entries": entries}))
+            (fixture_dir / "numeros_motor.json").write_text(json.dumps({
+                "margen_max_2vias_partido": 0.1231,
+                "filas": [{"selection_id": "UNDER", "p_motor": None, "ancla": {"p": 0.62, "fuente": "MERCADO_SIN_MARGEN"}}]}))
+            cierre = root / "cierre.json"
+            cierre.write_text("{}")
+            args = argparse.Namespace(cierre_json=cierre, fixture_id=1635637, db=root / "ledger.sqlite")
+            block = {"decision": "NO_BET", "pick_secundario": [
+                {"selection_id": "RUIBAL_CARD", "reason": "lateral de circunstancias contra Diao"},
+                {"selection_id": "UNDER", "reason": "guion cerrado"}]}
+            code, text = prematch_steps._register_secondary_picks(args, {"kickoff_utc": "2026-12-09T17:45:00+00:00"},
+                                                                  block, root / "resultado.md")
+            self.assertEqual(code, 0, text)
+            self.assertIn("sin número del motor", text)
+            with sqlite3.connect(root / "ledger.sqlite") as conn:
+                rows = dict(conn.execute("SELECT selection_id, p_anchor FROM llm_pivots WHERE kind = 'PICK_SECUNDARIO'"))
+            self.assertAlmostEqual(rows["RUIBAL_CARD"], round(1 / 2.95 / 1.1231, 4), places=4)
+            self.assertEqual(rows["UNDER"], 0.62)

@@ -2721,13 +2721,22 @@ def _register_llm_adjustment(args: argparse.Namespace, row: dict, block: dict, r
             f"{block['context_pp_total']:+g} pp = p {p_adjusted}")
 
 
+def _float_or_none(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
-    """Pick secundario (decisión del usuario, 2026-12-07): prop de jugador arriesgado además de la
-    decisión principal. Sin stake ni monotonía; exige que sea un prop del catálogo con número del
-    motor (tabla `props_para_pick_secundario` o fila de `numeros_motor.json`) para poder medir si el
-    criterio del analista bate al precio. No exige titular: Bwin anula el prop si no sale de inicio.
-    Se registra en `llm_pivots` con kind = PICK_SECUNDARIO (p_model = motor, p_anchor = precio)."""
-    from bet_engine.context.engine_numbers import is_player_prop
+    """Pick secundario (decisión del usuario, 2026-12-07): pick arriesgado además de la decisión
+    principal. Sin stake ni monotonía. Desde el 2026-12-09 (post-mortem Betis–Como, decisión del
+    usuario: "mientras haya data y se pueda razonar, debe ser rescatable") vale cualquier selección del
+    catálogo, prop o no, **con o sin número del motor**: sin número se registra con `p_model` nulo y
+    el ancla de precio, y el ledger mide si el criterio del analista bate al precio. No exige
+    titular: Bwin anula el prop si no sale de inicio. Se registra en `llm_pivots` con
+    kind = PICK_SECUNDARIO (p_model = motor si lo hay, p_anchor = precio)."""
+    from bet_engine.context.engine_numbers import is_player_prop, prop_anchor
     from bet_engine.ledger import llm_pivots
 
     catalog_path = _cierre_catalog_path(args, row)
@@ -2748,21 +2757,16 @@ def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, 
     lines = []
     for pick in resolved:
         entry = by_id.get(pick["selection_id"]) or {}
-        if not is_player_prop(entry):
-            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_SECUNDARIO_NO_ES_PROP_DE_JUGADOR("
-                  f"{pick['selection_id']})")
-            return 1, ""
         info = board.get(pick["selection_id"]) or {}
         fila = rows.get(pick["selection_id"]) or {}
         p_motor = info.get("p_motor", fila.get("p_motor"))
-        if p_motor is None:
-            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_SECUNDARIO_SIN_NUMERO_DEL_MOTOR("
-                  f"{pick['selection_id']})")
-            return 1, ""
-        pick.update({"p_model": p_motor, "p_anchor": info.get("p_precio", (fila.get("ancla") or {}).get("p")),
-                     "anchor_source": "PRECIO_PROP"})
-        lines.append(f"{pick['market_header_literal']} → {pick['selection_literal']} @ {pick['odd_at_pivot']} "
-                     f"(motor {p_motor:.0%})")
+        p_anchor = info.get("p_precio", (fila.get("ancla") or {}).get("p"))
+        anchor_source = "PRECIO_PROP" if is_player_prop(entry) else (fila.get("ancla") or {}).get("fuente")
+        if p_anchor is None and is_player_prop(entry):
+            p_anchor, _ = prop_anchor(_float_or_none(pick.get("odd_at_pivot")), numbers.get("margen_max_2vias_partido"))
+        pick.update({"p_model": p_motor, "p_anchor": p_anchor, "anchor_source": anchor_source or "PRECIO"})
+        number = f"motor {p_motor:.0%}" if p_motor is not None else "sin número del motor: se mide contra el precio"
+        lines.append(f"{pick['market_header_literal']} → {pick['selection_literal']} @ {pick['odd_at_pivot']} ({number})")
     counts = llm_pivots.record_pivots(
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),
         llm_decision=block["decision"], vetoed_selection_id=None, pivots=resolved,
