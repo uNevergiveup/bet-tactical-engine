@@ -503,6 +503,18 @@ def _unmodeled_options(offers, options):
     return rows
 
 
+def _diagnostics_consistent(snapshot) -> bool:
+    if not snapshot or not snapshot.get("diagnostics_path") or not snapshot.get("path"):
+        return True
+    try:
+        doc = json.loads(Path(snapshot["diagnostics_path"]).read_text(encoding="utf-8"))
+        header = Path(snapshot["path"]).read_text(encoding="utf-8").split("MERCADO:", 1)[0]
+    except (OSError, ValueError):
+        return True
+    declared = re.search(r"\|\s*Selecciones:\s*(\d+)", header)
+    return not declared or doc.get("selecciones") in (None, int(declared[1]))
+
+
 def _prepare_event(steps, args, root, run, output, target, position, player_history):
     now = steps._now_utc()
     if not target["temporal_eligible"] or _lead(steps, target, now) < steps.ANALYSIS_MIN_LEAD_MINUTES:
@@ -513,6 +525,9 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
     snapshot = steps._resolve_odds_snapshot(run, target, now)
     captured = steps._now_utc(snapshot["captured_at_utc"]) if snapshot and snapshot["captured_at_utc"] else None
     expired = captured is None or captured < now - timedelta(minutes=SCREEN_PRICE_AGE)
+    # Una captura cuyo diagnóstico no cuadra con su TXT (YoSports antes del 2026-12-09 contaba las
+    # selecciones antes de quitar duplicados) haría fallar el catálogo: se recaptura en vez de reutilizarla.
+    expired = expired or not _diagnostics_consistent(snapshot)
     todo = _todo_view(steps, snapshot)
     needs_todo = args.refresh_todo and todo.get("status") != "TODO_ACTIVO_EN_DOM"
     can_capture = _lead(steps, target, now) >= CAPTURE_MIN_LEAD

@@ -15,6 +15,7 @@ Ejecutar: .venv/bin/python -u scraper_yosports.py --url "https://www.yosports.es
           (o --event-id 1028943172). No selecciona cuotas ni toca el cupón.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -84,7 +85,7 @@ def guardar(rows, header, event_id, url, captured_at, metrics, inputs: Path, nom
     jtmp = jpath.with_suffix(".json.tmp")
     jtmp.write_text(json.dumps(estructurado, ensure_ascii=False, indent=2), encoding="utf-8")
     jtmp.replace(jpath)
-    return txt, jpath, len(grupos)
+    return txt, jpath, len(grupos), len(bwin_rows)
 
 
 def main(argv=None):
@@ -135,12 +136,16 @@ def main(argv=None):
                 rows, metrics = yk.odds_rows(payload, event_id)
                 if not rows:
                     raise RuntimeError("Extracción fallida (0 cuotas abiertas): " + json.dumps(metrics))
-                txt, jpath, n_mercados = guardar(rows, header, event_id, url, captured_at, metrics, inputs, nombre)
+                txt, jpath, n_mercados, n_selecciones = guardar(rows, header, event_id, url, captured_at, metrics,
+                                                                inputs, nombre)
+                # `selecciones` es lo que declara el TXT (tras quitar duplicados al traducir): el
+                # catálogo del motor lo compara con la cabecera. Las de Yo Sports van aparte.
                 diag.update(estado="correcto", source=response.url.split("?")[0], metrics=metrics,
-                            mercados=n_mercados, selecciones=len(rows), captura=captured_at)
+                            mercados=n_mercados, selecciones=n_selecciones, selecciones_yosports=len(rows),
+                            snapshot_sha256=hashlib.sha256(txt.read_bytes()).hexdigest(), captura=captured_at)
                 (diagnostics / f"{nombre}.json").write_text(json.dumps(diag, ensure_ascii=False, indent=2),
                                                             encoding="utf-8")
-                print(f"\nCORRECTO: {n_mercados} mercados; {len(rows)} selecciones.\nTXT: {txt}\nJSON: {jpath}",
+                print(f"\nCORRECTO: {n_mercados} mercados; {n_selecciones} selecciones.\nTXT: {txt}\nJSON: {jpath}",
                       flush=True)
                 return 0
             except Exception as exc:

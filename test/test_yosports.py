@@ -207,7 +207,7 @@ class ScraperOutputTests(unittest.TestCase):
                 inputs, diag, _ = sy.rutas_salida_evento("1028943172")
             self.assertEqual(inputs, (Path(td) / "yosports/matches/1028943172/inputs").resolve())
             rows, metrics = yk.odds_rows(BETOFFER, "1028943172")
-            txt, jpath, n = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
+            txt, jpath, n, _ = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
                                        yk.event_url(1028943172), SEEN, metrics, inputs, "cuotas_yosports_1028943172")
             text = txt.read_text(encoding="utf-8")
             self.assertIn("YOSPORTS - CUOTAS", text)
@@ -270,12 +270,40 @@ class DialectTests(unittest.TestCase):
         from bet_engine.markets.bwin_catalog import extract_bwin_catalog
         with tempfile.TemporaryDirectory() as td:
             rows, metrics = yk.odds_rows(BETOFFER, "1028943172")
-            txt, _, _ = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
+            txt, _, _, _ = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
                                    yk.event_url(1028943172), SEEN, metrics, Path(td), "cuotas_yosports_1028943172")
             cat = extract_bwin_catalog(txt, home_name="Arsenal", away_name="Real Madrid")
             fams = cat["counts_by_family"]
             for fam in ("1X2", "GOALS_FT", "HANDICAP_1_2", "PLAYER_ON_TARGET"):
                 self.assertIn(fam, fams)
+
+    def test_diagnostics_match_txt_with_duplicates(self):
+        # Selecciones que se repiten al traducir (Champions): el diagnóstico declara lo que trae el TXT.
+        import hashlib
+        from bet_engine.markets.bwin_catalog import extract_bwin_catalog
+        with tempfile.TemporaryDirectory() as td:
+            rows, metrics = yk.odds_rows(BETOFFER, "1028943172")
+            rows = rows + [dict(rows[0])]  # duplicado exacto
+            txt, _, _, n = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
+                                      yk.event_url(1028943172), SEEN, metrics, Path(td), "cuotas_yosports_1028943172")
+            self.assertEqual(n, len(rows) - 1)
+            diag = Path(td) / "diag.json"
+            diag.write_text(json.dumps({"event_id": "1028943172", "estado": "correcto", "selecciones": n,
+                                        "snapshot_sha256": hashlib.sha256(txt.read_bytes()).hexdigest()}))
+            cat = extract_bwin_catalog(txt, home_name="Arsenal", away_name="Real Madrid", diagnostics_path=diag)
+            self.assertIn("1X2", cat["counts_by_family"])
+
+    def test_prepare_recaptures_inconsistent_diagnostics(self):
+        import prematch_hour_batch as hb
+        with tempfile.TemporaryDirectory() as td:
+            txt, diag = Path(td) / "a.txt", Path(td) / "d.json"
+            txt.write_text("Mercados: 1 | Selecciones: 969 | Ofertas suspendidas: 0\nMERCADO: x\n", encoding="utf-8")
+            diag.write_text(json.dumps({"selecciones": 977}))
+            snap = {"path": str(txt), "diagnostics_path": str(diag)}
+            self.assertFalse(hb._diagnostics_consistent(snap))
+            diag.write_text(json.dumps({"selecciones": 969}))
+            self.assertTrue(hb._diagnostics_consistent(snap))
+            self.assertTrue(hb._diagnostics_consistent(None))
 
 
 if __name__ == "__main__":
