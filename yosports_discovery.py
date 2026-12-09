@@ -317,8 +317,14 @@ RESERVE_TOKENS = {"b", "c", "ii", "iii", "2", "reserves", "reserve", "reservas",
                   "w", "f", "women", "femenino", "femenina", "frauen"}
 
 
+# Letras que NFKD no descompone (norm las convertiría en espacio: "Nordsjælland" -> "nordsj lland").
+_TRANSLIT = str.maketrans({"æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "å": "a", "Å": "A", "ß": "ss",
+                           "đ": "d", "Đ": "D", "ł": "l", "Ł": "L", "þ": "th", "Þ": "Th", "ð": "d", "Ð": "D",
+                           "œ": "oe", "Œ": "OE", "ı": "i", "ħ": "h", "Ħ": "H"})
+
+
 def _club_core(name: str) -> list[str]:
-    words = re.sub(r"\b(u|sub)\s+(\d{2})\b", r"\1\2", norm(name)).split()
+    words = re.sub(r"\b(u|sub)\s+(\d{2})\b", r"\1\2", norm(str(name or "").translate(_TRANSLIT))).split()
     core = [w for w in words if w not in CLUB_AFFIXES or w in RESERVE_TOKENS]
     return core or words
 
@@ -342,7 +348,7 @@ def manual_team_similarity(api_name: str, yo_name: str) -> float:
     small, large = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
     if small <= large and any(len(t) >= 4 and not t.isdigit() for t in small):
         return 0.95
-    alias = team_similarity(api_name, yo_name)
+    alias = team_similarity(str(api_name or "").translate(_TRANSLIT), str(yo_name or "").translate(_TRANSLIT))
     if alias >= 0.94:
         return round(alias, 4)
     shorter, pool = (a, sb) if len(a) <= len(b) else (b, sa)

@@ -207,7 +207,10 @@ class DiscoveryTests(unittest.TestCase):
         for api, yo in [("FK Crvena Zvezda", "Crvena Zvezda"), ("Atletico Madrid", "Atlético de Madrid"),
                         ("Bayern München", "Bayern Munich"), ("1. FC Köln", "Colonia"),
                         ("Sporting CP", "Sporting Lisboa"), ("Ferencvarosi TC", "Ferencváros"),
-                        ("Slavia Praha", "Slavia Praga"), ("FK Partizan", "Partizan Belgrado")]:
+                        ("Slavia Praha", "Slavia Praga"), ("FK Partizan", "Partizan Belgrado"),
+                        ("FC Nordsjaelland", "FC Nordsjælland"), ("HNK Hajduk Split", "Hajduk Split"),
+                        ("Bodo/Glimt", "Bodø/Glimt"), ("Aalborg", "AaB Ålborg"), ("Malmo FF", "Malmö FF"),
+                        ("Brondby", "Brøndby IF"), ("Lodz", "ŁKS Łódź")]:
             self.assertGreaterEqual(sim(api, yo), yd.MANUAL_NAME_THRESHOLD, (api, yo))
         for api, yo in [("Real Madrid", "Real Betis"), ("Manchester United", "Manchester City"),
                         ("Barcelona", "Barcelona B"), ("Crvena Zvezda", "Crvena Zvezda U19"),
