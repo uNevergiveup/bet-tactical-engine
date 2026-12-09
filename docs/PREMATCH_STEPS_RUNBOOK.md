@@ -990,8 +990,8 @@ SIN_APUESTA, CANDIDATO...). La consola lo muestra en la pestaña **Picks** (`GET
 (`research/requests/encargo_gemini_*.md` → `research/responses/`). Usa el paquete más reciente del lote
 y el refresh más reciente (o `--refresh-id`).
 
-`llm-import` copia la respuesta a la ruta esperada (si ya había otra distinta la conserva como
-`<nombre>.<stamp>.bak`) y valida: en cierre ejecuta **`check-cierre-decision`** con el `cierre.json` del
+`llm-import` copia la respuesta a la ruta esperada (sobrescribe la anterior sin dejar copias `.bak`,
+decisión del usuario del 2026-12-09) y valida: en cierre ejecuta **`check-cierre-decision`** con el `cierre.json` del
 refresh (y `--db` si se indica; registra PICK_LLM/AJUSTE_LLM/pivotes como siempre); en preselección
 comprueba que es JSON con `candidates`. Si no valida → `NEEDS_MANUAL` + `INVALIDO_FORMATO` (exit 2).
 
