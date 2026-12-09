@@ -24,9 +24,11 @@ import csv
 import json
 import sys
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
+import re
 
-from bwin_discovery import (TZ, category_compatibility, competition_similarity, local_kickoff, norm,
+from bwin_discovery import (STOP_TOKENS, TZ, category_compatibility, competition_similarity, local_kickoff, norm,
                             read_candidates, team_order_status, team_similarity)
 import yosports_kambi as yk
 
@@ -299,6 +301,62 @@ def fetch_event(browser, event_id: str, timeout: int = 30000) -> dict:
         context.close()
 
 
+# Enlace manual: el usuario ya eligió el partido y la hora se exige igual (±15 min), así
+# que los nombres se comparan con tolerancia. Formas de club (FC, FK, NK, SK, VfB, CSD...)
+# no identifican al equipo.
+MANUAL_NAME_THRESHOLD = 0.78
+CLUB_AFFIXES = STOP_TOKENS | {
+    "fk", "nk", "sk", "hnk", "gnk", "ks", "mks", "bk", "ik", "if", "ff", "aik", "gif", "sv", "vfb", "vfl",
+    "tsv", "fsv", "tsg", "ssc", "ss", "as", "us", "asd", "rc", "rcd", "ud", "cs", "csd", "ca", "cd", "sad",
+    "sac", "pfc", "kv", "krc", "kaa", "rsc", "ofk", "fsk", "pae", "mfk", "sfc", "fbc", "bsc", "ec", "cp", "esporte",
+    "clube",
+}
+# Filiales, categorías inferiores y femenino: si el sobrante de un nombre es uno de estos, es otro equipo.
+RESERVE_TOKENS = {"b", "c", "ii", "iii", "2", "reserves", "reserve", "reservas", "res", "youth", "juvenil",
+                  "u17", "u18", "u19", "u20", "u21", "u23", "sub17", "sub19", "sub20", "sub21", "sub23",
+                  "w", "f", "women", "femenino", "femenina", "frauen"}
+
+
+def _club_core(name: str) -> list[str]:
+    words = re.sub(r"\b(u|sub)\s+(\d{2})\b", r"\1\2", norm(name)).split()
+    core = [w for w in words if w not in CLUB_AFFIXES or w in RESERVE_TOKENS]
+    return core or words
+
+
+def manual_team_similarity(api_name: str, yo_name: str) -> float:
+    """Parecido simétrico entre el nombre de API-Football y el de Yo Sports para un enlace manual.
+
+    Quita formas de club (FC, FK, CF...) y acentos; un nombre contenido en el otro vale si
+    lo que sobra no es una filial o categoría (B, II, U19, Women...). Si no, compara palabra a
+    palabra con tolerancia ortográfica y la cadena completa. También acepta los alias
+    verificados del descubrimiento automático (Colonia/Köln, Brujas/Brugge...).
+    """
+    a, b = _club_core(api_name), _club_core(yo_name)
+    if not a or not b:
+        return 0.0
+    sa, sb = set(a), set(b)
+    if sa == sb:
+        return 1.0
+    if (sa ^ sb) & RESERVE_TOKENS:
+        return 0.0
+    small, large = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
+    if small <= large and any(len(t) >= 4 and not t.isdigit() for t in small):
+        return 0.95
+    alias = team_similarity(api_name, yo_name)
+    if alias >= 0.94:
+        return round(alias, 4)
+    shorter, pool = (a, sb) if len(a) <= len(b) else (b, sa)
+    weights = [len(t) for t in shorter]
+    words = sum(max(SequenceMatcher(None, t, o).ratio() for o in pool) * w
+                for t, w in zip(shorter, weights)) / sum(weights)
+    whole = SequenceMatcher(None, " ".join(a), " ".join(b)).ratio()
+    # Una palabra propia sin pareja (United/City, Zagreb/Kiev) basta para que sea otro equipo.
+    if any(len(t) >= 3 and max(SequenceMatcher(None, t, o).ratio() for o in pool) < 0.75 for t in shorter):
+        return round(min(words, whole, 0.6), 4)
+    # Palabra a palabra casi idéntica (erratas, transliteraciones); si no, manda la cadena completa.
+    return round(words if words >= 0.9 else min(words, whole), 4)
+
+
 def _fmt_local(moment) -> str:
     return moment.astimezone(TZ).strftime("%d/%m a las %H:%M") if moment else "sin hora"
 
@@ -317,24 +375,41 @@ def _kickoff_problem(expected, observed, diff) -> str:
 def verify_manual_link(fixture: dict, event: dict) -> dict:
     """Comprueba un enlace pegado a mano: los dos equipos en su orden y la hora de inicio.
 
-    El usuario ya eligió el partido, así que no se exige la competición; sí los nombres
-    (umbral normal) y el inicio absoluto de Kambi (±15 min). Devuelve la fila de discovery.
+    El usuario ya eligió el partido, así que no se exige la competición. Los nombres se
+    comparan con tolerancia (``manual_team_similarity``: sin FC/FK/CF, acentos, ni filiales o
+    categorías confundidas) porque el inicio absoluto de Kambi (±15 min) se exige igual.
+    Devuelve la fila de discovery.
     """
     row = summarize(fixture, [])
-    home = max(team_similarity(fixture["home"], event.get("home", "")),
-               team_similarity(fixture["home"], event.get("english_name", "")))
-    away = max(team_similarity(fixture["away"], event.get("away", "")),
-               team_similarity(fixture["away"], event.get("english_name", "")))
+    yo_home, yo_away = event.get("home", ""), event.get("away", "")
+    english = event.get("english_name", "")
+
+    def side_score(api_name: str, yo_name: str) -> float:
+        # El nombre en inglés de Kambi trae los dos equipos: solo vale el criterio literal de siempre.
+        literal = team_similarity(api_name, english) if english else 0.0
+        return max(manual_team_similarity(api_name, yo_name), literal if literal >= NAME_THRESHOLD else 0.0)
+
+    home = side_score(fixture["home"], yo_home)
+    away = side_score(fixture["away"], yo_away)
+    crossed = min(manual_team_similarity(fixture["home"], yo_away), manual_team_similarity(fixture["away"], yo_home))
     expected = local_kickoff(fixture.get("kickoff_madrid"))
     observed = local_kickoff(event.get("start_utc"))
     diff = round(abs((expected - observed).total_seconds()) / 60, 1) if expected and observed else None
     category = category_compatibility(fixture, evidence_text(event))
     problems = []
-    if min(home, away) < NAME_THRESHOLD:
-        problems.append(f"los equipos no coinciden: Yo Sports tiene {event.get('home')} – {event.get('away')} y "
-                        f"API-Football {fixture['home']} – {fixture['away']}")
-    order = team_order_status(fixture["home"], fixture["away"], f'{event.get("home", "")} {event.get("away", "")}')
-    if order in {"AWAY_HOME_CONFLICT", "AWAY_HOME_TOKEN_CONFLICT"}:
+    order = team_order_status(fixture["home"], fixture["away"], f"{yo_home} {yo_away}")
+    if min(home, away) < MANUAL_NAME_THRESHOLD:
+        if crossed >= MANUAL_NAME_THRESHOLD:
+            problems.append(f"local y visitante invertidos: Yo Sports tiene {yo_home} – {yo_away} y "
+                            f"API-Football {fixture['home']} – {fixture['away']}")
+        else:
+            bad = [f"{api} ≠ {yo} ({score:.0%} de parecido)" for api, yo, score in
+                   ((fixture["home"], yo_home, home), (fixture["away"], yo_away, away))
+                   if score < MANUAL_NAME_THRESHOLD]
+            problems.append(f"los equipos no coinciden: Yo Sports tiene {yo_home} – {yo_away} y "
+                            f"API-Football {fixture['home']} – {fixture['away']} ({'; '.join(bad)}; "
+                            f"se exige {MANUAL_NAME_THRESHOLD:.0%})")
+    elif order in {"AWAY_HOME_CONFLICT", "AWAY_HOME_TOKEN_CONFLICT"}:
         problems.append("local y visitante invertidos")
     if diff is None or diff > KICKOFF_TOLERANCE_MIN:
         problems.append(_kickoff_problem(expected, observed, diff))
