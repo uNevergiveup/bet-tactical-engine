@@ -145,5 +145,27 @@
   },
   "cut_utc": "2026-10-28T18:00:00+00:00",
   "source": "tools/evaluate_player_props.py",
-  "note": "nulos de API-Football = 0; priors de titulares por posición; encogimiento y rival fuera de muestra"
+  "note": "nulos de API-Football = 0; priors de titulares por posición; encogimiento y rival fuera de muestra",
+  "duel": {
+    "families": {
+      "PLAYER_FOULS_COMMITTED": {
+        "beta": 0.25,
+        "test_logloss": 0.50246,
+        "test_logloss_sin_duelo": 0.50571,
+        "n_test": 7806
+      }
+    },
+    "priors": {
+      "fouls_drawn": {
+        "G": 0.1838,
+        "DEFAULT": 0.9881,
+        "D": 0.7381,
+        "M": 1.272,
+        "F": 1.4058
+      }
+    },
+    "shrink_minutes": 450.0,
+    "cut_utc": "2026-09-13T14:45:00+00:00",
+    "source": "tools/evaluate_player_props.py --duel"
+  }
 }

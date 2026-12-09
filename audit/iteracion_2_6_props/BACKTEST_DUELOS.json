@@ -1,0 +1,65 @@
+{
+  "cut_utc": "2026-09-13T14:45:00+00:00",
+  "pairs": 20361,
+  "priors_fouls_drawn": {
+    "G": 0.1838,
+    "DEFAULT": 0.9881,
+    "D": 0.7381,
+    "M": 1.272,
+    "F": 1.4058
+  },
+  "families": {
+    "PLAYER_FOULS_COMMITTED": {
+      "n_train": 8955,
+      "n_test": 7806,
+      "beta": 0.25,
+      "train_base": {
+        "n": 8070,
+        "logloss": 0.5117,
+        "brier": 0.16969,
+        "mean_p": 0.322,
+        "mean_y": 0.3375
+      },
+      "test_sin_duelo": {
+        "n": 7041,
+        "logloss": 0.50571,
+        "brier": 0.16748,
+        "mean_p": 0.3052,
+        "mean_y": 0.3244
+      },
+      "test_con_duelo": {
+        "n": 7041,
+        "logloss": 0.50246,
+        "brier": 0.16641,
+        "mean_p": 0.3086,
+        "mean_y": 0.3244
+      }
+    },
+    "PLAYER_CARDS": {
+      "n_train": 2985,
+      "n_test": 2602,
+      "beta": 0.0,
+      "train_base": {
+        "n": 2690,
+        "logloss": 0.48941,
+        "brier": 0.15506,
+        "mean_p": 0.182,
+        "mean_y": 0.1918
+      },
+      "test_sin_duelo": {
+        "n": 2347,
+        "logloss": 0.46887,
+        "brier": 0.14681,
+        "mean_p": 0.1765,
+        "mean_y": 0.1794
+      },
+      "test_con_duelo": {
+        "n": 2347,
+        "logloss": 0.46887,
+        "brier": 0.14681,
+        "mean_p": 0.1765,
+        "mean_y": 0.1794
+      }
+    }
+  }
+}

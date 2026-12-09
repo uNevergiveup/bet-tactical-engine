@@ -1,0 +1,166 @@
+"""Perfil del árbitro con la caché de API-Football (2026-12-09, post-mortem Betis–Como).
+
+El research dejó a Letexier como [NO_VERIFICADO] y el cierre no tenía ninguna media de faltas ni
+tarjetas por árbitro. La caché local de `fixtures` (respuestas de `fixtures?ids=` con estadísticas)
+ya trae `fixture.referee` y las faltas y tarjetas de cada equipo: con eso basta, sin red.
+
+El índice se guarda en `outputs/.api_football_history_cache/referee_index.json` y se rehace
+cuando cambia el número o la fecha de los ficheros de la caché.
+"""
+
+from __future__ import annotations
+
+import json
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+INDEX_NAME = "referee_index.json"
+SCHEMA = "referee-index-v1"
+_SOURCES = ("fixtures", "player_fixtures")
+
+
+def referee_key(name: Any) -> str | None:
+    """"François Letexier, France" / "F. Letexier" → "f letexier" (inicial + apellido)."""
+    text = str(name or "").split(",")[0]
+    text = "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+    tokens = [t.strip(".").lower() for t in text.replace("-", " ").split() if t.strip(".")]
+    if not tokens:
+        return None
+    if len(tokens) == 1:
+        return tokens[0]
+    return f"{tokens[0][0]} {tokens[-1]}"
+
+
+def _num(value: Any) -> float | None:
+    if value is None:
+        return 0.0
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def _fixture_row(fx: dict[str, Any]) -> dict[str, Any] | None:
+    fixture = fx.get("fixture") or {}
+    if (fixture.get("status") or {}).get("short") not in ("FT", "AET", "PEN") or not fixture.get("referee"):
+        return None
+    league = fx.get("league") or {}
+    if "friendl" in str(league.get("name") or "").lower():
+        return None
+    totals = {"fouls": 0.0, "yellow": 0.0, "red": 0.0}
+    blocks = fx.get("statistics") or []
+    if len(blocks) != 2:
+        return None
+    for block in blocks:
+        stats = {s.get("type"): s.get("value") for s in block.get("statistics") or [] if isinstance(s, dict)}
+        if "Fouls" not in stats:
+            return None
+        for key, label in (("fouls", "Fouls"), ("yellow", "Yellow Cards"), ("red", "Red Cards")):
+            value = _num(stats.get(label))
+            if value is None:
+                return None
+            totals[key] += value
+    return {"fixture_id": fixture.get("id"), "date": fixture.get("date"), "league": league.get("name"),
+            "season": league.get("season"), "referee": fixture.get("referee"),
+            "home": ((fx.get("teams") or {}).get("home") or {}).get("name"),
+            "away": ((fx.get("teams") or {}).get("away") or {}).get("name"), **totals}
+
+
+def _signature(cache_root: Path) -> list[Any]:
+    sig = []
+    for name in _SOURCES:
+        folder = cache_root / name
+        files = list(folder.glob("*.json")) if folder.is_dir() else []
+        sig.append([name, len(files), max((f.stat().st_mtime for f in files), default=0.0)])
+    return sig
+
+
+def build_index(cache_root: Path) -> dict[str, Any]:
+    rows: dict[int, dict[str, Any]] = {}
+    for name in _SOURCES:
+        folder = cache_root / name
+        if not folder.is_dir():
+            continue
+        for path in folder.glob("*.json"):
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            fixtures = doc.get("response") if "response" in doc else [doc.get("raw")]
+            for fx in fixtures or []:
+                if not isinstance(fx, dict):
+                    continue
+                row = _fixture_row(fx)
+                if row and isinstance(row["fixture_id"], int):
+                    rows[row["fixture_id"]] = row
+    by_ref: dict[str, list[dict[str, Any]]] = {}
+    for row in rows.values():
+        key = referee_key(row["referee"])
+        if key:
+            by_ref.setdefault(key, []).append(row)
+    return {"schema": SCHEMA, "signature": _signature(cache_root), "referees": by_ref}
+
+
+def load_index(cache_root: Path) -> dict[str, Any]:
+    path = cache_root / INDEX_NAME
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if doc.get("schema") == SCHEMA and doc.get("signature") == _signature(cache_root):
+            return doc
+    except (OSError, ValueError):
+        pass
+    doc = build_index(cache_root)
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+    return doc
+
+
+def referee_profile(root: Path, referee: Any, *, before_utc: str | None = None, last: int = 30,
+                    index: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Medias de faltas y tarjetas (amarilla 1, roja 2: como Bwin) por partido del árbitro en sus
+    últimos `last` partidos oficiales de la caché, con las de toda la caché como referencia."""
+    key = referee_key(referee)
+    if not key:
+        return {"status": "SIN_ARBITRO", "referee": referee}
+    cache_root = Path(root) / "outputs" / ".api_football_history_cache"
+    index = index or load_index(cache_root)
+    rows = [r for r in (index.get("referees") or {}).get(key, [])
+            if not before_utc or str(r.get("date") or "") < before_utc]
+    rows.sort(key=lambda r: str(r.get("date") or ""), reverse=True)
+    rows = rows[:last]
+    everyone = [r for refs in (index.get("referees") or {}).values() for r in refs]
+
+    def means(items: list[dict[str, Any]]) -> dict[str, float] | None:
+        if not items:
+            return None
+        n = len(items)
+        return {"fouls": round(sum(r["fouls"] for r in items) / n, 2),
+                "yellow": round(sum(r["yellow"] for r in items) / n, 2),
+                "red": round(sum(r["red"] for r in items) / n, 3),
+                "card_points": round(sum(r["yellow"] + 2 * r["red"] for r in items) / n, 2)}
+
+    mine, base = means(rows), means(everyone)
+    if not rows:
+        return {"status": "SIN_PARTIDOS_EN_CACHE", "referee": referee, "key": key, "cache_mean": base}
+    ratio = ({k: round(mine[k] / base[k], 2) for k in ("fouls", "yellow") if base and base[k]} if mine else {})
+    return {"status": "OK", "referee": referee, "key": key, "n": len(rows), "means": mine, "cache_mean": base,
+            "vs_cache_mean": ratio,
+            "leagues": sorted({str(r.get("league")) for r in rows}),
+            "last_matches": [{k: r.get(k) for k in ("date", "league", "home", "away", "fouls", "yellow", "red")}
+                             for r in rows[:5]],
+            "note": "Medias de la caché local de API-Football (partidos con estadísticas); muestra, no modelo."}
+
+
+def referee_lines(profile: dict[str, Any] | None) -> list[str]:
+    if not profile:
+        return []
+    if profile.get("status") != "OK":
+        return [f"- Árbitro {profile.get('referee') or 'sin designar'}: sin partidos con estadísticas en la caché "
+                f"({profile.get('status')})."]
+    m, r = profile["means"], profile.get("vs_cache_mean") or {}
+    return [f"- Árbitro {profile['referee']}: {profile['n']} partidos en la caché ({', '.join(profile['leagues'][:4])}). "
+            f"Por partido: {m['fouls']} faltas (×{r.get('fouls', '—')} la media), {m['yellow']} amarillas "
+            f"(×{r.get('yellow', '—')}), {m['red']} rojas. Muestra descriptiva, no modelo."]
+
