@@ -105,6 +105,9 @@ def research_scouting_lines(home: str, away: str, competition: Any) -> list[str]
         "presiona a cometer faltas; un lateral que defiende en inferioridad contra un extremo que desborda).",
         "d) **Árbitro y ambiente:** quién pita, su tendencia con las faltas y las tarjetas en partidos de esta "
         "magnitud, estadio y público, clima.",
+        "e) **Duelos de banda:** para cada lateral titular probable, el extremo que le atacará (también un 9 que "
+        "cae a banda), si el lateral es titular habitual o un heredero/reconvertido, y lo que dicen las previas de "
+        "ese duelo (regateador que provoca faltas, lateral que llega con amarilla o sufre en el uno contra uno).",
         "Esto va en su propio apartado del informe, aparte del scouting táctico; no lo mezcles con los números.",
         _tier_sources(tier),
         "Cada rasgo con su etiqueta (CONFIRMADO_OFICIAL, PUBLICADO_PREPARTIDO, PROBABLE, INFERIDO, NO_VERIFICADO) y su "
@@ -132,6 +135,12 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "3. **El cruce zona por zona:** salida de uno contra presión del otro, sobrecargas contra bandas, zona 14, "
         "espaldas de los laterales que suben, balón parado en las dos áreas. Nombra los duelos que deciden "
         "(jugador contra jugador, con titulares probables reales).",
+        "   - **Duelos de banda (obligatorio, 2026-12-09):** para cada lateral, quién le ataca hoy de verdad y con "
+        "qué perfil (regates intentados y faltas recibidas por 90' del atacante; faltas cometidas, veces regateado "
+        "y minutos en el puesto del defensor). Usa la tabla «Duelos de banda» del encargo cuando haya XI. No te "
+        "fíes del `grid`: un extremo de oficio puesto de 9 sin un 9 natural suele caer a banda (Diao contra "
+        "Ruibal, Betis–Como 2026-12-09), y un heredero o un extremo reconvertido en lateral sufre en el uno contra "
+        "uno. Un duelo así apoya las faltas o la tarjeta del defensor y puede ser tu `pick_secundario`.",
         "4. **Claves de cada entrenador:** 3–5 claves concretas que cada uno necesita para ganar y si tiene los "
         "perfiles para ejecutarlas (p. ej. medios que corren y cierran frente a medios de control).",
         "5. **Guiones:** quién tendrá la pelota y quién correrá; qué pasa con 0-0 al descanso, con gol temprano de "

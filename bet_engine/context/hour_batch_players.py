@@ -330,7 +330,24 @@ BASE_FAMILY = {"PLAYER_SCORER_H1": "PLAYER_SCORER", "PLAYER_H2H_ON_TARGET": "PLA
 PAIR_FAMILIES = frozenset({"PLAYER_H2H_ON_TARGET", "PLAYER_H2H_GOALS", "PLAYER_EITHER_SCORES"})
 
 
-def link_player_props(entries, history, match, cutoff):
+def player_profiles(history, match, cutoff, params=None):
+    """{(lado, player_id): perfil por 90'} de todos los jugadores del historial (`wing_duels`)."""
+    from bet_engine.context.wing_duels import player_profile
+
+    players, _, _ = _appearances(history, match, cutoff)
+    out = {}
+    for key, games in players.items():
+        rows = sorted(games.values(), key=lambda g: g["kickoff_utc"], reverse=True)
+        prof = player_profile(rows, params=params)
+        prof["name"] = rows[0]["name"] if rows else None
+        out[key] = prof
+    return out
+
+
+def link_player_props(entries, history, match, cutoff, duel_factors=None):
+    """`duel_factors` (2026-12-09): {(lado, player_id): {familia: factor, "attacker": nombre}} del
+    duelo de banda con el XI confirmado (`wing_duels.defender_factors`); multiplica el factor rival
+    de las faltas y tarjetas del defensor. Sin él, igual que antes."""
     props = [entry for entry in entries if entry["target_scope"] == "PLAYER"]
     if not props:
         return {}, {"priced_player_options": 0, "by_family": {}}, []
@@ -387,6 +404,11 @@ def link_player_props(entries, history, match, cutoff):
 
         ev_doc["opponent_factor"] = round(
             opponent_factor(match, side, base, cutoff, player_props_params().get("opponent")), 4)
+        duel = (duel_factors or {}).get((side, pid)) or {}
+        if base in duel:
+            ev_doc["duel_factor"] = duel[base]
+            ev_doc["duel_attacker"] = duel.get("attacker")
+            ev_doc["opponent_factor"] = round(ev_doc["opponent_factor"] * float(duel[base]), 4)
         return status, ev_doc
 
     linked, coverage = {}, defaultdict(Counter)

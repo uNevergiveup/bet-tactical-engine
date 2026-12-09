@@ -710,6 +710,16 @@ primera y también al XI si ya hay uno completo registrado en `sin-xi`. En
 su modalidad en `cierre.json` y genera un encargo final independiente. Puedes
 ejecutar `xi-confirmado` después con el mismo `PREFINALISTAS`.
 
+Capa de jugadores del refresh (2026-12-09): en cada refresh, con XI o sin él,
+los props de jugador se vuelven a casar con el catálogo de cierre y el código
+actual (no se reutiliza la estimación del lote), con el historial de la
+temporada completado con los partidos de liga (caché compartida, almacén
+`outputs/.api_football_history_cache/player_fixtures/` y, con
+`--confirm-external`, `fixtures?ids=`). Con XI confirmado se escribe
+`<fixture>/duelos_banda.json` (lateral contra extremo) y el encargo trae la
+tabla «Duelos de banda» y el perfil del árbitro. El resultado de la capa queda
+en `player_layer` de `estado.json`; si falla, el cierre sigue sin ella.
+
 Si el paquete contiene varios partidos y no sabes cuáles tienen ya los dos XI,
 usa la modalidad automática:
 

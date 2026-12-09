@@ -631,6 +631,11 @@ def build_closing_brief(
                 for r in (res_aud.get("accepted") or [])
             ],
         },
+        # 2026-12-09 (post-mortem Betis–Como): lateral contra extremo con el XI confirmado y perfil
+        # del árbitro con la caché local. Muestra descriptiva; el factor del duelo solo entra en el
+        # número del motor si `config/player_props.json` → `duel` tiene `beta`.
+        "wing_duels": fixture_row.get("wing_duels"),
+        "referee_profile": fixture_row.get("referee_profile"),
         "prefinalist_dossier_source": prefinalist_source,
         "prefinalist_independent_dossier": prefinalists,
         "post_xi_pivot_board": {

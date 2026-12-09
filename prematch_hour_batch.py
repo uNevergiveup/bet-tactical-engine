@@ -24,6 +24,7 @@ DEEP_API_CALLS_PER_FIXTURE = 12  # ficha profunda: ~9 llamadas sin caché + marg
 # de los dos equipos (~13–20 llamadas por partido sin caché) y de los partidos ya jugados del ledger.
 HALF_STATS_CALLS_PER_FIXTURE = 20
 HALF_STATS_SETTLE_CALLS = 10
+PLAYER_HISTORY_CALLS = 2  # historial de jugadores con los partidos de liga: 20 partidos por llamada
 SCREEN_PRICE_AGE = 180
 FINAL_PRICE_AGE = 20
 # PROVISIONAL (auditoría 2026-12-02, hallazgo 5): tolerancia para considerar iguales dos kickoffs
@@ -521,6 +522,26 @@ def _diagnostics_consistent(snapshot) -> bool:
     return not declared or doc.get("selecciones") in (None, int(declared[1]))
 
 
+def _extend_player_history(root, args, pre, history, now):
+    """Completa el historial de jugadores con los partidos de liga de las observaciones
+    (`player_league_history`): con `--confirm-external` descarga lo que falte (1 llamada por cada 20
+    partidos); sin él, solo lo ya guardado. Nunca aborta."""
+    from bet_engine.context.player_league_history import extend_history
+
+    calls = int(getattr(args, "player_history_calls", PLAYER_HISTORY_CALLS) or 0)
+    if not getattr(args, "confirm_external", False) or calls <= 0:
+        return extend_history(root, pre, history, now)
+    try:
+        from bet_engine.acquisition.deep_api import api_client
+
+        with api_client(root, confirm_external=True, max_calls=calls) as client:
+            return extend_history(root, pre, history, now, client=client)
+    except Exception as exc:  # noqa: BLE001 - nunca aborta
+        merged, report = extend_history(root, pre, history, now)
+        report["client_error"] = str(exc)[:200]
+        return merged, report
+
+
 def _prepare_event(steps, args, root, run, output, target, position, player_history):
     now = steps._now_utc()
     if not target["temporal_eligible"] or _lead(steps, target, now) < steps.ANALYSIS_MIN_LEAD_MINUTES:
@@ -549,7 +570,9 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
         return {"status": "BLOQUEO_OPERATIVO", "reason": "ANALYSIS_LEAD_BELOW_30", "snapshot": snapshot}
     price_status = _price(catalog, steps, target, now, SCREEN_PRICE_AGE)
     offers = [entry for entry in catalog["entries"] if _usable_offer(entry)]
+    player_history, league_history = _extend_player_history(root, args, pre, player_history, now)
     player_options, player_coverage, player_sources = link_player_props(offers, player_history, pre, now)
+    player_coverage["league_history"] = league_history
     options = _market_options(offers, target, pre, tactical, now, price_status, player_options)
     try:
         unmodeled = _unmodeled_options(offers, options)
@@ -2539,6 +2562,51 @@ def _prop_estimates_from_packet(steps, lote_path):
     return out
 
 
+def _duel_and_referee_lines(row):
+    """Duelos de banda y árbitro para el encargo del cierre (2026-12-09, post-mortem Betis–Como)."""
+    from bet_engine.context.wing_duels import duel_lines
+
+    out = []
+    duels = row.get("wing_duels") or {}
+    table = duel_lines(duels, str(row.get("home") or "local"), str(row.get("away") or "visitante"))
+    if table:
+        out.extend(["", "### Duelos de banda (XI confirmado)", "",
+                    "Cada lateral frente al atacante que pisa su carril, con el historial de la temporada (liga incluida). "
+                    "«vs media» compara la tasa por 90' encogida con la media de su posición (1,00 = normal). "
+                    "`ROL_DUDOSO`: un 9 o mediapunta cuyo carril habitual es esa banda (un extremo puesto de 9 sin 9 "
+                    "natural suele caer a banda). `LATERAL_DE_CIRCUNSTANCIAS` / `DEFENSOR_MUESTRA_CORTA` / "
+                    "`DEFENSOR_FUERA_DE_SU_CARRIL`: heredero o reconvertido; contra ellos se lista también la punta única "
+                    "rival (`PUNTA_CONTRA_LATERAL_DEBIL`). `DUELO_CALIENTE`: el atacante provoca y "
+                    "regatea por encima de la media y el defensor comete o es frágil. Úsalo para el plan de partido, "
+                    "las faltas y tarjetas de jugador y el pick secundario; el motor solo lo aplica a su número si "
+                    "está calibrado (`duel_factor` en `numeros_motor.json`).", "", *table])
+    elif duels.get("status"):
+        out.append(f"- Duelos de banda: {duels['status']} (sin XI confirmado con `grid`, razónalos con el XI probable).")
+    out.extend(_ref_lines(row.get("referee_profile")))
+    layer = row.get("player_layer") or {}
+    if layer.get("status") == "OK":
+        league = layer.get("league_history") or {}
+        out.append(f"- Props de jugador recasados en este refresh: {layer.get('relinked_props', 0)} casados, "
+                   f"{layer.get('priced_props', 0)} con número del motor "
+                   f"(historial de liga: {league.get('from_store', 0)} partidos añadidos, "
+                   f"{league.get('still_missing', 0)} sin detalle).")
+    return out
+
+
+def _ref_lines(profile):
+    from bet_engine.context.referee_profile import referee_lines
+
+    return referee_lines(profile)
+
+
+def _merge_prop_estimates(packet, refreshed):
+    """Estimaciones de props: las del refresh (código y XI del momento) pisan a las del lote inicial."""
+    out = {fid: dict(props) for fid, props in (packet or {}).items()}
+    for fid, props in (refreshed or {}).items():
+        out.setdefault(fid, {}).update(props)
+    return out
+
+
 def _attach_external_reference(numbers, cat_entries, fixture_id, *, db_path=None, cfg=None, now=None):
     """Añade a cada fila 1X2/goles a 90' la probabilidad justa de Pinnacle/Betfair (The Odds API) ya
     capturada en el ledger (`tools/odds_api_cli.py capture`, o la pantalla «Cuotas de referencia» de la
@@ -2842,6 +2910,81 @@ def _auto_manual_lineup(packet_root, fixture_id):
     return out
 
 
+def _refresh_player_layer(steps, args, root, run, target, record, event_output, now):
+    """Capa de jugadores del refresh (2026-12-09, post-mortem Betis–Como):
+
+    1. Vuelve a casar los props de jugador con el catálogo de cierre y el código actual (antes se
+       reutilizaba la estimación del lote inicial: si el lote era anterior a un cambio del motor, o el
+       titular era un heredero que no estaba en el XI probable, los props llegaban sin número).
+    2. Completa el historial con los partidos de liga (`player_league_history`).
+    3. Con el XI confirmado, construye los duelos de banda (`wing_duels`) y aplica su factor a las
+       faltas y tarjetas del defensor (solo si `config/player_props.json` → `duel` tiene `beta`).
+    4. Perfil del árbitro con la caché local (`referee_profile`).
+
+    Devuelve {selection_id: quant_policy}. Nunca aborta el cierre."""
+    out = {}
+    try:
+        from bet_engine.context.referee_profile import referee_profile
+        from bet_engine.context.wing_duels import build_wing_duels, defender_factors
+        from bet_engine.markets.staking_and_policy import evaluate_player_prop_quant, player_props_params
+
+        _, pre, _, _ = steps._fixture_statistical_inputs(run, target, now)
+        if not pre:
+            record["player_layer"] = {"status": "SIN_PRESELECCION"}
+            return out
+        pre_path = run / "prospective_trial/enriched/preselection.json"
+        preselection = steps._read_json(pre_path) if pre_path.is_file() else {}
+        ranked_path = run / "prospective_trial/tactical/tactical_signal_engine.json"
+        ranked = steps._read_json(ranked_path) if ranked_path.is_file() else {}
+        same_pre = (ranked.get("sources") or {}).get("preselection_sha256") == steps._sha256_file(pre_path)
+        ranked_sources = (ranked.get("sources") or {}) if same_pre else {}
+        historical_ids = {row["fixture_id"] for side in ("home", "away")
+                          for row in (pre.get("statistical_observations") or {}).get(side, [])
+                          if row.get("fixture_id") is not None and row.get("status") == "FT"}
+        history = load_player_history(preselection, ranked_sources, historical_ids, now) if historical_ids else {}
+        history, league_report = _extend_player_history(root, args, pre, history, now)
+
+        lineup = record.get("lineup") or {}
+        params = player_props_params().get("duel") or {}
+        duels = {"status": "SIN_XI_CONFIRMADO", "duels": []}
+        if lineup.get("confirmed_complete_22"):
+            from bet_engine.context.hour_batch_players import player_profiles
+
+            profiles = player_profiles(history, pre, now, params=params)
+            duels = build_wing_duels(lineup.get("api_roster") or [], lineup.get("formations") or {}, profiles,
+                                     params=params)
+        record["wing_duels"] = duels
+        steps._atomic_json(event_output / "duelos_banda.json", duels)
+
+        referee = pre.get("referee") or target.get("referee")
+        record["referee_profile"] = referee_profile(root, referee, before_utc=str(target.get("kickoff_utc") or ""))
+
+        catalog = steps._read_json(Path(record["catalog"])) if record.get("catalog") else {}
+        offers = [entry for entry in catalog.get("entries") or [] if _usable_offer(entry)]
+        linked, coverage, _ = link_player_props(offers, history, pre, now, duel_factors=defender_factors(duels))
+        roster = {(p.get("side"), p.get("player_id")): p.get("role") for p in lineup.get("api_roster") or []}
+        by_sid = {entry["selection_id"]: entry for entry in offers}
+        for sid, evidence in linked.items():
+            entry = by_sid.get(sid) or {}
+            odd = float(entry["odd"]) if entry.get("odd") is not None else None
+            role = roster.get((evidence.get("side"), evidence.get("player_id")))
+            policy = evaluate_player_prop_quant(
+                evidence, odd=odd, market_family=entry.get("market_family"),
+                lineup_role=role, lineup_confirmed=bool(lineup.get("confirmed_complete_22")))
+            for key in ("duel_factor", "duel_attacker"):
+                if evidence.get(key) is not None:
+                    policy[key] = evidence[key]
+            out[sid] = policy
+        record["player_layer"] = {"status": "OK", "relinked_props": len(out),
+                                  "priced_props": sum(1 for q in out.values() if q.get("p_model") is not None),
+                                  "coverage": coverage,
+                                  "league_history": league_report}
+    except Exception as exc:  # noqa: BLE001 - informativo, nunca bloquea el cierre
+        record["player_layer"] = {"status": "ERROR", "error": str(exc)[:300]}
+        print(f"  [WARN] {target.get('fixture_id')}: capa de jugadores del refresh no calculada: {exc}")
+    return out
+
+
 def refresh(args, steps):
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
@@ -2863,6 +3006,7 @@ def refresh(args, steps):
     for item in selections:
         by_fixture[item[0]["fixture_id"]].append(item)
     results = []
+    refresh_props = {}
     for fid, previous in sorted(by_fixture.items(), key=lambda item: item[1][0][1]["kickoff_utc"]):
         target = targets.get(fid)
         event_output = output / str(fid)
@@ -2915,6 +3059,11 @@ def refresh(args, steps):
                   "fixture_schedule_check": (target or {}).get("fixture_schedule_check"),
                   "pending_lineup_candidates": pending,
                   "xi_sensitive_candidates": xi_sensitive}
+        if target is not None and record.get("catalog"):
+            refreshed = _refresh_player_layer(steps, event_args, root, run, target, record, event_output,
+                                              steps._now_utc())
+            if refreshed:
+                refresh_props[fid] = refreshed
         from bet_engine.context.closing_brief import (
             audit_prefinalist_player_attributions,
             build_closing_brief,
@@ -2977,7 +3126,8 @@ def refresh(args, steps):
     boleta_json, boleta_md, boleta_doc = _finalize_quant_tickets_and_boleta(
         steps, output, slot, results, targets, by_fixture, published,
         bankroll=bankroll_ref, currency=currency_ref,
-        prop_estimates=_prop_estimates_from_packet(steps, folder / "packets" / packet_id / "lote.json"),
+        prop_estimates=_merge_prop_estimates(
+            _prop_estimates_from_packet(steps, folder / "packets" / packet_id / "lote.json"), refresh_props),
     )
     for row in results:
         estado_row = {
@@ -3106,6 +3256,7 @@ def refresh(args, steps):
                          "vigilados": lineup.get("player_exposure_roles"),
                          "titulares": [p for p in lineup.get("api_roster", []) if p["role"] == "TITULAR"]}
             lines.append("- XI " + json.dumps(published, ensure_ascii=False))
+        lines.extend(_duel_and_referee_lines(row))
         lines.extend(["", "## 2. Números del motor (no los recalcules)", ""])
         numbers_doc = None
         if row.get("engine_numbers") and Path(row["engine_numbers"]).is_file():

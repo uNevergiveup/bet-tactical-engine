@@ -12,6 +12,11 @@ Escribe `config/player_props.json` solo con lo que mejora la log-loss fuera de m
 versión anterior (nulos como dato ausente, priors a mano, 180 min, sin rival).
 
 Uso: .venv/bin/python tools/evaluate_player_props.py [--write]
+
+`--duel` (2026-12-09): solo el factor de duelo de banda de las faltas y tarjetas del lateral (atacante
+del carril rival según el XI de cada partido, faltas que provoca frente a su posición). Con `--write`
+añade la sección `duel` al config solo para las familias que mejoran la log-loss de prueba.
+`--cache DIR` lee otra carpeta de `fixtures` de la caché (por defecto la del repositorio).
 """
 
 from __future__ import annotations
@@ -116,6 +121,7 @@ def build_events(fixtures):
                     raw = [stats.get(b) if k is None else (stats.get(b) or {}).get(k) for b, k in fields]
                     old[fam] = sum(raw) if all(isinstance(v, (int, float)) for v in raw) else None
                 apps[(league["id"], league["season"], tid)].append((kickoff, fx["fixture"]["id"], pid, {
+                    "fid": fx["fixture"]["id"], "pid": pid, "tid": tid, "stats": stats,
                     "minutes": minutes, "role": "SUBSTITUTE" if games.get("substitute") else "STARTER",
                     "position": games.get("position"), "kickoff_utc": kickoff.isoformat(), "new": new, "old": old,
                     "opp": opp}))
@@ -139,7 +145,7 @@ def cases(apps, team_hist):
                     if actual is None:
                         continue
                     for th in ths:
-                        out.append((kickoff, fam, th, list(prev), int(actual >= th), opp_hist, own_hist))
+                        out.append((kickoff, fam, th, list(prev), int(actual >= th), opp_hist, own_hist, row))
             prev.append(row)
     out.sort(key=lambda c: c[0])
     return out
@@ -164,17 +170,17 @@ def opp_factor(case, fam, spec):
     metric = OPPONENT_METRIC.get(fam)
     if not metric:  # entradas / fuera de juego: sin estadística de equipo del rival en la API
         return 1.0
-    _, _, _, _, _, opp_hist, own_hist = case
+    _, _, _, _, _, opp_hist, own_hist = case[:7]
     conceded = [(r.get("conceded") or {}).get(metric) for r in opp_hist]
     league = [(r.get(k) or {}).get(metric) for r in opp_hist + own_hist for k in ("own", "conceded")]
     return opponent_factor_from_rows(conceded, league, spec[0], spec[1])
 
 
-def predict(case, mode, params, opp_spec=None):
-    _, fam, th, prev, _, _, _ = case
+def predict(case, mode, params, opp_spec=None, extra_factor=1.0):
+    _, fam, th, prev, _, _, _ = case[:7]
     sp.PLAYER_PROPS_OVERRIDE = params
     res = sp.evaluate_player_prop_quant(evidence(prev, fam, th, mode), odd=2.0, market_family=fam,
-                                        opponent_factor=opp_factor(case, fam, opp_spec))
+                                        opponent_factor=opp_factor(case, fam, opp_spec) * extra_factor)
     return res.get("p_model")
 
 
@@ -193,7 +199,7 @@ def fit_priors(train):
     acc = defaultdict(lambda: [0.0, 0.0])
     seen = set()
     for case in train:
-        _, fam, th, prev, _, _, _ = case
+        _, fam, th, prev, _, _, _ = case[:7]
         for r in prev:
             key = (fam, r["kickoff_utc"], id(r))
             if key in seen or r["role"] != "STARTER" or r["new"][fam] is None:
@@ -210,13 +216,148 @@ def fit_priors(train):
     return dict(out)
 
 
+# --- Duelos de banda (2026-12-09, post-mortem Betis–Como) -------------------------------------------
+# ¿Mejora fuera de muestra las faltas y tarjetas de un lateral saber cuántas faltas provoca el atacante
+# que pisa su carril? El atacante sale del XI de ese partido (`grid` + formación, `wing_duels`) y su tasa
+# de faltas recibidas, de sus partidos anteriores en cualquier competición, encogida hacia su posición.
+DUEL_FAMILIES = ("PLAYER_FOULS_COMMITTED", "PLAYER_CARDS")
+DUEL_BETA_GRID = (0.25, 0.5, 0.75, 1.0, 1.25)
+
+
+def duel_pairs(fixtures):
+    """{(fixture_id, defender_id): attacker_id} con el XI de cada partido (solo carril, sin rol dudoso)."""
+    from bet_engine.context.wing_duels import OPPOSITE, _attackers, _wide_defender, lane_of
+
+    out = {}
+    for fx in fixtures:
+        lineups = fx.get("lineups") or []
+        if len(lineups) != 2:
+            continue
+        fid = fx["fixture"]["id"]
+        teams = []
+        for lu in lineups:
+            tid = (lu.get("team") or {}).get("id")
+            players = []
+            for st in lu.get("startXI") or []:
+                info = (st or {}).get("player") or {}
+                players.append({"player_id": info.get("id"), "side": tid,
+                                "_lane": lane_of(info.get("grid"), lu.get("formation"))})
+            teams.append(players)
+        for mine, theirs in ((teams[0], teams[1]), (teams[1], teams[0])):
+            for lane in ("L", "R"):
+                defender = _wide_defender(mine, lane)
+                attackers = _attackers(theirs, OPPOSITE[lane], {}) if defender else []
+                if defender and attackers:
+                    out[(fid, defender["player_id"])] = attackers[0][0]["player_id"]
+    return out
+
+
+def player_timelines(apps):
+    """{player_id: [(kickoff, minutes, faltas recibidas, posición)]} en todas las competiciones."""
+    out = defaultdict(list)
+    for rows in apps.values():
+        for kickoff, _, pid, row in rows:
+            drawn = stat_value(row["stats"], "fouls", "drawn")
+            if drawn is not None:
+                out[pid].append((kickoff, row["minutes"], drawn, str(row["position"] or "")[:1].upper() or "DEFAULT"))
+    for rows in out.values():
+        rows.sort(key=lambda r: r[0])
+    return out
+
+
+def drawn_priors(timelines, before):
+    acc = defaultdict(lambda: [0.0, 0.0])
+    for rows in timelines.values():
+        for kickoff, mins, drawn, pos in rows:
+            if kickoff < before and mins >= 45:
+                for key in (pos, "DEFAULT"):
+                    acc[key][0] += drawn
+                    acc[key][1] += mins
+    return {k: round(ev / mins * 90.0, 4) for k, (ev, mins) in acc.items() if mins >= 900}
+
+
+def attacker_ratio(timelines, pid, kickoff, priors, shrink):
+    rows = [r for r in timelines.get(pid, []) if r[0] < kickoff]
+    if not rows:
+        return None
+    pos = max(set(r[3] for r in rows), key=[r[3] for r in rows].count)
+    prior = priors.get(pos) or priors.get("DEFAULT")
+    if not prior:
+        return None
+    mins = sum(r[1] for r in rows)
+    drawn = sum(r[2] for r in rows)
+    return ((drawn + prior * shrink / 90.0) / (mins + shrink) * 90.0) / prior
+
+
+def run_duel(args, fixtures, apps, allc, cut):
+    from bet_engine.context.wing_duels import FACTOR_BOUNDS, SHRINK_MINUTES
+
+    base = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {"families": {}}
+    pairs = duel_pairs(fixtures)
+    timelines = player_timelines(apps)
+    priors = drawn_priors(timelines, cut)
+    report = {"cut_utc": cut.isoformat(), "pairs": len(pairs), "priors_fouls_drawn": priors, "families": {}}
+    duel_cfg = {"families": {}, "priors": {"fouls_drawn": priors}, "shrink_minutes": SHRINK_MINUTES}
+    for fam in DUEL_FAMILIES:
+        opp = (base.get("opponent") or {}).get(fam)
+        opp_spec = (opp["k_matches"], opp["beta"]) if opp else None
+        chosen = []
+        for case in allc:
+            row = case[7]
+            if case[1] != fam or str(row.get("position") or "")[:1].upper() != "D":
+                continue
+            attacker = pairs.get((row["fid"], row["pid"]))
+            ratio = attacker_ratio(timelines, attacker, case[0], priors, SHRINK_MINUTES) if attacker else None
+            if ratio:
+                chosen.append((case, ratio))
+        tr = [c for c in chosen if c[0][0] < cut]
+        te = [c for c in chosen if c[0][0] >= cut]
+
+        def sc(items, beta):
+            low, high = FACTOR_BOUNDS
+            return score((predict(c, "new", base, opp_spec, max(low, min(high, r ** beta)) if beta else 1.0), c[4])
+                         for c, r in items)
+
+        base_tr = sc(tr, 0.0)
+        best_beta, best_ll = 0.0, base_tr.get("logloss")
+        for beta in DUEL_BETA_GRID:
+            s = sc(tr, beta)
+            if best_ll is not None and s.get("logloss") is not None and s["logloss"] < best_ll - 1e-5:
+                best_beta, best_ll = beta, s["logloss"]
+        test_base, test_fit = sc(te, 0.0), sc(te, best_beta)
+        report["families"][fam] = {"n_train": len(tr), "n_test": len(te), "beta": best_beta,
+                                   "train_base": base_tr, "test_sin_duelo": test_base, "test_con_duelo": test_fit}
+        print(f"{fam:<24} duelos {len(chosen)} · beta {best_beta} · prueba sin duelo {test_base.get('logloss')} "
+              f"· con duelo {test_fit.get('logloss')} (n={test_fit.get('n')})")
+        if best_beta and test_fit.get("logloss") is not None and test_fit["logloss"] < test_base["logloss"]:
+            duel_cfg["families"][fam] = {"beta": best_beta, "test_logloss": test_fit["logloss"],
+                                         "test_logloss_sin_duelo": test_base["logloss"], "n_test": len(te)}
+    sp.PLAYER_PROPS_OVERRIDE = None
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "BACKTEST_DUELOS.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    if args.write:
+        base["duel"] = {**duel_cfg, "cut_utc": cut.isoformat(), "source": "tools/evaluate_player_props.py --duel"}
+        CONFIG.write_text(json.dumps(base, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"escrito {CONFIG} (duel: {sorted(duel_cfg['families']) or 'sin familias que mejoren'})")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--families", nargs="*", help="solo estas familias; con --write se fusionan en el config "
                     "existente sin tocar las demás")
+    ap.add_argument("--cache", type=Path, help="carpeta `fixtures` de la caché de API-Football")
+    ap.add_argument("--config", type=Path, help="config/player_props.json a leer y escribir")
+    ap.add_argument("--duel", action="store_true", help="solo el factor de duelo de banda (faltas y tarjetas "
+                    "del lateral); con --write añade `duel` al config sin tocar lo demás")
     ap.add_argument("--report", type=Path, help="ruta del informe (por defecto audit/iteracion_2_6_props/)")
     args = ap.parse_args()
+    global CACHE, CONFIG
+    if args.cache:
+        CACHE = args.cache
+    if args.config:
+        CONFIG = args.config
     fixtures = load_fixtures()
     apps, team_hist = build_events(fixtures)
     allc = cases(apps, team_hist)
@@ -224,6 +365,8 @@ def main() -> int:
     train = [c for c in allc if c[0] < cut]
     test = [c for c in allc if c[0] >= cut]
     print(f"partidos {len(fixtures)} · casos {len(allc)} · corte {cut.isoformat()} · ajuste {len(train)} · prueba {len(test)}")
+    if args.duel:
+        return run_duel(args, fixtures, apps, allc, cut)
     priors = fit_priors(train)
     report = {"generated_from": "tools/evaluate_player_props.py", "cut_utc": cut.isoformat(),
               "n_fixtures": len(fixtures), "families": {}}
