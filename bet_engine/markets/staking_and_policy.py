@@ -180,6 +180,7 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     _register_group(("h1_btts_yes", "h1_btts_no"))
     _register_group(("dnb_home", "dnb_away"))
     _register_group(("h1_dnb_home", "h1_dnb_away"))
+    _register_group(("ot_most_h", "ot_most_d", "ot_most_a"))  # "Equipo con más tiros a puerta" (Yo Sports)
     # Hándicap europeo FT y 1.ª parte: partición de 3 vías por línea (2026-12-08, empate incluido).
     for eh_pref in ("", "h1_"):
         for eh_tag in ("m1", "m2", "m3", "p1", "p2", "p3"):
@@ -277,6 +278,82 @@ def _nb_prob_at_least(rate: float, threshold: int, dispersion: float = _PLAYER_N
     return max(0.001, min(0.995, 1.0 - cdf))
 
 
+_PLAYER_BASE_FAMILY = {"PLAYER_SCORER_H1": "PLAYER_SCORER"}
+_PLAYER_PERIOD_SHARE = {"PLAYER_SCORER_H1": 0.45}
+_PAIR_BASE = {"PLAYER_H2H_ON_TARGET": "PLAYER_ON_TARGET", "PLAYER_H2H_GOALS": "PLAYER_SCORER",
+              "PLAYER_EITHER_SCORES": "PLAYER_SCORER"}
+
+
+def _nb_pmf(rate: float, n_max: int = 15, dispersion: float = _PLAYER_NB_DISPERSION) -> list[float]:
+    if rate <= 0.0:
+        return [1.0] + [0.0] * n_max
+    p = dispersion / (dispersion + rate)
+    return [math.exp(math.lgamma(k + dispersion) - math.lgamma(dispersion) - math.lgamma(k + 1)
+                     + dispersion * math.log(p) + k * math.log1p(-p)) for k in range(n_max + 1)]
+
+
+def pair_probability(family: str, pick: str, rate_a: float, rate_b: float) -> float:
+    """P de un duelo con las tasas esperadas de los dos jugadores (binomial negativa, independientes).
+
+    Más tiros a puerta / más goles: pick a, b o eq. Cualquiera de los dos marca: 1 − P(ninguno)."""
+    pa, pb = _nb_pmf(rate_a), _nb_pmf(rate_b)
+    if family == "PLAYER_EITHER_SCORES":
+        return 1.0 - pa[0] * pb[0]
+    win_a = sum(x * y for i, x in enumerate(pa) for j, y in enumerate(pb) if i > j)
+    draw = sum(x * pb[i] for i, x in enumerate(pa))
+    return {"a": win_a, "eq": draw, "b": max(0.0, 1.0 - win_a - draw)}[pick]
+
+
+def evaluate_player_pair_quant(pair_evidence: dict[str, Any], *, odd: float | None, market_family: str) -> dict[str, Any]:
+    """Duelos de jugadores de Yo Sports (2026-12-09): número del motor sin stake.
+
+    Cada jugador con su tasa por 90' encogida (la de `evaluate_player_prop_quant` de la familia base)
+    y la banda con las tasas bajas y altas cruzadas. No ajusta por el duelo directo ni por la correlación
+    entre dos compañeros (si uno marca, baja algo la del otro): eso lo pone el analista."""
+    fam = str(market_family or "").upper()
+    base = _PAIR_BASE.get(fam)
+    pick = str(pair_evidence.get("pair_pick") or ("yes" if fam == "PLAYER_EITHER_SCORES" else ""))
+    rates = []
+    for ev in pair_evidence.get("pair") or []:
+        r = evaluate_player_prop_quant({**ev, "pair": None}, odd=2.0, market_family=base or "")
+        if r.get("expected_match_rate") is None:
+            return {"status": r.get("status") or "SIN_EVIDENCIA_SUFICIENTE_JUGADOR", "bet_authorized": False,
+                    "correlation_axis": correlation_axis_for_family(fam), "p_model": None, "ev_model": None}
+        rates.append((r["expected_match_rate"], r["expected_rate_low"], r["expected_rate_high"]))
+    if base is None or len(rates) != 2 or odd is None or odd <= 1.0 or (fam != "PLAYER_EITHER_SCORES" and pick not in ("a", "b", "eq")):
+        return {"status": "SIN_EVIDENCIA_SUFICIENTE_JUGADOR", "bet_authorized": False,
+                "correlation_axis": correlation_axis_for_family(fam), "p_model": None, "ev_model": None}
+    (ca, la, ha), (cb, lb, hb) = rates
+    p_mod = pair_probability(fam, pick, ca, cb)
+    band = [pair_probability(fam, pick, x, y) for x in (la, ha) for y in (lb, hb)]
+    p_mod = round(max(0.001, min(0.995, p_mod)), 4)
+    p_lo = round(max(0.001, min([p_mod] + band)), 4)
+    p_hi = round(min(0.995, max([p_mod] + band)), 4)
+    return {
+        "status": "CANDIDATO_PROP_PENDIENTE_XI",
+        "bet_authorized": False,
+        "evaluation_lane": "TACTICAL_PROP_LLM_GATED",
+        "settlement_verified": False,
+        "llm_review_required": True,
+        "requires_confirmed_starter": True,
+        "correlation_axis": correlation_axis_for_family(fam),
+        "pair_expected_rates": [round(ca, 3), round(cb, 3)],
+        "pair_names": pair_evidence.get("pair_names"),
+        "expected_match_rate": None,
+        "p_model": p_mod,
+        "p_low": p_lo,
+        "p_high": p_hi,
+        "break_even_prob": round(1.0 / float(odd), 4),
+        "fair_odd": round(1.0 / p_mod, 3),
+        "ev_model": round(p_mod * float(odd) - 1.0, 4),
+        "ev_conservative_low": round(p_lo * float(odd) - 1.0, 4),
+        "recent_windows": {},
+        "tactical_warnings": ["DUELO_JUGADORES_SIN_CORRELACION_NI_DUELO_DIRECTO"],
+        "projected_stake_if_starter_pct": 0.0,
+        "blocking_reasons": ["DUELO_JUGADORES_SOLO_NUMERO_SIN_STAKE"],
+    }
+
+
 def evaluate_player_prop_quant(
     player_evidence: dict[str, Any] | None,
     *,
@@ -294,6 +371,8 @@ def evaluate_player_prop_quant(
     la liga (`hour_batch_players.opponent_factor`; 1.0 = sin ajuste).
     """
     fam = str(market_family or "").upper()
+    if player_evidence and player_evidence.get("pair"):
+        return evaluate_player_pair_quant(player_evidence, odd=odd, market_family=fam)
     if not player_evidence or odd is None or odd <= 1.0:
         return {
             "status": "SIN_EVIDENCIA_SUFICIENTE_JUGADOR",
@@ -326,10 +405,14 @@ def evaluate_player_prop_quant(
 
     positions = [str(g.get("position") or "").strip().upper()[:1] for g in usable if g.get("position")]
     dom_pos = max(set(positions), key=positions.count) if positions else "DEFAULT"
-    prior_per90, shrink_minutes = _player_prior_and_shrink(fam, dom_pos)
+    # Goleador en la 1.ª parte (Yo Sports, 2026-12-09): la tasa del goleador × la fracción de goles de
+    # la 1.ª parte (0,45, la misma que usa `h2_goal_lambdas` sin dato de liga).
+    base_fam = _PLAYER_BASE_FAMILY.get(fam, fam)
+    period_share = _PLAYER_PERIOD_SHARE.get(fam, 1.0)
+    prior_per90, shrink_minutes = _player_prior_and_shrink(base_fam, dom_pos)
     if opponent_factor is None:
         opponent_factor = player_evidence.get("opponent_factor")
-    opp = max(0.5, min(1.6, float(opponent_factor or 1.0))) * _player_rate_scale(fam)
+    opp = max(0.5, min(1.6, float(opponent_factor or 1.0))) * _player_rate_scale(base_fam) * period_share
 
     raw_per90 = (total_events / total_mins) * 90.0
     shrunk_per90 = (
@@ -379,7 +462,7 @@ def evaluate_player_prop_quant(
             w_ev = float(sum(float(g.get("value") or 0) for g in w_games))
             w_hits = sum(1 for g in w_games if float(g.get("value") or 0) >= threshold)
             w_per90 = (w_ev / w_mins) * 90.0 if w_mins > 0 else 0.0
-            w_exp = w_per90 * (expected_mins / 90.0)
+            w_exp = w_per90 * (expected_mins / 90.0) * period_share
             recent_windows[f"last_{w_size}"] = {
                 "n": w_size,
                 "hits": w_hits,
@@ -455,6 +538,8 @@ def evaluate_player_prop_quant(
             "raw_rate_per90": round(raw_per90, 3),
             "shrunk_rate_per90": round(shrunk_per90, 3),
             "expected_match_rate": round(expected_rate, 3),
+            "expected_rate_low": round(rate_lo, 4),
+            "expected_rate_high": round(rate_hi, 4),
             "opponent_factor": round(opp, 3),
             "p_model": p_mod,
             "p_low": p_lo,

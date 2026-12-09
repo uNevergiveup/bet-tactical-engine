@@ -10,7 +10,7 @@ Familias y literales Bwin (normalizados):
 
 | Familia | Encabezado | Selecciones |
 |---|---|---|
-| GOALS_WINDOW | Total de goles entre el 00:00 y el 15:00 / 15:01 y 30:00 / 30:01 y el descanso | Más/Menos de N,5 |
+| GOALS_WINDOW | Total de goles entre el 00:00 y el 15:00 / 15:01 y 30:00 / 30:01 y el descanso (y 00:00–05:00, Yo Sports) | Más/Menos de N,5 |
 | GOALS_WINDOW_TEAM | <Equipo> - Total de goles entre el ... | Más/Menos de N,5 |
 | WINDOW_MOST_GOALS | Equipo que marca más goles entre el min. ... / Más goles - Entre el ... | equipo / X / Mismo número de goles |
 | RESULT_AT_MINUTE | Resultado al min. 15:00 / 30:00 / 60:00 / 75:00 | equipo / X |
@@ -91,6 +91,9 @@ def _window(m_start: str, s_start: str, m_end: str | None) -> str | None:
     if m_end is None:
         return f"{start}_ht" if start < 45 else None
     end = int(m_end)
+    # 2026-12-09: también 00:00–05:00 (Yo Sports); dentro del tramo de 15' el ritmo se reparte uniforme.
+    if start == 0 and end == 5:
+        return "0_5"
     return f"{start}_{end}" if end > start and end % 15 == 0 and start % 15 == 0 else None
 
 

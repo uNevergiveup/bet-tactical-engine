@@ -167,8 +167,9 @@ def _appearances(records, match, cutoff):
             if (row.get("status") != "FT" or fid == match["fixture_id"] or kickoff is None or kickoff >= cutoff
                     or (acquired and not acquisition_before(acquired, cutoff))
                     or row.get("team_id") != team_id or not row.get("opponent_id")
-                    or (row.get("league_id"), row.get("season")) != (match["league_id"], match["season"])):
+                    or row.get("season") != match["season"] or _is_friendly(row)):
                 continue
+            same_comp = row.get("league_id") == match["league_id"]
             for stamp, raw, source in records.get(fid, []):
                 teams = raw.get("teams") or {}
                 league = raw.get("league") or {}
@@ -203,6 +204,8 @@ def _appearances(records, match, cutoff):
                         "name": info["name"], "fixture_id": fid, "kickoff_utc": kickoff.isoformat(),
                         "venue": "home" if home else "away", "minutes": minutes, "position": games.get("position"),
                         "role": role, **fx_ctx, "stats": stats[0],
+                        "league_id": row.get("league_id"), "league_name": row.get("league_name"),
+                        "same_competition": same_comp,
                     }
                     if pid in grid_by_pid:
                         entry_row["grid"] = grid_by_pid[pid]
@@ -210,6 +213,84 @@ def _appearances(records, match, cutoff):
                     sources[source["sha256"]] = source
                 break
     return players, sources, coaches
+
+
+# 2026-12-09 (decisión del usuario): la muestra del jugador ya no se limita a la competición del
+# partido. Un jugador no cambia de juego entre torneos; lo que cambia es el rival y el bloque que tiene
+# delante (eso lo recoge `opponent_factor` y el analista). En la jornada 6 de Champions nadie llegaba a
+# los 6 partidos que exige `MUESTRA_CORTA_PROP` y el 100 % de los props quedaba bloqueado. Regla: si la
+# misma competición ya da SAME_COMPETITION_MIN_MATCHES partidos válidos se usa solo ella (las ligas se
+# comportan como antes y como en la calibración fuera de muestra); si no, se usan todos los partidos
+# oficiales de la temporada (liga, copa y continental; nunca amistosos), cada uno etiquetado con su
+# competición.
+SAME_COMPETITION_MIN_MATCHES = 6
+SCOPE_SAME = "MISMA_COMPETICION"
+SCOPE_SEASON = "TEMPORADA_OFICIAL"
+
+
+def _is_friendly(row):
+    from bet_engine.context.observation_store import _CLUB_FRIENDLY_LEAGUE_IDS, _FRIENDLY_NAME_RE
+
+    return (row.get("league_id") in _CLUB_FRIENDLY_LEAGUE_IDS
+            or bool(_FRIENDLY_NAME_RE.search(str(row.get("league_name") or "").lower())))
+
+
+def choose_sample_scope(sample):
+    """(muestra, alcance): solo la misma competición si llega al mínimo; si no, la temporada oficial."""
+    same = [game for game in sample if game.get("same_competition", True)]
+    if len(same) >= SAME_COMPETITION_MIN_MATCHES or len(same) == len(sample):
+        return same, SCOPE_SAME
+    return sample, SCOPE_SEASON
+
+
+# Casado de nombres (2026-12-09). Yo Sports/Kambi usa nombres largos ("Antony Matheus dos Santos",
+# "Abde Ezzalzouli") y API-Football cortos ("Antony", "A. Ezzalzouli"). Tres niveles, siempre con
+# respuesta única entre los dos clubes: nombre exacto; apellidos + iniciales; último apellido.
+NAME_EXACT = "UNIQUE_NORMALIZED_NAME_IN_BOTH_CLUBS_HISTORICAL_SAMPLE"
+NAME_TOKENS = "UNIQUE_SURNAME_AND_INITIALS_MATCH"
+NAME_LAST = "UNIQUE_LAST_NAME_MATCH"
+
+
+def _tokens(name):
+    return [tok for tok in _norm_name(name).replace("-", " ").split() if tok]
+
+
+def _token_match(offered, history):
+    """Todos los apellidos de la forma corta están en la larga y cada inicial casa con algún nombre."""
+    off = _tokens(offered)
+    hist = _tokens(history)
+    if not off or not hist:
+        return False
+    words = [tok for tok in hist if not tok.endswith(".") and len(tok) > 1]
+    initials = [tok.rstrip(".") for tok in hist if tok.endswith(".") or len(tok) == 1]
+    if not words or any(word not in off for word in words):
+        return False
+    rest = [tok for tok in off if tok not in words]
+    return all(any(tok.startswith(ini) for tok in rest) for ini in initials)
+
+
+def resolve_player(offered, names):
+    """(claves, base) del jugador ofrecido en el historial `names` (nombre normalizado -> claves)."""
+    exact = names.get(_norm_name(offered)) or set()
+    if exact:
+        return exact, NAME_EXACT
+    hits = set()
+    for hist_name, keys in names.items():
+        if _token_match(offered, hist_name) or _token_match(hist_name, offered):
+            hits |= keys
+    if hits:
+        return hits, NAME_TOKENS
+    off = _tokens(offered)
+    if len(off) >= 2:
+        last = off[-1]
+        hits = set()
+        for hist_name, keys in names.items():
+            hist = _tokens(hist_name)
+            if hist and hist[-1] == last and len(last) > 3:
+                hits |= keys
+        if hits:
+            return hits, NAME_LAST
+    return set(), None
 
 
 def stat_value(stats, block, key):
@@ -242,62 +323,93 @@ def _threshold(entry):
     return int(line) if line.isdecimal() and int(line) > 0 and entry.get("direction") == f"{line}+" else None
 
 
+# Yo Sports (2026-12-09): familias que se modelan con la estadística de otra (goleador en la 1.ª
+# parte = goles; duelos = a puerta o goles de cada jugador). Priors, escala y rival de la base.
+BASE_FAMILY = {"PLAYER_SCORER_H1": "PLAYER_SCORER", "PLAYER_H2H_ON_TARGET": "PLAYER_ON_TARGET",
+               "PLAYER_H2H_GOALS": "PLAYER_SCORER", "PLAYER_EITHER_SCORES": "PLAYER_SCORER"}
+PAIR_FAMILIES = frozenset({"PLAYER_H2H_ON_TARGET", "PLAYER_H2H_GOALS", "PLAYER_EITHER_SCORES"})
+
+
 def link_player_props(entries, history, match, cutoff):
     props = [entry for entry in entries if entry["target_scope"] == "PLAYER"]
     if not props:
         return {}, {"priced_player_options": 0, "by_family": {}}, []
     players, sources, coaches = _appearances(history, match, cutoff)
-    names = defaultdict(set)
+    names = defaultdict(set)  # nombre normalizado -> {(lado, id)}
     for key, games in players.items():
         for game in games.values():
             names[_norm_name(game["name"])].add(key)
 
+    def evidence_for(offered, family, threshold):
+        """(estado, evidencia o None) de un jugador para la estadística de `family`."""
+        matches, identity_basis = resolve_player(offered, names)
+        base = BASE_FAMILY.get(family, family)
+        if base not in METRICS or threshold is None:
+            return "STATISTIC_OR_THRESHOLD_NOT_IMPLEMENTED", None
+        if not players:
+            return "NO_LINKED_PLAYER_HISTORY", None
+        if len(matches) != 1:
+            return ("AMBIGUOUS_PLAYER_NAME" if matches else "PLAYER_ID_NOT_RESOLVED_FROM_HISTORY"), None
+        side, pid = next(iter(matches))
+        games = players[side, pid]
+        metric, fields = METRICS[base]
+        sample = []
+        for game in sorted(games.values(), key=lambda item: item["kickoff_utc"], reverse=True):
+            values = [stat_value(game["stats"], block, key) for block, key in fields]
+            if all(value is not None for value in values):
+                row_out = {k: v for k, v in game.items() if k not in {"name", "stats"}}
+                micro = _extract_player_micro(game["stats"], metric)
+                if micro:
+                    row_out["micro"] = micro
+                row_out["value"] = sum(values)
+                sample.append(row_out)
+        sample, sample_scope = choose_sample_scope(sample)
+        minutes = sum(game["minutes"] for game in sample)
+        if len(sample) < MIN_PLAYER_SAMPLE_MATCHES or minutes < MIN_PLAYER_SAMPLE_MINUTES:
+            return "INSUFFICIENT_OBSERVED_SAMPLE", None
+        status = "DESCRIPTIVE_XI_PENDING"
+        ev_doc = {
+            "status": status, "player_id": pid, "side": side,
+            "identity_basis": identity_basis,
+            "sample_competition_id": match["league_id"], "sample_season": match["season"],
+            "sample_scope": sample_scope,
+            "sample_competitions": dict(Counter(str(game.get("league_name") or game.get("league_id"))
+                                                for game in sample)),
+            "metric": metric, "threshold_at_least": threshold, "n_valid": len(sample),
+            "n_missing_metric_in_observed_appearances": sum(
+                1 for game in games.values()
+                if sample_scope == SCOPE_SEASON or game.get("same_competition", True)) - len(sample), "valid_minutes": minutes,
+            "hits": sum(game["value"] >= threshold for game in sample), "sample": sample,
+        }
+        if side in coaches:
+            ev_doc["recent_coach_in_sample"] = coaches[side]
+        from bet_engine.markets.staking_and_policy import player_props_params
+
+        ev_doc["opponent_factor"] = round(
+            opponent_factor(match, side, base, cutoff, player_props_params().get("opponent")), 4)
+        return status, ev_doc
+
     linked, coverage = {}, defaultdict(Counter)
     for entry in props:
         family = entry["market_family"]
-        status = "DESCRIPTIVE_XI_PENDING"
-        threshold = _threshold(entry)
-        matches = names[_norm_name(entry.get("target_entity"))]
         if entry["temporal_scope"] != "FT":
             status = "PERIOD_NOT_SUPPORTED"
-        elif family not in METRICS or threshold is None:
-            status = "STATISTIC_OR_THRESHOLD_NOT_IMPLEMENTED"
-        elif not players:
-            status = "NO_LINKED_PLAYER_HISTORY"
-        elif len(matches) != 1:
-            status = "AMBIGUOUS_PLAYER_NAME" if matches else "PLAYER_ID_NOT_RESOLVED_FROM_HISTORY"
+        elif family in PAIR_FAMILIES:
+            pair = [p.strip() for p in str(entry.get("target_entity") or "").split("||")]
+            docs = [evidence_for(name, family, 1) for name in pair] if len(pair) == 2 else []
+            bad = next((st for st, doc in docs if doc is None), None) if docs else "PAIR_NOT_PARSED"
+            status = bad or "DESCRIPTIVE_XI_PENDING"
+            if not bad:
+                (_, ev_a), (_, ev_b) = docs
+                pick = str(entry.get("direction") or "")
+                # La evidencia de primer nivel es la del jugador elegido (o la del primero en empate /
+                # "cualquiera"), para el contexto de XI; las dos van en `pair`.
+                lead = ev_b if pick == "b" else ev_a
+                linked[entry["selection_id"]] = {**lead, "pair": [ev_a, ev_b], "pair_names": pair,
+                                                 "pair_pick": pick, "pair_family": family}
         else:
-            side, pid = next(iter(matches))
-            games = players[side, pid]
-            metric, fields = METRICS[family]
-            sample = []
-            for game in sorted(games.values(), key=lambda item: item["kickoff_utc"], reverse=True):
-                values = [stat_value(game["stats"], block, key) for block, key in fields]
-                if all(value is not None for value in values):
-                    row_out = {k: v for k, v in game.items() if k not in {"name", "stats"}}
-                    micro = _extract_player_micro(game["stats"], metric)
-                    if micro:
-                        row_out["micro"] = micro
-                    row_out["value"] = sum(values)
-                    sample.append(row_out)
-            minutes = sum(game["minutes"] for game in sample)
-            if len(sample) < MIN_PLAYER_SAMPLE_MATCHES or minutes < MIN_PLAYER_SAMPLE_MINUTES:
-                status = "INSUFFICIENT_OBSERVED_SAMPLE"
-            else:
-                ev_doc = {
-                    "status": status, "player_id": pid, "side": side,
-                    "identity_basis": "UNIQUE_NORMALIZED_NAME_IN_BOTH_CLUBS_HISTORICAL_SAMPLE",
-                    "sample_competition_id": match["league_id"], "sample_season": match["season"],
-                    "metric": metric, "threshold_at_least": threshold, "n_valid": len(sample),
-                    "n_missing_metric_in_observed_appearances": len(games) - len(sample), "valid_minutes": minutes,
-                    "hits": sum(game["value"] >= threshold for game in sample), "sample": sample,
-                }
-                if side in coaches:
-                    ev_doc["recent_coach_in_sample"] = coaches[side]
-                from bet_engine.markets.staking_and_policy import player_props_params
-
-                ev_doc["opponent_factor"] = round(
-                    opponent_factor(match, side, family, cutoff, player_props_params().get("opponent")), 4)
+            status, ev_doc = evidence_for(entry.get("target_entity"), family, _threshold(entry))
+            if ev_doc is not None:
                 linked[entry["selection_id"]] = ev_doc
         coverage[family][status] += 1
     return linked, {"priced_player_options": len(props), "by_family": coverage}, list(sources.values())
