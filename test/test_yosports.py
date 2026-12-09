@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import scraper_yosports as sy
+import yosports_bwin_dialect as dialect
 import yosports_discovery as yd
 import yosports_kambi as yk
 
@@ -38,16 +39,19 @@ BETOFFER = {
                       {"id": 13, "label": "Real Madrid", "odds": 2950, "status": "OPEN", "type": "OT_TWO"}]},
         {"id": 2, "eventId": 1028943172, "criterion": {"label": "Total de goles", "englishLabel": "Total Goals"},
          "betOfferType": {"englishName": "Over/Under"},
-         "outcomes": [{"id": 21, "label": "Más de", "line": 3500, "odds": 2350, "status": "OPEN"},
-                      {"id": 22, "label": "Menos de", "line": 3500, "odds": 1600, "status": "OPEN"}]},
+         "outcomes": [{"id": 21, "label": "Más de", "englishLabel": "Over", "line": 3500, "odds": 2350, "status": "OPEN",
+                       "type": "OT_OVER"},
+                      {"id": 22, "label": "Menos de", "englishLabel": "Under", "line": 3500, "odds": 1600,
+                       "status": "OPEN", "type": "OT_UNDER"}]},
         {"id": 3, "eventId": 1028943172, "criterion": {"label": "Hándicap", "englishLabel": "Handicap"},
          "betOfferType": {"englishName": "Handicap"},
-         "outcomes": [{"id": 31, "label": "Arsenal", "line": -1500, "odds": 3900, "status": "OPEN"},
-                      {"id": 32, "label": "Real Madrid", "line": 1500, "odds": 1210, "status": "OPEN"}]},
-        {"id": 4, "eventId": 1028943172, "criterion": {"label": "Tiros a puerta del jugador"},
+         "outcomes": [{"id": 31, "label": "Arsenal", "line": -1500, "odds": 3900, "status": "OPEN", "type": "OT_ONE"},
+                      {"id": 32, "label": "Real Madrid", "line": 1500, "odds": 1210, "status": "OPEN", "type": "OT_TWO"}]},
+        {"id": 4, "eventId": 1028943172, "criterion": {"label": "Tiros a puerta del jugador",
+                                                        "englishLabel": "Player's shots on target (Settled using Opta data)"},
          "betOfferType": {"englishName": "Player Occurrence Line"},
          "outcomes": [{"id": 41, "label": "Más de", "participant": "Bukayo Saka", "line": 1500, "odds": 2100,
-                       "status": "OPEN"},
+                       "status": "OPEN", "type": "OT_OVER"},
                       {"id": 42, "label": "Menos de", "participant": "Bukayo Saka", "line": 1500, "odds": 1650,
                        "status": "SUSPENDED"}]},
         {"id": 5, "eventId": 1028943172, "suspended": True, "criterion": {"label": "Córners"}, "outcomes": []},
@@ -127,6 +131,59 @@ class DiscoveryTests(unittest.TestCase):
                            yd.match_catalog(fixture(home="Getafe", away="Osasuna"), self.catalog))
         self.assertEqual(row["status"], "NOT_FOUND_IN_SCANNED_PAGES")
 
+    @staticmethod
+    def _entry(eid, home, away, start_utc, path, competition, country=""):
+        return {"event_id": eid, "event_url": yk.event_url(eid), "name": f"{home} - {away}",
+                "english_name": f"{home} - {away}", "home": home, "away": away, "start_utc": start_utc,
+                "start_madrid": start_utc, "state": "NOT_STARTED", "competition": competition,
+                "competition_english": competition, "country": country, "path_term_keys": path,
+                "text": f"{home} - {away} | {' / '.join(path)}"}
+
+    def test_country_corroborates_renamed_league(self):
+        # Kambi "Liga Dimayor" frente a API-Football "Primera A": el país del path corrobora.
+        e = self._entry("1030079412", "Atlético Nacional S.A", "Once Caldas Manizales", "2026-12-10T00:30:00+00:00",
+                        ["football", "colombia", "liga_betplay_dimayor"], "Liga Dimayor", "Colombia")
+        f = fixture(home="Atletico Nacional", away="Once Caldas", league="Primera A", country="Colombia",
+                    kickoff_madrid="2026-12-10T01:30:00+01:00")
+        row = yd.summarize(f, yd.match_catalog(f, [e]))
+        self.assertEqual(row["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+        # otro país en el path no corrobora
+        e2 = {**e, "path_term_keys": ["football", "peru", "liga_1"]}
+        self.assertEqual(yd.summarize(f, yd.match_catalog(f, [e2]))["status"], "EVENT_REQUIRES_REVIEW")
+
+    def test_international_needs_exact_time(self):
+        e = self._entry("1030062027", "Perú", "Panamá", "2026-12-09T23:00:00+00:00",
+                        ["football", "international_friendly_matches"], "Amistosos Internacionales")
+        f = fixture(home="Peru", away="Panama", league="Friendlies", country="World",
+                    kickoff_madrid="2026-12-10T00:00:00+01:00")
+        self.assertEqual(yd.summarize(f, yd.match_catalog(f, [e]))["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+        late = fixture(home="Peru", away="Panama", league="Friendlies", country="World",
+                       kickoff_madrid="2026-12-10T00:10:00+01:00")
+        self.assertEqual(yd.summarize(late, yd.match_catalog(late, [e]))["status"], "EVENT_REQUIRES_REVIEW")
+
+    def test_women_with_country(self):
+        e = self._entry("1029560813", "Sevilla (F)", "Granada CF (F)", "2026-12-09T19:00:00+00:00",
+                        ["football", "spain", "liga_f"], "Liga F", "España")
+        f = fixture(home="Sevilla W", away="Granada", league="Primera División Femenina", country="Spain",
+                    gender="F", kickoff_madrid="2026-12-09T20:00:00+01:00")
+        self.assertEqual(yd.summarize(f, yd.match_catalog(f, [e]))["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+
+    def test_manual_link(self):
+        e = self._entry("1030108380", "Azam FC", "Mashujaa FC", "2026-12-09T16:00:00+00:00",
+                        ["football", "tanzania", "premier_league"], "Premier League", "Tanzania")
+        f = fixture(fixture_id=7, home="Azam", away="Mashujaa", league="Ligi kuu Bara", country="Tanzania",
+                    kickoff_madrid="2026-12-09T17:00:00+01:00")
+        row = yd.verify_manual_link(f, e)
+        self.assertEqual(row["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+        self.assertEqual(row["identity_status"], "MANUAL_LINK_VERIFIED_ONLINE")
+        self.assertEqual(row["yosports_event_id"], "1030108380")
+        wrong = yd.verify_manual_link(fixture(fixture_id=7, home="Simba", away="Yanga", country="Tanzania",
+                                              kickoff_madrid="2026-12-09T17:00:00+01:00"), e)
+        self.assertEqual(wrong["status"], "MANUAL_LINK_REJECTED")
+        later = yd.verify_manual_link({**f, "kickoff_madrid": "2026-12-11T17:00:00+01:00"}, e)
+        self.assertEqual(later["status"], "MANUAL_LINK_REJECTED")
+        self.assertIsNone(later["yosports_event_id"])
+
     def test_country_term_key(self):
         self.assertEqual(yd.country_term_key("England"), "england")
         self.assertEqual(yd.country_term_key("Saudi Arabia"), "saudi_arabia")
@@ -150,17 +207,177 @@ class ScraperOutputTests(unittest.TestCase):
                 inputs, diag, _ = sy.rutas_salida_evento("1028943172")
             self.assertEqual(inputs, (Path(td) / "yosports/matches/1028943172/inputs").resolve())
             rows, metrics = yk.odds_rows(BETOFFER, "1028943172")
-            txt, jpath, n = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
+            txt, jpath, n, _ = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
                                        yk.event_url(1028943172), SEEN, metrics, inputs, "cuotas_yosports_1028943172")
             text = txt.read_text(encoding="utf-8")
             self.assertIn("YOSPORTS - CUOTAS", text)
             self.assertIn("Partido: Arsenal vs Real Madrid", text)
-            self.assertIn("MERCADO: Total de goles\nMás de 3.5 : 2.35", text)
+            self.assertIn("MERCADO: Total de goles | Tiempo reglamentario\nMás de 3,5 : 2.35", text)
+            self.assertIn("MERCADO: Resultado del partido | Tiempo reglamentario\nArsenal : 2.25\nX : 3.75", text)
             self.assertEqual(n, 4)
             data = json.loads(jpath.read_text(encoding="utf-8"))
             self.assertEqual(data["start_utc"], "2026-12-09T20:00:00+00:00")
             self.assertEqual(data["competition"], "Champions League")
             self.assertEqual(len(data["rows"]), 8)
+            self.assertEqual(data["metrics"]["dialecto_bwin"]["translated"], 8)
+
+
+class DialectTests(unittest.TestCase):
+    def tr(self, **row):
+        base = {"mercado": "M", "seleccion": "S", "linea": None, "participante": "", "seleccion_en": ""}
+        return dialect.translate_row({**base, **row}, "Arsenal", "Real Madrid")
+
+    def test_result_and_totals(self):
+        self.assertEqual(self.tr(mercado_en="Full Time", outcome_type="OT_CROSS"),
+                         ("Resultado del partido | Tiempo reglamentario", "X"))
+        self.assertEqual(self.tr(mercado_en="Total Goals - 1st Half", outcome_type="OT_UNDER", linea=1.5),
+                         ("Total de goles | 1ª parte", "Menos de 1,5"))
+        self.assertEqual(self.tr(mercado_en="Total Corners by Real Madrid", outcome_type="OT_OVER", linea=4.5),
+                         ("Real Madrid - Total de córners | Tiempo reglamentario", "Más de 4,5"))
+        self.assertEqual(self.tr(mercado_en="Double Chance", outcome_type="OT_CROSS_OR_TWO"),
+                         ("Doble oportunidad | Tiempo reglamentario", "X o Real Madrid"))
+
+    def test_handicaps(self):
+        self.assertEqual(self.tr(mercado_en="3-Way Handicap", outcome_type="OT_CROSS", linea=-1.0),
+                         ("Hándicap 1X2 (-1) - Tiempo reglamentario", "Hándicap empate - Arsenal (-1)"))
+        self.assertEqual(self.tr(mercado_en="3-Way Handicap", outcome_type="OT_TWO", linea=-1.0),
+                         ("Hándicap 1X2 (-1) - Tiempo reglamentario", "Real Madrid 1"))
+        self.assertEqual(self.tr(mercado_en="Handicap", outcome_type="OT_TWO", linea=1.5),
+                         ("Hándicap 1-2 (-1,5)", "Real Madrid (1,5)"))
+        self.assertIsNone(self.tr(mercado_en="Handicap", outcome_type="OT_ONE", linea=-1.25))
+
+    def test_players_and_counts(self):
+        self.assertEqual(self.tr(mercado_en="To Score", outcome_type="OT_YES", participante="Saka", linea=1.0),
+                         ("Goleadores | Un solo gol (Cualquier momento)", "Saka"))
+        self.assertEqual(self.tr(mercado_en="Player's shots on target (Settled using Opta data)",
+                                 outcome_type="OT_OVER", participante="Saka", linea=1.5),
+                         ("Jugador - Total de tiros a portería (2+)", "Saka"))
+        self.assertIsNone(self.tr(mercado_en="Player's shots on target (Settled using Opta data)",
+                                  outcome_type="OT_UNDER", participante="Saka", linea=1.5))
+        self.assertEqual(self.tr(mercado_en="Total Shots on Target (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=8.5),
+                         ("Tiros a portería del partido", "Más de 8,5"))
+
+    def test_counts_both_sides_fouls_saves_cards(self):
+        # Conteos de Opta: los dos lados del Más/Menos, para quitar el margen del propio mercado.
+        self.assertEqual(self.tr(mercado_en="Total Shots by Arsenal (Settled using Opta data)",
+                                 outcome_type="OT_UNDER", linea=14.5), ("Arsenal: Tiros", "Menos de 14,5"))
+        self.assertEqual(self.tr(mercado_en="Total Shots (Settled using Opta data)", outcome_type="OT_UNDER",
+                                 linea=27.5), ("Tiros del partido", "Menos de 27,5"))
+        self.assertEqual(self.tr(mercado_en="Total Shots on Target by Real Madrid (Settled using Opta data)",
+                                 outcome_type="OT_UNDER", linea=4.5),
+                         ("Real Madrid: Tiros a portería", "Menos de 4,5"))
+        self.assertEqual(self.tr(mercado_en="Total Fouls conceded by Arsenal (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=10.5), ("Arsenal: Faltas", "Más de 10,5"))
+        self.assertEqual(self.tr(mercado_en="Total Fouls conceded (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=22.5), ("Faltas del partido", "Más de 22,5"))
+        self.assertEqual(self.tr(mercado_en="Total Offsides (Settled using Opta data)", outcome_type="OT_OVER",
+                                 linea=3.5), ("Fueras de juego del partido", "Más de 3,5"))
+        self.assertEqual(self.tr(mercado_en="Goalkeeper Saves - Arsenal (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=2.5), ("Arsenal: Paradas del portero", "3+ paradas"))
+        self.assertEqual(self.tr(mercado_en="Goalkeeper Saves (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=5.5), ("Paradas del portero del partido", "6+ paradas"))
+        self.assertEqual(self.tr(mercado_en="Player's fouls conceded (Settled using Opta data)",
+                                 outcome_type="OT_OVER", participante="Rice", linea=1.5),
+                         ("Jugador - Total de faltas (2+)", "Rice"))
+        self.assertEqual(self.tr(mercado_en="To Get a Card", outcome_type="OT_YES", participante="Rice", linea=1.0),
+                         ("Recibe una tarjeta", "Rice"))
+        self.assertIsNone(self.tr(mercado_en="To Get a Red Card", outcome_type="OT_YES", participante="Rice"))
+
+    def test_native_suffix_for_excluded_markets(self):
+        rows, stats = dialect.to_bwin_dialect([{"mercado": "Penaltis concedidos", "mercado_en": "Total Penalties Awarded",
+                                                "seleccion": "Más de 0.5", "outcome_type": "OT_OVER",
+                                                "linea": 0.5, "cuota": "3.10"}], "Arsenal", "Real Madrid")
+        self.assertEqual((rows[0]["mercado"], rows[0]["seleccion"]), ("Penaltis concedidos (YoSports)", "Más de 0,5"))
+        self.assertEqual(stats, {"translated": 0, "native": 1, "duplicates": 0})
+
+    def test_cards_handicaps_asian_and_team_markets(self):
+        # 2026-12-09: tarjetas con el conteo de Bwin (roja = 2), hándicaps 1X2 de córners/tarjetas, total asiático.
+        self.assertEqual(self.tr(mercado_en="Total Cards", outcome_type="OT_OVER", linea=4.5),
+                         ("Total de tarjetas | Tiempo reglamentario", "Más de 4,5"))
+        self.assertEqual(self.tr(mercado_en="Total Cards - Arsenal", outcome_type="OT_UNDER", linea=1.5),
+                         ("Arsenal - Total de tarjetas | Tiempo reglamentario", "Menos de 1,5"))
+        self.assertEqual(self.tr(mercado_en="Most Cards - 2nd Half", outcome_type="OT_TWO"),
+                         ("Más tarjetas | 2ª parte", "Real Madrid"))
+        self.assertEqual(self.tr(mercado_en="Corners 3-Way Handicap", outcome_type="OT_TWO", linea=2.0),
+                         ("Hándicap de córners 1X2 (2)", "Real Madrid -2"))
+        self.assertEqual(self.tr(mercado_en="Cards 3-Way Handicap", outcome_type="OT_CROSS", linea=-1.0),
+                         ("Hándicap de tarjetas 1X2 (-1)", "Hándicap empate"))
+        self.assertEqual(self.tr(mercado_en="Asian Total - 1st Half", outcome_type="OT_UNDER", linea=1.25),
+                         ("Total de goles asiático | 1ª parte", "Menos de 1,25"))
+        self.assertEqual(self.tr(mercado_en="Arsenal to Win At Least One Half", outcome_type="OT_NO"),
+                         ("Arsenal gana al menos una parte", "No"))
+        self.assertEqual(self.tr(mercado_en="Most Shots on Target (Settled using Opta data)", outcome_type="OT_CROSS"),
+                         ("Equipo con más tiros a puerta", "X"))
+        self.assertEqual(self.tr(mercado_en="Player To Score - 1st Half", outcome_type="OT_YES", participante="Saka",
+                                 linea=1.0), ("Goleadores | Marca en la 1ª parte", "Saka"))
+        # Excluidos a propósito (frágiles o demasiado específicos).
+        for label in ("To Get a Red Card", "To score from a header", "Player To Score 0:00-14:59"):
+            self.assertIsNone(self.tr(mercado_en=label, outcome_type="OT_YES", participante="Saka", linea=1.0))
+
+    def test_minute_intervals_do_not_become_full_time_team_totals(self):
+        # Antes "Total Goals By Arsenal - 0:00-14:59" salía como total de Arsenal a 90'.
+        self.assertEqual(self.tr(mercado_en="Total Goals By Arsenal - 0:00-14:59", outcome_type="OT_OVER", linea=0.5),
+                         ("Arsenal - Total de goles entre el 00:00 y el 15:00", "Más de 0,5"))
+        self.assertEqual(self.tr(mercado_en="Total Goals - 0:00-4:59", outcome_type="OT_OVER", linea=0.5),
+                         ("Total de goles entre el 00:00 y el 05:00", "Más de 0,5"))
+        self.assertEqual(self.tr(mercado_en="Interval Winner - 0:00-14:59", outcome_type="OT_CROSS"),
+                         ("Equipo que marca más goles entre el min. 00:00 y el 15:00", "X"))
+        self.assertIsNone(self.tr(mercado_en="Total Corners Interval - 0:00-4:59", outcome_type="OT_OVER", linea=0.5))
+
+    def test_head_to_head_titles_are_per_pair(self):
+        def row(mkt, sel, out="OT_UNTYPED", label="To score most goals"):
+            return {"mercado": label, "mercado_en": label, "mkt_id": mkt, "seleccion": sel, "seleccion_en": sel,
+                    "outcome_type": out, "participante": sel, "linea": None, "cuota": "2.0"}
+        rows = [row("1", "Saka"), row("1", "Same amount of goals"), row("1", "Vinicius"),
+                row("2", "Odegaard"), row("2", "Same amount of goals"), row("2", "Bellingham"),
+                {"mercado": "x", "mercado_en": "Either Player To Score", "mkt_id": "3", "seleccion_en": "Saka || Rice",
+                 "outcome_type": "OT_UNTYPED", "linea": None, "cuota": "1.8"}]
+        out, stats = dialect.to_bwin_dialect(rows, "Arsenal", "Real Madrid")
+        self.assertEqual(stats["duplicates"], 0)
+        got = {(r["mercado"], r["seleccion"]) for r in out}
+        self.assertIn(("Duelo de jugadores: Saka vs Vinicius - Más goles", "Mismo número"), got)
+        self.assertIn(("Duelo de jugadores: Odegaard vs Bellingham - Más goles", "Mismo número"), got)
+        self.assertIn(("Cualquiera de los dos marca: Saka / Rice", "Sí"), got)
+
+    def test_engine_catalog_reads_translated_txt(self):
+        from bet_engine.markets.bwin_catalog import extract_bwin_catalog
+        with tempfile.TemporaryDirectory() as td:
+            rows, metrics = yk.odds_rows(BETOFFER, "1028943172")
+            txt, _, _, _ = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
+                                   yk.event_url(1028943172), SEEN, metrics, Path(td), "cuotas_yosports_1028943172")
+            cat = extract_bwin_catalog(txt, home_name="Arsenal", away_name="Real Madrid")
+            fams = cat["counts_by_family"]
+            for fam in ("1X2", "GOALS_FT", "HANDICAP_1_2", "PLAYER_ON_TARGET"):
+                self.assertIn(fam, fams)
+
+    def test_diagnostics_match_txt_with_duplicates(self):
+        # Selecciones que se repiten al traducir (Champions): el diagnóstico declara lo que trae el TXT.
+        import hashlib
+        from bet_engine.markets.bwin_catalog import extract_bwin_catalog
+        with tempfile.TemporaryDirectory() as td:
+            rows, metrics = yk.odds_rows(BETOFFER, "1028943172")
+            rows = rows + [dict(rows[0])]  # duplicado exacto
+            txt, _, _, n = sy.guardar(rows, yk.event_header(BETOFFER, "1028943172"), "1028943172",
+                                      yk.event_url(1028943172), SEEN, metrics, Path(td), "cuotas_yosports_1028943172")
+            self.assertEqual(n, len(rows) - 1)
+            diag = Path(td) / "diag.json"
+            diag.write_text(json.dumps({"event_id": "1028943172", "estado": "correcto", "selecciones": n,
+                                        "snapshot_sha256": hashlib.sha256(txt.read_bytes()).hexdigest()}))
+            cat = extract_bwin_catalog(txt, home_name="Arsenal", away_name="Real Madrid", diagnostics_path=diag)
+            self.assertIn("1X2", cat["counts_by_family"])
+
+    def test_prepare_recaptures_inconsistent_diagnostics(self):
+        import prematch_hour_batch as hb
+        with tempfile.TemporaryDirectory() as td:
+            txt, diag = Path(td) / "a.txt", Path(td) / "d.json"
+            txt.write_text("Mercados: 1 | Selecciones: 969 | Ofertas suspendidas: 0\nMERCADO: x\n", encoding="utf-8")
+            diag.write_text(json.dumps({"selecciones": 977}))
+            snap = {"path": str(txt), "diagnostics_path": str(diag)}
+            self.assertFalse(hb._diagnostics_consistent(snap))
+            diag.write_text(json.dumps({"selecciones": 969}))
+            self.assertTrue(hb._diagnostics_consistent(snap))
+            self.assertTrue(hb._diagnostics_consistent(None))
 
 
 if __name__ == "__main__":

@@ -60,6 +60,9 @@ _FAMILY_BY_PREFIX = (
     ("gd_res_multigoal_", "RESULT_AND_MULTIGOAL"),
     ("gd_multiscore_", "MULTI_EXACT_SCORE"),
     ("gd_h1_res_total_", "H1_RESULT_AND_TOTAL"),
+    # 2026-12-09 (Yo Sports): total asiático (90' y 1.ª parte) y "<Equipo> gana al menos una parte" Sí/No.
+    ("gd_asian_total_", "ASIAN_TOTAL"),
+    ("gd_team_win_half_", "TEAM_WIN_A_HALF"),
 )
 FAMILIES = frozenset(f for _, f in _FAMILY_BY_PREFIX)
 # Familias cuyas selecciones de un mismo encabezado son excluyentes y cubren todos los casos:
@@ -68,6 +71,7 @@ PARTITION_FAMILIES = frozenset({
     "HALF_MOST_GOALS", "GOALS_ODD_EVEN", "EXACT_TOTAL_GOALS", "WINNING_MARGIN", "WIN_BY_EXACTLY",
     "HT_FT", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "TEAM_TO_SCORE", "WIN_TO_NIL", "WIN_TO_NIL_HALF", "CLEAN_SHEET", "RESULT_AND_BTTS",
     "WIN_AND_BTTS", "BTTS_AND_ANY_WIN", "BTTS_AND_TOTAL", "WIN_BOTH_HALVES", "H1_RESULT_AND_TOTAL",
+    "TEAM_WIN_A_HALF",
 })
 MAX_HALF_GOALS = 7  # truncado por equipo y mitad al enumerar 1.ª × 2.ª parte
 
@@ -168,6 +172,14 @@ def _classify_key(header: str, sel: str, side_of: SideOf) -> str | None:  # noqa
     m = re.fullmatch(r"(.+?) gana (?:sin recibir goles|a cero)", base)
     if m and scope in ("h1", "h2") and _yn(sel) and _code(m.group(1), side_of) in ("h", "a"):
         return f"gd_half_win_to_nil_{scope}_{_code(m.group(1), side_of)}_{_yn(sel)}"
+    # 2026-12-09: total asiático (líneas enteras, de cuarto y de medio); clave con la línea × 100.
+    if base == "total de goles asiatico" and scope in ("ft", "h1"):
+        s = re.fullmatch(r"(mas|menos) de (\d+)(?:[.,](\d+))?", sel)
+        if s:
+            q = round(float(f"{s.group(2)}.{s.group(3) or 0}") * 100)
+            if q % 25 == 0:
+                return f"gd_asian_total_{scope}_{'over' if s.group(1) == 'mas' else 'under'}_{q}"
+        return None
     if scope != "ft":
         return None
 
@@ -207,6 +219,9 @@ def _classify_key(header: str, sel: str, side_of: SideOf) -> str | None:  # noqa
             return "gd_win_either_half_none"
         code = _code(sel, side_of)
         return f"gd_win_either_half_{code}" if code in ("h", "a") else None
+    m = re.fullmatch(r"(.+?) gana al menos una parte", base)
+    if m and _yn(sel) and _code(m.group(1), side_of) in ("h", "a"):
+        return f"gd_team_win_half_{_code(m.group(1), side_of)}_{_yn(sel)}"
     if base == "gana al descanso pero no el partido":
         if sel.startswith("ningun"):
             return "gd_ht_lead_not_win_none"
@@ -340,8 +355,11 @@ def needs_halves(key: str) -> bool:
     """True si la regla necesita el marcador al descanso."""
     fam = family_of(key)
     if fam in ("HALF_MOST_GOALS", "HT_FT", "HT_OR_FT", "WIN_BOTH_HALVES", "WIN_EITHER_HALF",
-               "HT_LEAD_NOT_WIN", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "H1_RESULT_AND_TOTAL", "WIN_TO_NIL_HALF"):
+               "HT_LEAD_NOT_WIN", "GOALS_BOTH_HALVES", "GOAL_IN_HALF", "H1_RESULT_AND_TOTAL", "WIN_TO_NIL_HALF",
+               "TEAM_WIN_A_HALF"):
         return True
+    if fam == "ASIAN_TOTAL":
+        return key.split("_")[3] != "ft"
     scope_index = {"GOALS_ODD_EVEN": 4, "EXACT_TOTAL_GOALS": 3, "MULTIGOAL_MATCH": 2}.get(fam)
     if scope_index is not None:
         return key.split("_")[scope_index] != "ft"
@@ -479,7 +497,36 @@ def outcome(key: str, fh: int, fa: int, hh: int | None = None, ha: int | None = 
     if fam == "H1_RESULT_AND_TOTAL":
         code, direction, line = parts[4], parts[5], f"{parts[6]}_{parts[7]}"
         return _res(hh, ha) == code and _ou(hh + ha, direction, line)
+    if fam == "TEAM_WIN_A_HALF":  # gd_team_win_half_{h|a}_{yes|no}
+        hit = parts[4] in (_res(hh, ha), _res(h2h, h2a))
+        return hit == (parts[5] == "yes")
+    if fam == "ASIAN_TOTAL":
+        win, push = asian_returns(key, total if parts[3] == "ft" else hh + ha)
+        if win == 1.0:
+            return True
+        if push == 1.0:
+            return PUSH
+        if win == 0.0 and push == 0.0:
+            return False
+        return NOT_SUPPORTED  # media ganada / media perdida: el ledger es binario
     return NOT_SUPPORTED
+
+
+def asian_returns(key: str, goals: int) -> tuple[float, float]:
+    """(fracción de la apuesta que gana, fracción que se devuelve) de un total asiático.
+
+    Una línea de cuarto (2,25) es media apuesta a 2 y media a 2,5; una entera (3) devuelve el
+    empate exacto. `gd_asian_total_{ft|h1}_{over|under}_{línea × 100}`."""
+    parts = key.split("_")
+    direction, q = parts[4], int(parts[5])
+    lines = [q / 100] if q % 50 == 0 else [(q - 25) / 100, (q + 25) / 100]
+    win = push = 0.0
+    for line in lines:
+        if goals == line:
+            push += 1 / len(lines)
+        elif (goals > line) == (direction == "over"):
+            win += 1 / len(lines)
+    return win, push
 
 
 # --------------------------------------------------------------------------------------------
@@ -490,6 +537,16 @@ def probability(key: str, ft_grid: list[list[float]], h1_grid: list[list[float]]
                 h2_grid: list[list[float]] | None) -> tuple[float, float] | None:
     """(p_gana, p_devolución) de la clave. None si faltan las grillas que necesita."""
     p_win = p_push = 0.0
+    if family_of(key) == "ASIAN_TOTAL":
+        grid = ft_grid if key.split("_")[3] == "ft" else h1_grid
+        if not grid:
+            return None
+        for i, row in enumerate(grid):
+            for j, p in enumerate(row):
+                w, pu = asian_returns(key, i + j)
+                p_win += p * w
+                p_push += p * pu
+        return p_win, p_push
     if not needs_halves(key):
         if not ft_grid:
             return None
@@ -555,6 +612,8 @@ def _group_id(key: str) -> str | None:
         return f"{fam}:{p[5]}:{p[6]}"
     if fam in ("CLEAN_SHEET", "WIN_AND_BTTS"):
         return f"{fam}:{p[3]}"
+    if fam == "TEAM_WIN_A_HALF":
+        return f"{fam}:{p[4]}"
     return fam
 
 
@@ -576,4 +635,13 @@ def partition_groups(keys) -> list[tuple[str, ...]]:
         gid = _group_id(key) if key.startswith("gd_") else None
         if gid:
             groups.setdefault(gid, []).append(key)
-    return [tuple(sorted(g)) for g in groups.values() if len(g) >= 2 and _is_partition(g)]
+    out = [tuple(sorted(g)) for g in groups.values() if len(g) >= 2 and _is_partition(g)]
+    # Total asiático: Más/Menos de la misma línea y periodo. No es partición estricta (la línea entera
+    # devuelve), pero las dos patas son simétricas y el margen se reparte igual.
+    asian: dict[str, list[str]] = {}
+    for key in keys:
+        if family_of(key) == "ASIAN_TOTAL":
+            p = key.split("_")
+            asian.setdefault(f"{p[3]}:{p[5]}", []).append(key)
+    out += [tuple(sorted(g)) for g in asian.values() if len(g) == 2]
+    return out

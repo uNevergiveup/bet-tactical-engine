@@ -15,6 +15,7 @@ Ejecutar: .venv/bin/python -u scraper_yosports.py --url "https://www.yosports.es
           (o --event-id 1028943172). No selecciona cuotas ni toca el cupón.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -22,6 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yosports_bwin_dialect as dialect
 import yosports_kambi as yk
 from config.constants import (HEADLESS, SLOW_MO, MAX_INTENTOS_SCRAPER, ESPERA_ENTRE_INTENTOS_SEGUNDOS,
                               OUTPUT_DIR_SCRAPER)
@@ -46,18 +48,24 @@ def guardar(rows, header, event_id, url, captured_at, metrics, inputs: Path, nom
     home, away = (header or {}).get("homeName", ""), (header or {}).get("awayName", "")
     partido = f"{home} vs {away}" if home and away else (header or {}).get("name", "")
     start = yk.parse_start((header or {}).get("start"))
+    # El TXT va en "dialecto Bwin" para que el motor lo lea igual que una captura de Bwin.
+    bwin_rows, cobertura = dialect.to_bwin_dialect(rows, home, away)
+    metrics = {**metrics, "dialecto_bwin": cobertura}
     grupos: dict[str, list[dict]] = {}
-    for r in rows:
+    for r in bwin_rows:
         grupos.setdefault(r["mercado"], []).append(r)
     lineas = [
         "=" * 60,
         "YOSPORTS - CUOTAS",
+        "Casa: yosports",
         f"Partido: {partido}",
         f"Event ID: {event_id}",
         f"URL: {url}",
         f"Inicio: {start.astimezone(yk.TZ).isoformat() if start else 'NO_DISPONIBLE'}",
         f"Captura: {captured_at}",
-        f"Mercados: {len(grupos)} | Selecciones: {len(rows)} | Ofertas suspendidas: {metrics['suspended_offers']}",
+        f"Mercados: {len(grupos)} | Selecciones: {len(bwin_rows)} | Ofertas suspendidas: {metrics['suspended_offers']}",
+        (f"Formato: dialecto Bwin ({cobertura['translated']} selecciones traducidas; "
+         f"{cobertura['native']} sin equivalente, con sufijo{dialect.NATIVE_SUFFIX})"),
         "",
     ]
     for mercado, items in grupos.items():
@@ -72,12 +80,12 @@ def guardar(rows, header, event_id, url, captured_at, metrics, inputs: Path, nom
                     "event_url": url, "partido": partido, "home": home, "away": away,
                     "start_utc": start.isoformat() if start else None,
                     "competition": " / ".join(p.get("name", "") for p in (header or {}).get("path", [])[1:]),
-                    "captured_at": captured_at, "metrics": metrics, "rows": rows}
+                    "captured_at": captured_at, "metrics": metrics, "rows": bwin_rows}
     jpath = inputs / f"{nombre}.json"
     jtmp = jpath.with_suffix(".json.tmp")
     jtmp.write_text(json.dumps(estructurado, ensure_ascii=False, indent=2), encoding="utf-8")
     jtmp.replace(jpath)
-    return txt, jpath, len(grupos)
+    return txt, jpath, len(grupos), len(bwin_rows)
 
 
 def main(argv=None):
@@ -128,12 +136,16 @@ def main(argv=None):
                 rows, metrics = yk.odds_rows(payload, event_id)
                 if not rows:
                     raise RuntimeError("Extracción fallida (0 cuotas abiertas): " + json.dumps(metrics))
-                txt, jpath, n_mercados = guardar(rows, header, event_id, url, captured_at, metrics, inputs, nombre)
+                txt, jpath, n_mercados, n_selecciones = guardar(rows, header, event_id, url, captured_at, metrics,
+                                                                inputs, nombre)
+                # `selecciones` es lo que declara el TXT (tras quitar duplicados al traducir): el
+                # catálogo del motor lo compara con la cabecera. Las de Yo Sports van aparte.
                 diag.update(estado="correcto", source=response.url.split("?")[0], metrics=metrics,
-                            mercados=n_mercados, selecciones=len(rows), captura=captured_at)
+                            mercados=n_mercados, selecciones=n_selecciones, selecciones_yosports=len(rows),
+                            snapshot_sha256=hashlib.sha256(txt.read_bytes()).hexdigest(), captura=captured_at)
                 (diagnostics / f"{nombre}.json").write_text(json.dumps(diag, ensure_ascii=False, indent=2),
                                                             encoding="utf-8")
-                print(f"\nCORRECTO: {n_mercados} mercados; {len(rows)} selecciones.\nTXT: {txt}\nJSON: {jpath}",
+                print(f"\nCORRECTO: {n_mercados} mercados; {n_selecciones} selecciones.\nTXT: {txt}\nJSON: {jpath}",
                       flush=True)
                 return 0
             except Exception as exc:

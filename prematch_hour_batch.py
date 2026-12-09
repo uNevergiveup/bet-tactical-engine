@@ -161,12 +161,18 @@ def _verified_catalog_prices(entries):
 # Familias con regla comercial documentada pero sin reconciliar API-Football ↔ Opta/Bwin: el motor
 # las valora (números para el analista, PICK_LLM) y la política las deja sin stake del motor.
 MODELABLE_UNVERIFIED_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY",
-                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "SAVES_TEAM"})
+                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "SAVES_TEAM",
+                                           # Yo Sports (2026-12-09): tarjetas por mitad y hándicap, más a puerta, paradas.
+                                           "CARDS_MOST", "CARDS_MOST_H1", "CARDS_MOST_H2", "CARDS_HANDICAP_3W",
+                                           "ON_TARGET_MOST", "SAVES_TOTAL", "OFFSIDES_COLLECTIVE"})
+# Familias de mitad cuya clave ya lleva el periodo (hs_k_most_h1_…): no exigen ámbito FT.
+_HALF_KEYED_UNVERIFIED = frozenset({"CARDS_MOST_H1", "CARDS_MOST_H2"})
 
 
 def _is_modelable_unverified(entry):
     return (entry.get("market_family") in MODELABLE_UNVERIFIED_FAMILIES and entry.get("canonical_key")
-            and entry.get("temporal_scope") == "FT" and entry.get("settlement_status") == "SETTLEMENT_UNVERIFIED")
+            and (entry.get("temporal_scope") == "FT" or entry.get("market_family") in _HALF_KEYED_UNVERIFIED)
+            and entry.get("settlement_status") == "SETTLEMENT_UNVERIFIED")
 
 
 def _modelable_catalog_prices(entries):
@@ -503,6 +509,18 @@ def _unmodeled_options(offers, options):
     return rows
 
 
+def _diagnostics_consistent(snapshot) -> bool:
+    if not snapshot or not snapshot.get("diagnostics_path") or not snapshot.get("path"):
+        return True
+    try:
+        doc = json.loads(Path(snapshot["diagnostics_path"]).read_text(encoding="utf-8"))
+        header = Path(snapshot["path"]).read_text(encoding="utf-8").split("MERCADO:", 1)[0]
+    except (OSError, ValueError):
+        return True
+    declared = re.search(r"\|\s*Selecciones:\s*(\d+)", header)
+    return not declared or doc.get("selecciones") in (None, int(declared[1]))
+
+
 def _prepare_event(steps, args, root, run, output, target, position, player_history):
     now = steps._now_utc()
     if not target["temporal_eligible"] or _lead(steps, target, now) < steps.ANALYSIS_MIN_LEAD_MINUTES:
@@ -513,6 +531,9 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
     snapshot = steps._resolve_odds_snapshot(run, target, now)
     captured = steps._now_utc(snapshot["captured_at_utc"]) if snapshot and snapshot["captured_at_utc"] else None
     expired = captured is None or captured < now - timedelta(minutes=SCREEN_PRICE_AGE)
+    # Una captura cuyo diagnóstico no cuadra con su TXT (YoSports antes del 2026-12-09 contaba las
+    # selecciones antes de quitar duplicados) haría fallar el catálogo: se recaptura en vez de reutilizarla.
+    expired = expired or not _diagnostics_consistent(snapshot)
     todo = _todo_view(steps, snapshot)
     needs_todo = args.refresh_todo and todo.get("status") != "TODO_ACTIVO_EN_DOM"
     can_capture = _lead(steps, target, now) >= CAPTURE_MIN_LEAD

@@ -172,7 +172,10 @@ def build_payload(command: str | None, rc: int, error: str | None, output: str,
     if error is not None or (rc != EXIT_OK and status != NEEDS_MANUAL):
         exit_code = EXIT_ERROR
         status = "ERROR"
-        message = error or f"EXIT_CODE_{rc}"
+        # Sin excepción: el comando terminó con código ≠ 0. Se explica con su último paso en vez
+        # de un EXIT_CODE_n sin contexto.
+        message = error or (f"{reason}: el paso {last['step']} terminó con estado {last['status']} (código {rc})"
+                            if last else f"EXIT_CODE_{rc}: el comando terminó con código {rc} sin dejar resultado")
         reason = _error_reason(message)
     elif status == NEEDS_MANUAL:
         exit_code, message = EXIT_MANUAL, None
@@ -273,11 +276,25 @@ def _day_run_dir(steps, args, now: datetime) -> tuple[Path, Path, datetime, date
     root, default_dir, begin, end = steps._resolve_eval_dir(args, now)
     if args.eval_dir:
         return root, args.eval_dir.expanduser().resolve(), begin, end, not args.eval_dir.exists()
+    import bookmakers
+
+    stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
+    fresh = default_dir.with_name(f"{default_dir.name}_fase1_{stamp}")
     try:
-        return root, steps._first_phase1_run(root, begin.date(), now), begin, end, False
+        first = steps._first_phase1_run(root, begin.date(), now)
     except steps.StepError:
-        stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
-        return root, default_dir.with_name(f"{default_dir.name}_fase1_{stamp}"), begin, end, True
+        return root, fresh, begin, end, True
+    casa = getattr(args, "casa", None)
+    if casa and bookmakers.run_bookmaker(first) != casa:
+        # La primera corrida del día es de la otra casa: esta casa lleva su propia corrida.
+        for other in sorted(first.parent.glob(f"{default_dir.name}_fase1_*")):
+            if other.is_dir() and (other / bookmakers.FILENAME).is_file() and bookmakers.run_bookmaker(other) == casa:
+                return root, other, begin, end, False
+        if (first / "fixtures.json").is_file():  # mismos partidos de API-Football: no repetir discover
+            fresh.mkdir(parents=True, exist_ok=True)
+            (fresh / "fixtures.json").write_bytes((first / "fixtures.json").read_bytes())
+        return root, fresh, begin, end, True
+    return root, first, begin, end, False
 
 
 def cmd_day_run(args: argparse.Namespace, steps) -> int:
@@ -293,7 +310,12 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
             "started_at_utc": now.isoformat(), "window_date_madrid": args.date, "created_by": "day-run",
             "window": {"start_madrid": begin.isoformat(), "end_madrid": end.isoformat()},
         })
-    print(f"[day-run] corrida: {run}" + (" (nueva)" if created else " (reutilizada)"), flush=True)
+    import bookmakers
+
+    casa = bookmakers.bind_run_bookmaker(run, getattr(args, "casa", None))
+    casa_nombre = bookmakers.NOMBRES[casa]
+    print(f"[day-run] corrida: {run}" + (" (nueva)" if created else " (reutilizada)") + f" · casa: {casa_nombre}",
+          flush=True)
 
     common = ["--root", str(root), "--eval-dir", str(run), "--date", args.date,
               "--start", begin.strftime("%H:%M"), "--end", end.strftime("%H:%M")]
@@ -318,11 +340,12 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
         print(f"[day-run] ⏸ {reason}\n   {hint}\n   → {command}", flush=True)
         record("day-run", NEEDS_MANUAL, reason, {}, {"eval_dir": run},
                next_action={"command": command, "hint": hint},
-               data={"eval_dir": str(run), "stages": stages, **(extra or {})})
+               data={"eval_dir": str(run), "casa": casa, "stages": stages, **(extra or {})})
         return 0  # sin --json el humano ya lo ha leído; con --json NEEDS_MANUAL → exit 2
 
-    again = (f"day-run --eval-dir {run} --date {args.date} --start {begin:%H:%M} --end {end:%H:%M}")
-    confirm_hint = "Esta etapa usa red (API-Football o Bwin). Repite con --confirm-external cuando quieras lanzarla."
+    again = (f"day-run --eval-dir {run} --date {args.date} --start {begin:%H:%M} --end {end:%H:%M} --casa {casa}")
+    confirm_hint = (f"Esta etapa usa red (API-Football o {casa_nombre}). "
+                    "Repite con --confirm-external cuando quieras lanzarla.")
 
     # 1) discover — reutiliza fixtures.json si existe (cmd_discover ya lo hace sin red).
     if (run / "fixtures.json").is_file():
@@ -375,8 +398,13 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
                                         "bwin_state", "reason")} for r in pending]
         return stop(
             "BWIN_QUEUE_PENDING:bwin-list",
-            f"{len(pending)} partidos sin vínculo Bwin verificado. Vincúlalos con `bwin-bind` + "
-            "`bwin-verify --confirm-external`, o sigue sin ellos con --allow-bwin-pending.",
+            (f"{len(pending)} partidos sin vínculo {casa_nombre} verificado. Vincúlalos con `bwin-bind` + "
+             "`bwin-verify --confirm-external`, o sigue sin ellos con --allow-bwin-pending."
+             if casa == "bwin" else
+             f"{len(pending)} partidos sin vínculo {casa_nombre} verificado (no están en su web o hay dudas de "
+             "identidad). Pega su enlace con `bwin-bind --fixture-id N --url https://www.yosports.es/#/event/<id> "
+             "--confirm-external` (abre el evento y comprueba equipos y hora), o sigue sin ellos con "
+             "--allow-bwin-pending."),
             again + " --allow-bwin-pending" + (" --confirm-external" if args.confirm_external else ""),
             {"bwin_queue": queue, "bwin_counts": _rel_counts(recon)},
         )
@@ -422,7 +450,7 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
            {"eval_dir": run, "ranking_md": report},
            next_action={"command": f"batch-list --eval-dir {run} --json",
                         "hint": "Elige un lote por hora y lanza hour-batch-prepare --hour HH:00."},
-           data={"eval_dir": str(run), "stages": stages})
+           data={"eval_dir": str(run), "casa": casa, "stages": stages})
     return 0
 
 
@@ -546,7 +574,7 @@ def cmd_batch_list(args: argparse.Namespace, steps) -> int:
            {"batches": len(batches), "open_with_verified": len(open_)}, {"eval_dir": run},
            next_action=({"command": f"hour-batch-prepare --eval-dir {run} --hour {open_[0]['hour']} --confirm-external",
                          "hint": "Primer lote abierto con partidos verificados."} if open_ else None),
-           data={"eval_dir": str(run), "batches": batches})
+           data={"eval_dir": str(run), "casa": __import__("bookmakers").run_bookmaker(run), "batches": batches})
     return 0
 
 
@@ -766,7 +794,7 @@ def _has_research_header(path: Path) -> bool:
 
 
 def _research_header(dest: Path) -> str:
-    """Cabecera de la respuesta esperada: la del archivo actual o, si ya se perdió, la de su copia .bak más reciente."""
+    """Cabecera de la respuesta esperada: la del archivo actual o, si ya se perdió, la de una copia .bak antigua (ya no se crean)."""
     candidates = [dest, *sorted(dest.parent.glob(dest.name + ".*.bak"), reverse=True)]
     for c in candidates:
         if c.is_file():
@@ -776,18 +804,11 @@ def _research_header(dest: Path) -> str:
     return ""
 
 
-def _install_file(source: Path, dest: Path, now: datetime) -> Path | None:
-    """Copia `source` a `dest`; si ya había otra respuesta distinta la conserva como copia `.bak`."""
+def _install_file(source: Path, dest: Path) -> None:
+    """Copia `source` a `dest` sobrescribiendo la respuesta anterior, sin dejar copias `.bak` (decisión del usuario, 2026-12-09)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    backup = None
-    if dest.is_file():
-        if dest.read_bytes() == source.read_bytes():
-            return None
-        backup = dest.with_name(f"{dest.name}.{now:%Y%m%dT%H%M%SZ}.bak")
-        shutil.copy2(dest, backup)
     if source.resolve() != dest.resolve():
         shutil.copyfile(source, dest)
-    return backup
 
 
 def cmd_llm_import(args: argparse.Namespace, steps) -> int:
@@ -797,7 +818,6 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
     target = resolve_llm_target(steps, args)
     stage = target["stage"]
     dest = Path(target["response"])
-    now = _now(steps, args)
     paths: dict[str, Any] = {"response": dest}
 
     if stage == "preseleccion":
@@ -817,10 +837,10 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
                                 "hint": "El JSON de prefinalistas necesita la clave `candidates` (lista)."},
                    data={"stage": stage, "validation": "MISSING_CANDIDATES_LIST"})
             return 0
-        backup = _install_file(source, dest, now)
+        _install_file(source, dest)
         print(f"[llm-import] prefinalistas guardados en {dest} ({len(doc['candidates'])} candidatos)")
         record("llm-import", "COMPLETED", "PREFINALISTAS_IMPORTED", {"candidates": len(doc["candidates"])},
-               {**paths, "backup": backup},
+               paths,
                next_action={"command": f"hour-batch-research --eval-dir {target['eval_dir']} --hour {args.hour:%H:%M} "
                                        f"--shortlist {dest}",
                             "hint": "Prepara la investigación o pasa directamente a hour-batch-schedule/refresh."},
@@ -834,18 +854,18 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
             merged = source.with_name(source.name + ".merged")
             merged.write_text(header + "\n\n" + source.read_text(encoding="utf-8").lstrip("\n"), encoding="utf-8")
             try:
-                backup = _install_file(merged, dest, now)
+                _install_file(merged, dest)
             finally:
                 merged.unlink(missing_ok=True)
         else:
-            backup = _install_file(source, dest, now)
+            _install_file(source, dest)
         print(f"[llm-import] informe de research guardado en {dest}")
-        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, {**paths, "backup": backup},
+        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, paths,
                data={"stage": stage})
         return 0
 
     # cierre: copiar y validar con la comprobación existente (check-cierre-decision).
-    backup = _install_file(source, dest, now)
+    _install_file(source, dest)
     check_argv = ["check-cierre-decision", "--response", str(dest), "--fixture-id", str(args.fixture_id)]
     if getattr(args, "db", None):
         check_argv += ["--db", str(args.db)]
@@ -860,8 +880,6 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
         rc = int(check_args.func(check_args) or 0)
     verdict = buffer.getvalue().strip()
     print(verdict)
-    if backup:
-        paths["backup"] = backup
     if rc != 0:
         record("llm-import", NEEDS_MANUAL, verdict.split(" ")[0] if verdict else "INVALIDO_FORMATO", {}, paths,
                next_action={"command": "llm-import … --file RESPUESTA_CORREGIDA",

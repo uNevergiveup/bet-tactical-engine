@@ -66,7 +66,7 @@ COLLECTIVE_COUNT_METRICS = {
     "OFFSIDES_COLLECTIVE": "offsides",
 }
 # Conteos de equipo/partido que el motor sabe modelar (familias SHOTS y FOULS de distributions.py).
-MODELABLE_COUNT_FAMILIES = frozenset({"SHOTS_COLLECTIVE", "FOULS_COLLECTIVE"})
+MODELABLE_COUNT_FAMILIES = frozenset({"SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "OFFSIDES_COLLECTIVE"})
 _COLLECTIVE_HEADERS = {
     "tiros": "SHOTS_COLLECTIVE", "tiros a porteria": "ON_TARGET_COLLECTIVE",
     "tiros a puerta": "ON_TARGET_COLLECTIVE", "remates a puerta": "ON_TARGET_COLLECTIVE",
@@ -530,11 +530,12 @@ def extract_bwin_catalog(
             sel_scope = "FT" if fam in minute_derived.FAMILIES else t_scope
             # 2026-12-07: en "Goleadores | Un solo gol (…)" lo que sigue a la barra es el tipo de
             # apuesta, no la mitad: el goleador es siempre a 90'.
-            if fam == "PLAYER_SCORER" and m_low.startswith("goleadores"):
+            if fam in ("PLAYER_SCORER", "PLAYER_SCORER_H1") and m_low.startswith("goleadores"):
                 sel_scope = "FT"
             # P8 fase 3: "Equipo con más córners" (FT/mitad) y "Más tarjetas" tenían familia pero no
             # clave; se les da `hs_*` para poder modelarlas y quitar el margen con su mercado.
-            if ckey is None and fam in ("CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2", "CARDS_MOST"):
+            if ckey is None and fam in ("CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2", "CARDS_MOST",
+                                        "CARDS_MOST_H1", "CARDS_MOST_H2"):
                 def _side_of_sel(text: str) -> str | None:
                     hh, aa = _match_team_key(text, home_keys), _match_team_key(text, away_keys)
                     return "home" if hh and not aa else "away" if aa and not hh else None
@@ -707,7 +708,31 @@ def _classify_selection(
         ckey = f"player_{fam.lower()}_{slug}_{_norm(sel_lit).replace(' ', '_')}"
         return fam, ckey, f"{thresh}+", str(thresh), "PLAYER", sel_lit, False, "SETTLEMENT_UNVERIFIED", "PLAYER_PROP_COMMERCIAL"
 
+    # 1a. Duelos de jugadores y "cualquiera de los dos marca" (Yo Sports, 2026-12-09). La pareja va en el
+    # título; `target_entity` = "A || B" para que hour_batch_players resuelva a los dos.
+    m_duel = re.fullmatch(r"duelo de jugadores: (.+?) vs (.+?) - mas (tiros a puerta|goles)", m_low.split(" | ", 1)[0])
+    if m_duel:
+        lit = re.fullmatch(r"(?i)duelo de jugadores: (.+?) vs (.+?) - .+", header_lit.split(" | ", 1)[0].strip())
+        a, b = (lit.group(1).strip(), lit.group(2).strip()) if lit else (m_duel.group(1), m_duel.group(2))
+        fam = "PLAYER_H2H_ON_TARGET" if m_duel.group(3) == "tiros a puerta" else "PLAYER_H2H_GOALS"
+        pick = ("eq" if sel_low == "mismo numero" else "a" if sel_low == _norm(a)
+                else "b" if sel_low == _norm(b) else None)
+        slug = f"{_norm(a).replace(' ', '_')}__{_norm(b).replace(' ', '_')}"
+        ckey = f"player_pair_{fam[11:].lower()}_{pick}_{slug}" if pick else None
+        return fam, ckey, pick, None, "PLAYER", f"{a} || {b}", False, "SETTLEMENT_UNVERIFIED", "PLAYER_PAIR_COMMERCIAL"
+    m_either = re.fullmatch(r"cualquiera de los dos marca: (.+?) / (.+)", m_low.split(" | ", 1)[0])
+    if m_either and sel_low in ("si", "sí"):
+        lit = re.fullmatch(r"(?i)cualquiera de los dos marca: (.+?) / (.+)", header_lit.split(" | ", 1)[0].strip())
+        a, b = (lit.group(1).strip(), lit.group(2).strip()) if lit else (m_either.group(1), m_either.group(2))
+        slug = f"{_norm(a).replace(' ', '_')}__{_norm(b).replace(' ', '_')}"
+        return ("PLAYER_EITHER_SCORES", f"player_pair_either_scores_yes_{slug}", "yes", None, "PLAYER",
+                f"{a} || {b}", False, "SETTLEMENT_UNVERIFIED", "PLAYER_PAIR_COMMERCIAL")
+
     # 1b. Goleadores (player goalscorers)
+    if re.match(r"^goleadores \| marca en la 1a parte$", m_low) and sel_low not in {"no hay goleador", ""}:
+        ckey = f"player_player_scorer_h1_1_plus_{sel_low.replace(' ', '_')}"
+        return ("PLAYER_SCORER_H1", ckey, "1+", "1", "PLAYER", sel_lit, False,
+                "SETTLEMENT_UNVERIFIED", "PLAYER_SCORER_SETTLEMENT_UNVERIFIED")
     if m_low.startswith("goleadores"):
         # 2026-12-07: "Un solo gol (Cualquier momento)" = marca 1+; "Varios goles (N o más)" = marca N+.
         # 1.º / último goleador siguen sin umbral (necesitan el ritmo de goles del partido).
@@ -815,7 +840,17 @@ def _classify_selection(
         return fam, None, None, None, tgt_scope, ent, False, "SETTLEMENT_UNVERIFIED", "CARDS_NON_OU"
 
     if m_low.startswith("mas tarjetas") or m_low.startswith("más tarjetas"):
-        return "CARDS_MOST", None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "CARDS_MOST_SETTLEMENT_UNVERIFIED"
+        fam = f"CARDS_MOST_{t_scope}" if t_scope in ("H1", "H2") else "CARDS_MOST"
+        return fam, None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "CARDS_MOST_SETTLEMENT_UNVERIFIED"
+    # Hándicap 1X2 de tarjetas (Yo Sports, 2026-12-09): mismo conteo que Bwin (roja = 2), sin reconciliar.
+    if re.match(r"^handicap de tarjetas 1x2 \(", m_low):
+        def _side_of_cards(text: str) -> str | None:
+            hh, aa = _match_team_key(text, home_keys), _match_team_key(text, away_keys)
+            return "home" if hh and not aa else "away" if aa and not hh else None
+
+        derived = half_stats_markets.classify(header_lit, sel_lit, _side_of_cards)
+        return ("CARDS_HANDICAP_3W", derived[1] if derived else None, None, None, "MATCH", None, False,
+                "SETTLEMENT_UNVERIFIED", "COMMERCIAL_CARDS_SETTLEMENT_UNVERIFIED")
 
     # 3. Corners (team vs match, H1/H2 vs FT, most corners)
     if m_low.startswith("equipo con mas corners") or m_low.startswith("equipo con más córners"):
@@ -993,6 +1028,20 @@ def _classify_selection(
                     if _match_team_key(sel_team, away_keys):
                         return fam, f"{pref}eh_{tag}_away", "away", str(-h_val), "AWAY", away_name, True, "VERIFIED_STANDARD", "OK"
         return fam, None, None, None, "MATCH", None, True, "VERIFIED_STANDARD", "OK"
+
+    # Yo Sports (2026-12-09): paradas de los dos porteros y "Equipo con más tiros a puerta" (Opta, sin reconciliar).
+    if m_low.split(" | ", 1)[0] == "paradas del portero del partido":
+        m_n = re.fullmatch(r"(\d+)\s*\+\s*paradas?", sel_low)
+        if m_n:
+            n = int(m_n.group(1))
+            return ("SAVES_TOTAL", f"match_saves_{n}_plus", f"{n}+", str(n), "MATCH", None, False,
+                    "SETTLEMENT_UNVERIFIED", "GOALKEEPER_SAVES_OPTA_UNRECONCILED")
+        return ("SAVES_TOTAL", None, None, None, "MATCH", None, False, "SETTLEMENT_UNVERIFIED", "GOALKEEPER_SAVES_UNPARSED")
+    if m_low.split(" | ", 1)[0] == "equipo con mas tiros a puerta":
+        pick = ("d" if sel_low in ("x", "empate") else "h" if _match_team_key(sel_low, home_keys)
+                else "a" if _match_team_key(sel_low, away_keys) else None)
+        return ("ON_TARGET_MOST", f"ot_most_{pick}" if pick else None, pick, None, "MATCH", None, False,
+                "SETTLEMENT_UNVERIFIED", "ON_TARGET_MOST_OPTA_UNRECONCILED")
 
     # Paradas del portero por equipo (2026-12-08): "<Equipo>: Paradas del portero" · "N+ paradas".
     m_saves = re.fullmatch(r"(.+?):\s*paradas del portero", m_low)

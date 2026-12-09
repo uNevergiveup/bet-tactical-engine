@@ -244,6 +244,11 @@ def enhance_match_model(
 
     if CARDS_FAMILY not in families and (cards := build_cards_family(bundle, history_limit=history_limit)):
         families[CARDS_FAMILY] = cards
+    # Fueras de juego de equipo/partido (Yo Sports, 2026-12-09), mismo estimador que las tarjetas.
+    from bet_engine.modeling.offsides_model import FAMILY as OFFSIDES_FAMILY, build_offsides_family
+
+    if OFFSIDES_FAMILY not in families and (offs := build_offsides_family(bundle, history_limit=history_limit)):
+        families[OFFSIDES_FAMILY] = offs
     # Remates, tiros a puerta y córners con el historial llevado a "rival medio" (2026-12-06):
     # bet_engine/modeling/opponent_strength.py. Goles no: su calibración fija el modelo.
     if opponent_strength:

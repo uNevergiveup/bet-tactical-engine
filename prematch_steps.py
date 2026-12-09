@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import bookmakers
 import bwin_discovery as bd
 import bwin_manual_links as bml
 import discover_fixtures as df
@@ -644,6 +645,9 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
         wanted_fids = {int(x) for x in args.fixture_id}
         candidates = [f for f in candidates if int(f["fixture_id"]) in wanted_fids]
 
+    casa = bookmakers.bind_run_bookmaker(eval_dir, getattr(args, "casa", None))
+    if casa == "yosports" and args.catalog_snapshot:
+        raise StepError("CATALOG_SNAPSHOT_NOT_SUPPORTED_FOR_YOSPORTS")
     bwin_dir = eval_dir / "prospective_trial/bwin"
     bwin_dir.mkdir(parents=True, exist_ok=True)
     scan_status = "LOCAL_RECONCILED"
@@ -675,7 +679,35 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
             )["all"] if r["temporal_eligible"]
         }
         candidates = [f for f in candidates if f["fixture_id"] in eligible_for_scan]
-    if args.confirm_external and not args.no_browser and candidates:
+    if casa == "yosports" and args.confirm_external and not args.no_browser and candidates:
+        import yosports_discovery as ysd
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=args.headless, args=["--disable-blink-features=AutomationControlled"])
+            try:
+                catalog, pages, capture_errors, results = ysd.scan(
+                    browser, candidates, timeout=args.timeout,
+                    max_country_pages=max(args.max_country_pages, ysd.MIN_COUNTRY_PAGES))
+            finally:
+                browser.close()
+        _persist_bwin_discovery_with_merge(
+            bwin_dir,
+            {
+                "schema_version": ysd.SCHEMA,
+                "bookmaker": "yosports",
+                "generated_at_utc": now_utc.isoformat(),
+                "catalog_observed": [ysd.with_bwin_aliases(e) for e in catalog],
+                "pages": pages,
+                "capture_errors": capture_errors,
+                "matches": [ysd.with_bwin_aliases(r) for r in results],
+            },
+            now_utc=now_utc,
+            targeted_fids=wanted_fids,
+        )
+        scan_status = "COMPLETED_ONLINE"
+        scan_reason = "YOSPORTS_ONLINE_DISCOVERY"
+    elif args.confirm_external and not args.no_browser and candidates:
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
@@ -727,8 +759,9 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
         "counts": counts,
         "reconciliation_path": str(recon_path),
     }
+    payload["casa"] = casa
     md_lines = [
-        "# Paso 3: Bwin Scan y Reconciliación",
+        f"# Paso 3: {bookmakers.NOMBRES[casa]} Scan y Reconciliación",
         "",
         f"- Estado: **{scan_status}** ({scan_reason})",
         f"- Elegibles: **{counts['eligible']}** | Verificados: **{counts['verified']}** | Búsqueda incompleta: **{counts['incomplete_search']}** | Conflictos: **{counts['conflict']}** | Pendientes manuales: **{counts['pending_manual']}** | Bloqueo temporal: **{counts['temporal_blocked']}**",
@@ -788,11 +821,109 @@ def cmd_bwin_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _yosports_bind(args: argparse.Namespace, eval_dir: Path, major_by_id: dict[int, dict],
+                   now_utc: datetime) -> int:
+    """Vínculo manual en una corrida de YoSports: abre el evento, comprueba equipos y hora y lo
+    registra en el discovery como verificado (no hay paso bwin-verify aparte)."""
+    import yosports_discovery as ysd
+    import yosports_kambi as yk
+
+    raw: list[tuple[int, str]] = []
+    if args.fixture_id is not None:
+        target = args.url or args.event_id
+        if not target:
+            raise StepError("BWIN_BIND_REQUIRES_URL_OR_EVENT_ID")
+        raw.append((int(args.fixture_id), str(target).strip()))
+    for spec in args.spec or []:
+        raw.append(bml.parse_manual_bwin_spec(spec))
+    if args.file:
+        raise StepError("YOSPORTS_BIND_FILE_NOT_SUPPORTED")
+    if not raw:
+        raise StepError("BWIN_BIND_NO_INPUTS_PROVIDED")
+    require_external_confirmation(args.confirm_external)
+
+    bindings: list[tuple[dict, str]] = []
+    rejected: list[dict[str, Any]] = []
+    for fid, target in raw:
+        fixture = major_by_id.get(fid)
+        event_id = target if target.isdigit() else yk.event_id_from_url(target)
+        if fixture is None:
+            rejected.append({"fixture_id": fid, "reason": "FIXTURE_NOT_IN_RUN",
+                         "detail": "el partido no está en esta ventana"})
+        elif not event_id:
+            rejected.append({"fixture_id": fid, "reason": "URL_NO_ES_DE_YOSPORTS",
+                             "detail": "el enlace no es de un partido de yosports.es; copia la dirección "
+                                       "del partido (…#event/<número>) o pega solo el número"})
+        else:
+            bindings.append((fixture, event_id))
+
+    rows: list[dict[str, Any]] = []
+    if bindings:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=args.headless, args=["--disable-blink-features=AutomationControlled"])
+            try:
+                for fixture, event_id in bindings:
+                    try:
+                        event = ysd.fetch_event(browser, event_id, args.timeout)
+                    except Exception as exc:  # red, evento inexistente, no fútbol
+                        rejected.append({"fixture_id": fixture["fixture_id"], "reason": "EVENTO_NO_DISPONIBLE",
+                                         "detail": "no se pudo abrir el partido en Yo Sports (¿ya empezó o se "
+                                                   f"retiró?): {type(exc).__name__}: {exc}"[:300]})
+                        continue
+                    row = ysd.verify_manual_link(fixture, event)
+                    if row["status"] != "IDENTITY_VERIFIED_AUTOMATICALLY":
+                        rejected.append({"fixture_id": fixture["fixture_id"], "reason": "MANUAL_LINK_REJECTED",
+                                         "detail": "; ".join(row["manual_link_problems"])})
+                        continue
+                    rows.append(ysd.with_bwin_aliases({**row, "scanned_at_utc": now_utc.isoformat()}))
+            finally:
+                browser.close()
+
+    bwin_dir = eval_dir / "prospective_trial/bwin"
+    if rows:
+        _persist_bwin_discovery_with_merge(
+            bwin_dir,
+            {"schema_version": ysd.SCHEMA, "bookmaker": "yosports", "source": "MANUAL_LINK",
+             "generated_at_utc": now_utc.isoformat(), "catalog_observed": [], "pages": [], "matches": rows},
+            now_utc=now_utc,
+            targeted_fids={int(r["fixture_id"]) for r in rows},
+        )
+    counts = {"verified": len(rows), "rejected": len(rejected)}
+    # NEEDS_MANUAL: el enlace no vale y el usuario tiene que decidir (otro enlace o saltarlo);
+    # así la consola recibe el motivo en `data.rejected` en vez de un error genérico.
+    status = "COMPLETED" if not rejected else "NEEDS_MANUAL"
+    payload = {"schema_version": SCHEMA_VERSION, "step": "bwin-bind", "casa": "yosports", "status": status,
+               "reason": "YOSPORTS_MANUAL_LINKS_VERIFIED", "generated_at_utc": now_utc.isoformat(),
+               "counts": counts, "verified": [{"fixture_id": r["fixture_id"], "event_id": r["event_id"],
+                                               "event_url": r["event_url"]} for r in rows],
+               "rejected": rejected}
+    md = ["# Vínculo manual YoSports", "", f"- Estado: **{status}**",
+          f"- Verificados: **{counts['verified']}** | Rechazados: **{counts['rejected']}**"]
+    md += [f"- {r['fixture_id']}: {r['reason']} {r.get('detail', '')}" for r in rejected]
+    step_json, step_md = _write_step_artifacts(eval_dir, "bwin_bind", payload, md)
+    import prematch_console
+
+    reason = "YOSPORTS_MANUAL_LINKS_VERIFIED" if not rejected else "YOSPORTS_MANUAL_LINK_REJECTED"
+    prematch_console.record("bwin-bind", status, reason, counts,
+                            {"step_json": step_json, "step_md": step_md},
+                            data={"verified": payload["verified"], "rejected": rejected})
+    print(f"[bwin-bind] status={status} | reason={reason}")
+    print("  counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+    for r in rejected:
+        print(f"  rechazado {r['fixture_id']}: {r['reason']} {r.get('detail', '')}")
+    return 0 if not rejected else 2
+
+
 def cmd_bwin_bind(args: argparse.Namespace) -> int:
     now_utc = _now_utc(args.asof)
     _, eval_dir, _, _ = _resolve_eval_dir(args, now_utc)
     _, major_doc = _load_major_doc(eval_dir)
     major_by_id = {int(f["fixture_id"]): f for f in (major_doc.get("fixtures") or []) + (major_doc.get("review") or [])}
+
+    if bookmakers.run_bookmaker(eval_dir) == "yosports":
+        return _yosports_bind(args, eval_dir, major_by_id, now_utc)
 
     raw_bindings: list[tuple[int, str]] = []
     if args.fixture_id is not None:
@@ -863,6 +994,10 @@ def cmd_bwin_bind(args: argparse.Namespace) -> int:
 def cmd_bwin_verify(args: argparse.Namespace) -> int:
     now_utc = _now_utc(args.asof)
     _, eval_dir, _, _ = _resolve_eval_dir(args, now_utc)
+    if bookmakers.run_bookmaker(eval_dir) == "yosports":
+        # En YoSports bwin-bind ya abre y comprueba cada evento: no hay enlaces pendientes de verificar.
+        _print_step_summary("bwin-verify", "SKIPPED", "YOSPORTS_LINKS_VERIFIED_AT_BIND", {}, {})
+        return 0
     _require_file(bml.manual_links_path(eval_dir), "bwin-bind")
     require_external_confirmation(args.confirm_external)
 
@@ -1668,7 +1803,7 @@ def _resolve_odds_snapshot(eval_dir, target, cutoff, *, explicit=None, required=
     header_stamp = _odds_header(path, eid)
     registered = capture.get("captured_at_utc")
     _validate_snapshot_times((doc.get("generated_at_utc") if capture else None, registered, header_stamp), target, cutoff)
-    effective_stamp = header_stamp or (registered if capture.get("capture_mode") == "SCRAPED_LIVE_BWIN" else None)
+    effective_stamp = header_stamp or (registered if capture.get("capture_mode") in ("SCRAPED_LIVE_BWIN", "SCRAPED_LIVE_YOSPORTS") else None)
     return {
         "path": str(path),
         "sha256": _sha256_file(path),
@@ -1685,6 +1820,7 @@ def cmd_odds_capture(args: argparse.Namespace) -> int:
 
     now_utc = _now_utc(args.asof)
     root, eval_dir, _, _ = _resolve_eval_dir(args, now_utc)
+    casa = bookmakers.bind_run_bookmaker(eval_dir, getattr(args, "casa", None))
     _, major_doc = _load_major_doc(eval_dir)
     recon = _bwin_reconcile_records(eval_dir, major_doc, now_utc, min_lead_minutes=args.min_lead)
 
@@ -1734,6 +1870,42 @@ def cmd_odds_capture(args: argparse.Namespace) -> int:
                 capture_mode = "COPIED_TO_CANONICAL_AND_IMMUTABLE_CAPTURE"
             else:
                 capture_mode = "COPIED_TO_IMMUTABLE_CAPTURE_CANONICAL_PRESERVED"
+        elif args.confirm_external and casa == "yosports":
+            require_external_confirmation(True)
+            import scraper_yosports as sy
+
+            stage_stamp = now_utc.strftime("%Y%m%dT%H%M%S%fZ")
+            stage_inputs = canonical_txt.parent.parent / "staging" / stage_stamp / str(eid) / "inputs"
+            stage_inputs.mkdir(parents=True, exist_ok=True)
+            prev = os.environ.get("PREMATCH_YOSPORTS_EVENT_DATA_DIR")
+            try:
+                os.environ["PREMATCH_YOSPORTS_EVENT_DATA_DIR"] = str(stage_inputs)
+                scraper_status = sy.main(["--event-id", eid, "--timeout", str(max(args.timeout, 45000))])
+            finally:
+                if prev is None:
+                    os.environ.pop("PREMATCH_YOSPORTS_EVENT_DATA_DIR", None)
+                else:
+                    os.environ["PREMATCH_YOSPORTS_EVENT_DATA_DIR"] = prev
+            if scraper_status:
+                raise StepError(f"YOSPORTS_SCRAPER_FAILED:{scraper_status}:{stage_inputs.parent / 'scraper'}")
+            staged_txt = stage_inputs / f"cuotas_yosports_{eid}.txt"
+            if not staged_txt.is_file():
+                raise StepError(f"STAGED_ODDS_SNAPSHOT_NOT_FOUND:{staged_txt}")
+            immutable_txt.write_bytes(staged_txt.read_bytes())
+            target_txt = immutable_txt
+            staged_diagnostics = stage_inputs.parent / "scraper" / f"cuotas_yosports_{eid}.json"
+            if staged_diagnostics.is_file():
+                target_diagnostics = capture_dir / f"cuotas_bwin_{eid}_{stamp}.json"
+                target_diagnostics.write_bytes(staged_diagnostics.read_bytes())
+            structured = stage_inputs / f"cuotas_yosports_{eid}.json"
+            if structured.is_file():  # filas con etiquetas originales, para comparar casas
+                (capture_dir / f"cuotas_yosports_{eid}_{stamp}.json").write_bytes(structured.read_bytes())
+            captured_at = _now_utc()
+            _validate_snapshot_times((_odds_header(target_txt, eid), captured_at.isoformat()), rec, captured_at)
+            if not canonical_txt.is_file():
+                inputs_dir.mkdir(parents=True, exist_ok=True)
+                canonical_txt.write_bytes(target_txt.read_bytes())
+            capture_mode = "SCRAPED_LIVE_YOSPORTS"
         elif args.confirm_external:
             require_external_confirmation(True)
             import scraper_bwin as sb
@@ -1789,7 +1961,7 @@ def cmd_odds_capture(args: argparse.Namespace) -> int:
             raise StepError(f"ODDS_SNAPSHOT_MISSING_FOR_EVENT:{eid} (usa `--confirm-external` o `--snapshot-file`)")
 
         audit = audit_bwin_catalog_txt(target_txt, 0)
-        registered_at = captured_at if capture_mode == "SCRAPED_LIVE_BWIN" else now_utc
+        registered_at = captured_at if capture_mode in ("SCRAPED_LIVE_BWIN", "SCRAPED_LIVE_YOSPORTS") else now_utc
         capture_record = {
             "fixture_id": fid,
             "bwin_event_id": eid,
@@ -1798,6 +1970,7 @@ def cmd_odds_capture(args: argparse.Namespace) -> int:
             "capture_diagnostics_path": str(target_diagnostics) if target_diagnostics else None,
             "capture_diagnostics_sha256": _sha256_file(target_diagnostics) if target_diagnostics else None,
             "capture_mode": capture_mode,
+            "casa": casa,
             "captured_at_utc": registered_at.isoformat(),
             "total_markets": audit.get("total_markets_in_txt"),
             "total_selections": audit.get("total_selections_in_txt"),
@@ -2682,6 +2855,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--start", type=df.parse_hour, default=None)
     common.add_argument("--end", type=df.parse_hour, default=None)
     common.add_argument("--asof", help="Timestamp de referencia ISO-8601 con offset")
+    common.add_argument("--casa", choices=("bwin", "yosports"), default=None,
+                        help="Casa de apuestas de la corrida (se fija la primera vez; por defecto bwin)")
 
     parser = argparse.ArgumentParser(description="Ejecutor modular PREMATCH (BET ENGINE V4 P0)")
     sub = parser.add_subparsers(dest="command", required=True)
