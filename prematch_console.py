@@ -399,7 +399,9 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
              "`bwin-verify --confirm-external`, o sigue sin ellos con --allow-bwin-pending."
              if casa == "bwin" else
              f"{len(pending)} partidos sin vínculo {casa_nombre} verificado (no están en su web o hay dudas de "
-             "identidad; el vínculo manual aún es solo para Bwin). Sigue sin ellos con --allow-bwin-pending."),
+             "identidad). Pega su enlace con `bwin-bind --fixture-id N --url https://www.yosports.es/#/event/<id> "
+             "--confirm-external` (abre el evento y comprueba equipos y hora), o sigue sin ellos con "
+             "--allow-bwin-pending."),
             again + " --allow-bwin-pending" + (" --confirm-external" if args.confirm_external else ""),
             {"bwin_queue": queue, "bwin_counts": _rel_counts(recon)},
         )

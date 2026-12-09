@@ -19,6 +19,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import json
 import sys
@@ -33,6 +34,10 @@ SCHEMA = "0.1-yosports-discovery"
 FOOTBALL_ROUTE = "#/filter/football"
 NAME_THRESHOLD = 0.82
 KICKOFF_TOLERANCE_MIN = 15
+# Torneo internacional (API-Football "World"): sin país que comparar, la identidad exige
+# nombres casi exactos y la misma hora de inicio absoluta.
+INTERNATIONAL_KICKOFF_MIN = 5
+MIN_COUNTRY_PAGES = 25
 # API-Football (inglés) -> termKey de país en Kambi cuando no coincide al normalizar.
 COUNTRY_TERM_KEYS = {
     "usa": "usa", "united states": "usa", "south korea": "south_korea", "korea republic": "south_korea",
@@ -113,7 +118,14 @@ def summarize(fixture: dict, possible: list[dict]) -> dict:
     category_ok = ((gender == "M" and winner["category_compatibility"] == "COMPATIBLE_OR_UNKNOWN") or
                    (gender == "F" and winner["category_compatibility"] == "FEMALE_CORROBORATED"))
     comp = winner["competition_similarity"]
-    competition_ok = isinstance(comp, (int, float)) and comp >= NAME_THRESHOLD
+    # Kambi y API-Football nombran distinto muchas ligas ("Liga Dimayor"/"Primera A", "Liga F"/
+    # "Primera División Femenina"): el país del path de Kambi corrobora la competición.
+    fixture_country = country_term_key(fixture.get("country") or "")
+    path_keys = winner.get("path_term_keys") or []
+    same_country = bool(fixture_country) and len(path_keys) > 2 and path_keys[1] == fixture_country
+    international = not fixture_country and diff is not None and diff <= INTERNATIONAL_KICKOFF_MIN \
+        and winner["name_score"] >= 0.94
+    competition_ok = (isinstance(comp, (int, float)) and comp >= NAME_THRESHOLD) or same_country or international
     out["kickoff_difference_minutes"] = diff
     out["time_evidence_type"] = "ABSOLUTE_KAMBI_START" if observed else "NONE"
     out["supporting_identity_checks"] = {"category_compatible": category_ok, "competition_compatible": competition_ok}
@@ -218,7 +230,7 @@ def with_bwin_aliases(row: dict) -> dict:
 
 def scan(browser, fixtures: list[dict], *, timeout: int = 30000, date: str | None = None,
          routes: list[str] | tuple[str, ...] = (), country_discovery: bool = True,
-         max_country_pages: int = 8) -> tuple[list[dict], list[dict], list[str], list[dict]]:
+         max_country_pages: int = MIN_COUNTRY_PAGES) -> tuple[list[dict], list[dict], list[str], list[dict]]:
     """Carga los listados de YoSports en ``browser`` y empareja ``fixtures``.
 
     Devuelve (catálogo, páginas, errores de captura, resultados por fixture).
@@ -241,17 +253,92 @@ def scan(browser, fixtures: list[dict], *, timeout: int = 30000, date: str | Non
             for route in [FOOTBALL_ROUTE, *routes]:
                 pages.append(load_route(page, capture, route, timeout))
             if country_discovery:
+                # La portada de fútbol solo trae una selección de partidos: un país que ya aparece
+                # ahí puede tener más ligas o partidos en su propia página. Se abre la página de cada
+                # país con partidos sin encontrar, empezando por el que más tiene.
                 catalog = yk.filter_catalog_by_date(yk.catalog_from_payloads(capture.captures), date)
-                missing = {country_term_key(f.get("country") or "") for f in fixtures if not match_catalog(f, catalog)}
-                known = {r["path_term_keys"][1] for r in catalog if len(r.get("path_term_keys", [])) > 2}
-                for key in sorted(k for k in missing if k and k not in known)[:max_country_pages]:
-                    pages.append(load_route(page, capture, f"{FOOTBALL_ROUTE}/{key}", timeout))
+                missing = Counter(country_term_key(f.get("country") or "") for f in fixtures
+                                  if not match_catalog(f, catalog))
+                keys = [k for k, _ in sorted(missing.items(), key=lambda kv: (-kv[1], kv[0])) if k]
+                for key in keys[:max_country_pages]:
+                    result = load_route(page, capture, f"{FOOTBALL_ROUTE}/{key}", timeout)
+                    if result["status"] == "ERROR":
+                        result = load_route(page, capture, f"{FOOTBALL_ROUTE}/{key}", timeout)
+                        result["retried"] = True
+                    pages.append(result)
     finally:
         context.close()
     catalog = yk.filter_catalog_by_date(yk.catalog_from_payloads(capture.captures), date)
     results = [summarize(f, match_catalog(f, catalog)) for f in fixtures]
     return catalog, pages, capture.errors, results
 
+
+
+def fetch_event(browser, event_id: str, timeout: int = 30000) -> dict:
+    """Abre la página del evento en YoSports y devuelve su fila de catálogo (nombres, inicio UTC, path)."""
+    context = browser.new_context(locale="es-ES", timezone_id="Europe/Madrid",
+                                  viewport={"width": 1440, "height": 1600})
+    context.route("**/*", lambda route: route.abort()
+                  if route.request.resource_type in {"image", "media", "font"} else route.continue_())
+    page = context.new_page()
+    try:
+        open_sportsbook(page, timeout)
+        with page.expect_response(lambda r: yk.betoffer_event_id(r.url) == str(event_id), timeout=timeout) as info:
+            page.evaluate("h => { window.location.hash = h; }", f"#/event/{event_id}")
+        response = info.value
+        if response.status >= 400:
+            raise RuntimeError(f"HTTP {response.status} al abrir el evento {event_id}")
+        header = yk.event_header(response.json(), str(event_id))
+        if header is None:
+            raise RuntimeError(f"YoSports no devolvió el evento {event_id}")
+        entry = yk.catalog_entry(header, datetime.now(timezone.utc).isoformat(), response.url.split("?")[0])
+        if entry is None:
+            raise RuntimeError(f"El evento {event_id} no es de fútbol")
+        return entry
+    finally:
+        context.close()
+
+
+def verify_manual_link(fixture: dict, event: dict) -> dict:
+    """Comprueba un enlace pegado a mano: los dos equipos en su orden y la hora de inicio.
+
+    El usuario ya eligió el partido, así que no se exige la competición; sí los nombres
+    (umbral normal) y el inicio absoluto de Kambi (±15 min). Devuelve la fila de discovery.
+    """
+    row = summarize(fixture, [])
+    home = max(team_similarity(fixture["home"], event.get("home", "")),
+               team_similarity(fixture["home"], event.get("english_name", "")))
+    away = max(team_similarity(fixture["away"], event.get("away", "")),
+               team_similarity(fixture["away"], event.get("english_name", "")))
+    expected = local_kickoff(fixture.get("kickoff_madrid"))
+    observed = local_kickoff(event.get("start_utc"))
+    diff = round(abs((expected - observed).total_seconds()) / 60, 1) if expected and observed else None
+    category = category_compatibility(fixture, evidence_text(event))
+    problems = []
+    if min(home, away) < NAME_THRESHOLD:
+        problems.append(f"equipos distintos ({event.get('home')} - {event.get('away')})")
+    order = team_order_status(fixture["home"], fixture["away"], f'{event.get("home", "")} {event.get("away", "")}')
+    if order in {"AWAY_HOME_CONFLICT", "AWAY_HOME_TOKEN_CONFLICT"}:
+        problems.append("local y visitante invertidos")
+    if diff is None or diff > KICKOFF_TOLERANCE_MIN:
+        problems.append(f"hora distinta ({event.get('start_madrid')}, {diff} min)")
+    if category in {"GENDER_CONFLICT", "NON_ADULT_CONFLICT"}:
+        problems.append(category)
+    if event.get("state") and event["state"] not in yk.PREMATCH_STATES:
+        problems.append(f"no es prepartido (state={event['state']})")
+    row.update({"candidates_found": 1, "name_match_score": round((home + away) / 2, 4),
+                "kickoff_difference_minutes": diff, "time_evidence_type": "ABSOLUTE_KAMBI_START" if observed else "NONE",
+                "yosports_competition": event.get("competition"), "yosports_country": event.get("country"),
+                "yosports_start_madrid": event.get("start_madrid"), "manual_link": True,
+                "manual_link_problems": problems})
+    if problems:
+        row.update(status="MANUAL_LINK_REJECTED", identity_status="MANUAL_LINK_REJECTED")
+        return row
+    row.update(status="IDENTITY_VERIFIED_AUTOMATICALLY", identity_status="MANUAL_LINK_VERIFIED_ONLINE",
+               event_id=event["event_id"], event_url=event["event_url"],
+               yosports_event_id=event["event_id"], yosports_url=event["event_url"],
+               team_order_status=order, category_compatibility=category)
+    return row
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Descubrimiento verificable de partidos PREMATCH en YoSports.es")
@@ -262,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--route", action="append", default=[],
                         help="Ruta Kambi extra, p. ej. '#/filter/football/spain/la_liga' (repetible)")
     parser.add_argument("--no-country-discovery", action="store_true")
-    parser.add_argument("--max-country-pages", type=int, default=8)
+    parser.add_argument("--max-country-pages", type=int, default=MIN_COUNTRY_PAGES)
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/yosports_discovery/test"))
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--browser-executable")

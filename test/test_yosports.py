@@ -131,6 +131,59 @@ class DiscoveryTests(unittest.TestCase):
                            yd.match_catalog(fixture(home="Getafe", away="Osasuna"), self.catalog))
         self.assertEqual(row["status"], "NOT_FOUND_IN_SCANNED_PAGES")
 
+    @staticmethod
+    def _entry(eid, home, away, start_utc, path, competition, country=""):
+        return {"event_id": eid, "event_url": yk.event_url(eid), "name": f"{home} - {away}",
+                "english_name": f"{home} - {away}", "home": home, "away": away, "start_utc": start_utc,
+                "start_madrid": start_utc, "state": "NOT_STARTED", "competition": competition,
+                "competition_english": competition, "country": country, "path_term_keys": path,
+                "text": f"{home} - {away} | {' / '.join(path)}"}
+
+    def test_country_corroborates_renamed_league(self):
+        # Kambi "Liga Dimayor" frente a API-Football "Primera A": el país del path corrobora.
+        e = self._entry("1030079412", "Atlético Nacional S.A", "Once Caldas Manizales", "2026-12-10T00:30:00+00:00",
+                        ["football", "colombia", "liga_betplay_dimayor"], "Liga Dimayor", "Colombia")
+        f = fixture(home="Atletico Nacional", away="Once Caldas", league="Primera A", country="Colombia",
+                    kickoff_madrid="2026-12-10T01:30:00+01:00")
+        row = yd.summarize(f, yd.match_catalog(f, [e]))
+        self.assertEqual(row["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+        # otro país en el path no corrobora
+        e2 = {**e, "path_term_keys": ["football", "peru", "liga_1"]}
+        self.assertEqual(yd.summarize(f, yd.match_catalog(f, [e2]))["status"], "EVENT_REQUIRES_REVIEW")
+
+    def test_international_needs_exact_time(self):
+        e = self._entry("1030062027", "Perú", "Panamá", "2026-12-09T23:00:00+00:00",
+                        ["football", "international_friendly_matches"], "Amistosos Internacionales")
+        f = fixture(home="Peru", away="Panama", league="Friendlies", country="World",
+                    kickoff_madrid="2026-12-10T00:00:00+01:00")
+        self.assertEqual(yd.summarize(f, yd.match_catalog(f, [e]))["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+        late = fixture(home="Peru", away="Panama", league="Friendlies", country="World",
+                       kickoff_madrid="2026-12-10T00:10:00+01:00")
+        self.assertEqual(yd.summarize(late, yd.match_catalog(late, [e]))["status"], "EVENT_REQUIRES_REVIEW")
+
+    def test_women_with_country(self):
+        e = self._entry("1029560813", "Sevilla (F)", "Granada CF (F)", "2026-12-09T19:00:00+00:00",
+                        ["football", "spain", "liga_f"], "Liga F", "España")
+        f = fixture(home="Sevilla W", away="Granada", league="Primera División Femenina", country="Spain",
+                    gender="F", kickoff_madrid="2026-12-09T20:00:00+01:00")
+        self.assertEqual(yd.summarize(f, yd.match_catalog(f, [e]))["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+
+    def test_manual_link(self):
+        e = self._entry("1030108380", "Azam FC", "Mashujaa FC", "2026-12-09T16:00:00+00:00",
+                        ["football", "tanzania", "premier_league"], "Premier League", "Tanzania")
+        f = fixture(fixture_id=7, home="Azam", away="Mashujaa", league="Ligi kuu Bara", country="Tanzania",
+                    kickoff_madrid="2026-12-09T17:00:00+01:00")
+        row = yd.verify_manual_link(f, e)
+        self.assertEqual(row["status"], "IDENTITY_VERIFIED_AUTOMATICALLY")
+        self.assertEqual(row["identity_status"], "MANUAL_LINK_VERIFIED_ONLINE")
+        self.assertEqual(row["yosports_event_id"], "1030108380")
+        wrong = yd.verify_manual_link(fixture(fixture_id=7, home="Simba", away="Yanga", country="Tanzania",
+                                              kickoff_madrid="2026-12-09T17:00:00+01:00"), e)
+        self.assertEqual(wrong["status"], "MANUAL_LINK_REJECTED")
+        later = yd.verify_manual_link({**f, "kickoff_madrid": "2026-12-11T17:00:00+01:00"}, e)
+        self.assertEqual(later["status"], "MANUAL_LINK_REJECTED")
+        self.assertIsNone(later["yosports_event_id"])
+
     def test_country_term_key(self):
         self.assertEqual(yd.country_term_key("England"), "england")
         self.assertEqual(yd.country_term_key("Saudi Arabia"), "saudi_arabia")
