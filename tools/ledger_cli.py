@@ -305,6 +305,19 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--format", choices=("table", "json"), default="table")
     pv.add_argument("--db", type=Path, default=None)
 
+    pp = sub.add_parser("pivots-pending",
+                        help="Picks y pivotes ya jugados que settle-paper no liquida (para cerrarlos con settle-pivot)")
+    pp.add_argument("--now-utc", default=None)
+    pp.add_argument("--format", choices=("table", "json"), default="table")
+    pp.add_argument("--db", type=Path, default=None)
+
+    sv = sub.add_parser("settle-pivot",
+                        help="Liquida a mano un pick o pivote de un mercado raro (de cabeza, fuera del área, penaltis...)")
+    sv.add_argument("--id", type=int, required=True, help="id de la fila (lo da pivots-pending)")
+    sv.add_argument("--result", choices=("ganada", "perdida", "nula"), required=True)
+    sv.add_argument("--nota", default=None, help="Fuente del resultado (p. ej. acta, Opta, crónica)")
+    sv.add_argument("--db", type=Path, default=None)
+
     ob = sub.add_parser("odds-bands",
                         help="Acierto real vs 1/cuota y ROI plano por tramo de cuota (¿compensa lo muy probable?)")
     ob.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
@@ -378,6 +391,26 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(fetch_scores(db, max_api_calls=args.max_api_calls, now_utc=args.now_utc),
                              ensure_ascii=False))
         print(json.dumps(settle_paper(db, now_utc=args.now_utc), ensure_ascii=False))
+        return 0
+    if args.command == "pivots-pending":
+        rows = llm_pivots.pending_manual(db, now_utc=args.now_utc)
+        if args.format == "json":
+            print(json.dumps(rows, ensure_ascii=False, indent=2, default=str))
+        elif not rows:
+            print("Sin picks ni pivotes pendientes de liquidación manual.")
+        else:
+            for r in rows:
+                print(f"id={r['id']} · {r['fixture_id']} · {r.get('kind')} · {r.get('market_header_literal')} → "
+                      f"{r.get('selection_literal')} @ {r.get('odd_at_pivot')} · {r.get('settlement_status') or 'PENDIENTE'}")
+        return 0
+    if args.command == "settle-pivot":
+        try:
+            row = llm_pivots.settle_manual(db, args.id, args.result, note=args.nota)
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
+            return 1
+        print(f"Liquidado a mano id={row['id']}: {row.get('market_header_literal')} → {row.get('selection_literal')} "
+              f"@ {row.get('odd_at_pivot')} = {args.result} ({row['profit_units']:+g} u, CLV {row.get('clv_pct')})")
         return 0
     if args.command == "pivots-report":
         reports = {kind: llm_pivots.pivots_report(db, kind=kind) for kind in ("PICK_LLM", "PIVOT")}

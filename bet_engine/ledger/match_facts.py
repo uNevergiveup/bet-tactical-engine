@@ -64,7 +64,10 @@ def team_stats_from_detail(fx: dict) -> dict[str, dict[str, int | None]] | None:
                      "yellow": _stat_value(stats, "Yellow Cards"), "red": _stat_value(stats, "Red Cards"),
                      "saves": _stat_value(stats, "Goalkeeper Saves"),
                      "on_target": _stat_value(stats, "Shots on Goal"),
-                     "offsides": _stat_value(stats, "Offsides")}
+                     "offsides": _stat_value(stats, "Offsides"),
+                     # 2026-12-09: remates y faltas de equipo, para liquidar SHOTS/FOULS_COLLECTIVE.
+                     "shots": _stat_value(stats, "Total Shots"),
+                     "fouls": _stat_value(stats, "Fouls")}
     return out if set(out) == {"home", "away"} else None
 
 
@@ -228,7 +231,7 @@ def build_facts(score: dict[str, int], summary: dict[str, Any] | None, *,
                       half_corners=half_corners, half_cards=half_cards,
                       players=summary.get("players") if isinstance(summary.get("players"), dict) else None,
                       saves=pair("saves"), on_target=pair("on_target"),
-                      offsides=pair("offsides"))
+                      offsides=pair("offsides"), shots=pair("shots"), fouls=pair("fouls"))
 
 
 class FactsLookup:

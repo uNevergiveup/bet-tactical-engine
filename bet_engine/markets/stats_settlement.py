@@ -42,12 +42,15 @@ HALF_FAMILIES = {
 }
 CORNER_FAMILIES = frozenset({"CORNERS_TOTAL", "CORNERS_TEAM", "CORNERS_BOTH_TEAMS", "CORNERS_MOST"})
 CARD_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY", "CARDS_BOTH_TEAMS", "CARDS_MOST"})
+# Remates, tiros a puerta y faltas de partido o equipo a 90' (2026-12-09, mercados raros rescatables).
+_COUNT_FIELDS = {"SHOTS_COLLECTIVE": "shots", "ON_TARGET_COLLECTIVE": "on_target", "FOULS_COLLECTIVE": "fouls"}
 # P8 fase 1: mercados derivados de goles (goal_derived), con marcador final y descanso.
 SUPPORTED_FAMILIES = (frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES | goal_derived.FAMILIES
                       | minute_derived.FAMILIES | half_stats_markets.FAMILIES
                       | half_goal_markets.TIMELINE_FAMILIES | player_settlement.FAMILIES
                       | {"EUROPEAN_HANDICAP_1X2_H1", "SAVES_TEAM", "SAVES_TOTAL", "ON_TARGET_MOST",
-                         "OFFSIDES_COLLECTIVE"})
+                         "OFFSIDES_COLLECTIVE"} | frozenset(_COUNT_FIELDS))
+_TEAM_COUNT_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(shots|on_target|fouls)$")
 
 _COUNT_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 _BOTH_RE = re.compile(r"^\s*(\d+)\s*\+\s*·\s*(s[ií]|no)\s*$", re.I)
@@ -72,6 +75,8 @@ class MatchFacts:
     saves: tuple[int, int] | None = None   # paradas del portero (local, visitante), 2026-12-08
     on_target: tuple[int, int] | None = None  # tiros a puerta (local, visitante), 2026-12-09
     offsides: tuple[int, int] | None = None   # fueras de juego (local, visitante), 2026-12-09
+    shots: tuple[int, int] | None = None      # remates totales (local, visitante), 2026-12-09
+    fouls: tuple[int, int] | None = None      # faltas cometidas (local, visitante), 2026-12-09
 
     def half_facts(self) -> "half_stats_markets.HalfFacts":
         cards = None
@@ -250,6 +255,18 @@ def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int,
         h, a = facts.offsides
         n = h if side == "home" else a if side == "away" else h + a
         return n > int(whole) if direction == "over" else n <= int(whole)
+    # Remates, tiros a puerta y faltas de partido / equipo (2026-12-09): 90' (las estadísticas de
+    # API-Football incluyen la prórroga, así que solo partidos terminados en FT).
+    if str(market_family or "").upper() in _COUNT_FIELDS:
+        m_cnt = _TEAM_COUNT_RE.fullmatch(str(canonical_key or ""))
+        values = getattr(facts, _COUNT_FIELDS[str(market_family).upper()], None) if facts is not None else None
+        if (not m_cnt or facts is None or (facts.hg, facts.ag) != (hg, ag) or values is None
+                or facts.status != "FT" or m_cnt.group(5) != _COUNT_FIELDS[str(market_family).upper()]):
+            return NOT_SUPPORTED
+        side, direction, whole, half = m_cnt.groups()[:4]
+        h, a = values
+        n = h if side == "home" else a if side == "away" else h + a
+        return _ou(n, direction, _line(whole, half))
     # Yo Sports (2026-12-09): paradas de los dos porteros y "Equipo con más tiros a puerta" (90').
     if str(market_family or "").upper() in ("SAVES_TOTAL", "ON_TARGET_MOST"):
         if facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.status != "FT":

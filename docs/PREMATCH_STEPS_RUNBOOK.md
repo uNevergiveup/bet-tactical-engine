@@ -1109,10 +1109,22 @@ que GOALS_FT:
 | Goleador 1+/N+ y "Recibe una tarjeta" | `bwin_catalog.py`, `staking_and_policy.py` (priors por posición), `hour_batch_players.py` | Claves `player_player_scorer_{n}_plus_*` / `player_player_cards_1_plus_*`; tasa por 90' encogida al prior de su posición y binomial negativa, como remates y faltas. |
 | Tablero de props | `engine_numbers.secondary_pick_board` → `numeros_motor.json["props_para_pick_secundario"]` | Hasta 3 por familia (cuota ≤ 15), ordenados por ventaja del motor sobre el precio sin margen; con últimas 5/3 y minutos de muestra. |
 | Bloque de cierre | `cierre_decision_schema.py` | `"pick_secundario": [{"selection_id", "reason"}]`, máx. 2, junto a cualquier decisión. |
-| Registro | `prematch_steps.py check-cierre-decision --cierre-json` | Exige prop de jugador con número del motor; `llm_pivots` con `kind = PICK_SECUNDARIO`, sin stake. |
+| Registro | `prematch_steps.py check-cierre-decision --cierre-json` | Desde 2026-12-09 cualquier selección del catálogo, con o sin número del motor; `llm_pivots` con `kind = PICK_SECUNDARIO`, sin stake. |
 | Liquidación | `bet_engine/markets/player_settlement.py` vía `settle_any` / `settle-paper` | Goleador y tarjeta con eventos y alineaciones de la caché de API-Football (sin llamadas nuevas), por id de jugador; solo 90'; sin goles en propia ni penaltis fallados. Remates, a puerta, faltas (cometidas + recibidas) y asistencias con la estadística de jugador, solo si el partido terminó a 90'. Suplente = nulo; nombre que no casa o ambiguo = `NOT_SUPPORTED`. |
 
 El stake de props no cambia: `PROPS_EXPLORATORY_ONLY = True`. `tools/ledger_cli.py pivots-report` mide el pick secundario como los demás pivotes.
+
+### Mercados raros rescatables (2026-12-09)
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Tablero del encargo | `bet_engine/context/rare_markets.py` → `mercados_raros.json` y sección "Mercados raros rescatables" del encargo de cierre | (a) Familias de nicho con número del motor (remates, tiros a puerta, faltas, fueras de juego, paradas, córners/tarjetas por mitad y hándicap, tramos, duelos de jugadores): la selección con más diferencia motor − precio por mercado. (b) Todo mercado del catálogo sin número, con su precio sin margen, si se liquida `AUTO` o `MANUAL` y los datos con que se razona. Hasta 60 mercados en el encargo; el resto en el JSON. |
+| Liquidación automática nueva | `stats_settlement.settle_any`, `match_facts.team_stats_from_detail` | `SHOTS_COLLECTIVE`, `ON_TARGET_COLLECTIVE` y `FOULS_COLLECTIVE` de partido y equipo a 90' con "Total Shots", "Shots on Goal" y "Fouls" de API-Football (solo FT). |
+| Liquidación manual | `tools/ledger_cli.py pivots-pending` / `settle-pivot --id N --result ganada\|perdida\|nula --nota "<fuente>"` | Para lo que API-Football no cubre (zona del remate, de cabeza, palo, penaltis, córners por tramos). Solo filas sin liquidar o `NOT_SUPPORTED`; guarda `settlement_source = MANUAL` y el CLV. |
+
+En Betis–Como, con el código actual el catálogo baja de 184 a 98 mercados sin clasificar (duelos de
+jugadores, "Equipo con más tiros a puerta", hándicaps de córners y tarjetas, asiáticos y tramos ya
+tienen familia); los 98 restantes llegan al encargo por el tablero de mercados sin número.
 
 ### Calibración de props de jugador (2026-12-07)
 

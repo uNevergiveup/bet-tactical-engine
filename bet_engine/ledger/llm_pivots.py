@@ -91,7 +91,10 @@ def ensure_table(db_path: Path | str) -> None:
             conn.execute("ALTER TABLE llm_pivots ADD COLUMN p_llm REAL")
         # Migración aditiva (2026-12-06): el PICK_LLM es ancla del motor + ajustes de contexto del
         # LLM; guardar ambos permite medir si los ajustes mejoran o empeoran al ancla.
-        for col, sql_type in (("p_anchor", "REAL"), ("anchor_source", "TEXT"), ("context_pp", "REAL")):
+        # 2026-12-09: `settlement_source` = AUTO (settle-paper) o MANUAL (`ledger_cli.py settle-pivot`),
+        # para mercados raros que API-Football no cubre (de cabeza, desde fuera del área, penaltis...).
+        for col, sql_type in (("p_anchor", "REAL"), ("anchor_source", "TEXT"), ("context_pp", "REAL"),
+                              ("settlement_source", "TEXT"), ("settlement_note", "TEXT")):
             if col not in cols:
                 conn.execute(f"ALTER TABLE llm_pivots ADD COLUMN {col} {sql_type}")
         conn.commit()
@@ -279,6 +282,58 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
             counters[{"SETTLED": "settled", "VOID": "void"}.get(status, "not_supported")] += 1
         conn.commit()
     return counters
+
+
+MANUAL_RESULTS = {"ganada": (1, "SETTLED"), "perdida": (0, "SETTLED"), "nula": (None, "VOID")}
+
+
+def pending_manual(db_path: Path | str, *, now_utc: str | None = None, min_hours_after_kickoff: int = 3
+                   ) -> list[dict[str, Any]]:
+    """Picks y pivotes ya jugados que `settle-paper` no sabe liquidar (NOT_SUPPORTED o sin liquidar),
+    para cerrarlos a mano con `settle_manual`. Solo lectura."""
+    from datetime import timedelta
+
+    now = datetime.fromisoformat((now_utc or _now()).replace("Z", "+00:00"))
+    out = []
+    for row in pivots(db_path, "(settlement_status IS NULL OR settlement_status = 'NOT_SUPPORTED') "
+                               "AND kind != ?", (KIND_ADJUSTMENT,)):
+        try:
+            kickoff = datetime.fromisoformat(str(row.get("kickoff_utc")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if now >= kickoff + timedelta(hours=min_hours_after_kickoff):
+            out.append(row)
+    return out
+
+
+def settle_manual(db_path: Path | str, pivot_id: int, result: str, *, note: str | None = None,
+                  now_utc: str | None = None) -> dict[str, Any]:
+    """Liquida a mano un pick o pivote (decisión del usuario, 2026-12-09: «mientras haya data y se pueda
+    razonar, debe ser rescatable»). `result` = ganada | perdida | nula. No pisa una liquidación automática:
+    solo acepta filas sin liquidar o NOT_SUPPORTED. Añade el CLV igual que `settle_pivots`."""
+    if result not in MANUAL_RESULTS:
+        raise ValueError(f"resultado {result!r}: usa ganada, perdida o nula")
+    rows = pivots(db_path, "id = ?", (int(pivot_id),))
+    if not rows:
+        raise ValueError(f"no hay pick o pivote con id {pivot_id}")
+    row = rows[0]
+    if row.get("settlement_status") not in (None, "NOT_SUPPORTED"):
+        raise ValueError(f"el id {pivot_id} ya está liquidado ({row['settlement_status']}, "
+                         f"{row.get('settlement_source') or 'AUTO'})")
+    value, status = MANUAL_RESULTS[result]
+    profit = round(float(row["odd_at_pivot"]) - 1.0, 4) if value == 1 else (-1.0 if value == 0 else 0.0)
+    ensure_table(db_path)
+    with closing(store._connect(db_path)) as conn:
+        odd_close, odd_close_utc = _close_odd(conn, row)
+        clv = round(float(row["odd_at_pivot"]) / odd_close - 1.0, 4) if odd_close else None
+        conn.execute(
+            """UPDATE llm_pivots SET result = ?, settlement_status = ?, profit_units = ?, settled_utc = ?,
+               odd_close = ?, odd_close_utc = ?, clv_pct = ?, settlement_source = 'MANUAL', settlement_note = ?
+               WHERE id = ?""",
+            (value, status, profit, now_utc or _now(), odd_close, odd_close_utc, clv, note, int(pivot_id)))
+        conn.commit()
+    return {**row, "result": value, "settlement_status": status, "profit_units": profit, "clv_pct": clv,
+            "settlement_source": "MANUAL", "settlement_note": note}
 
 
 def pivots_report(db_path: Path | str, kind: str | None = None) -> dict[str, Any]:

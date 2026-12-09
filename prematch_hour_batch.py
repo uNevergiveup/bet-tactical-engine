@@ -2562,6 +2562,23 @@ def _prop_estimates_from_packet(steps, lote_path):
     return out
 
 
+def _rare_markets_lines(steps, row, numbers_doc, event_output):
+    """Mercados raros y sin número del motor como candidatos rescatables (2026-12-09). Escribe
+    `mercados_raros.json` junto al encargo; nunca bloquea el cierre."""
+    from bet_engine.context import rare_markets
+
+    catalog = Path(row["catalog"]) if row.get("catalog") else None
+    if catalog is None or not catalog.is_file():
+        return []
+    try:
+        doc = rare_markets.board(steps._read_json(catalog).get("entries") or [], numbers_doc)
+        steps._atomic_json(Path(event_output) / "mercados_raros.json", doc)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"  [WARN] {row.get('fixture_id')}: tablero de mercados raros no disponible: {exc}")
+        return []
+    return rare_markets.board_lines(doc)
+
+
 def _duel_and_referee_lines(row):
     """Duelos de banda y árbitro para el encargo del cierre (2026-12-09, post-mortem Betis–Como)."""
     from bet_engine.context.wing_duels import duel_lines
@@ -3291,6 +3308,7 @@ def refresh(args, steps):
                         f"u5 {r.get('u5_aciertos')}/5 · u3 {r.get('u3_aciertos')}/3 · pos {r.get('posicion')}")
             from bet_engine.context import backup_pick
             lines.extend(backup_pick.board_lines(backup_pick.board(numbers_doc.get("filas") or [])))
+            lines.extend(_rare_markets_lines(steps, row, numbers_doc, event_output))
         else:
             lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
                          "posible; decide entre NO_BET y la ratificación de la boleta.")
