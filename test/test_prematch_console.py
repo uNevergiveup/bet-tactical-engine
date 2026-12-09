@@ -319,7 +319,8 @@ class BatchAndLlmTests(ConsoleTestBase):
                                             "--file", str(bad), "--db", str(db)))
         self.assertEqual((code, doc["status"]), (2, pc.NEEDS_MANUAL))
         self.assertEqual(doc["reason"], "INVALIDO_FORMATO")
-        self.assertTrue(Path(doc["paths"]["backup"]).is_file())  # la respuesta buena anterior se conserva
+        self.assertNotIn("backup", doc["paths"])  # sin copias .bak (decisión del usuario, 2026-12-09)
+        self.assertEqual(list(dest.parent.glob("*.bak")), [])
 
     def test_llm_import_prefinalistas(self) -> None:
         bad = self.root / "pref.json"

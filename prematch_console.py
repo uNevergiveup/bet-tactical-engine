@@ -766,7 +766,7 @@ def _has_research_header(path: Path) -> bool:
 
 
 def _research_header(dest: Path) -> str:
-    """Cabecera de la respuesta esperada: la del archivo actual o, si ya se perdió, la de su copia .bak más reciente."""
+    """Cabecera de la respuesta esperada: la del archivo actual o, si ya se perdió, la de una copia .bak antigua (ya no se crean)."""
     candidates = [dest, *sorted(dest.parent.glob(dest.name + ".*.bak"), reverse=True)]
     for c in candidates:
         if c.is_file():
@@ -776,18 +776,11 @@ def _research_header(dest: Path) -> str:
     return ""
 
 
-def _install_file(source: Path, dest: Path, now: datetime) -> Path | None:
-    """Copia `source` a `dest`; si ya había otra respuesta distinta la conserva como copia `.bak`."""
+def _install_file(source: Path, dest: Path) -> None:
+    """Copia `source` a `dest` sobrescribiendo la respuesta anterior, sin dejar copias `.bak` (decisión del usuario, 2026-12-09)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    backup = None
-    if dest.is_file():
-        if dest.read_bytes() == source.read_bytes():
-            return None
-        backup = dest.with_name(f"{dest.name}.{now:%Y%m%dT%H%M%SZ}.bak")
-        shutil.copy2(dest, backup)
     if source.resolve() != dest.resolve():
         shutil.copyfile(source, dest)
-    return backup
 
 
 def cmd_llm_import(args: argparse.Namespace, steps) -> int:
@@ -797,7 +790,6 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
     target = resolve_llm_target(steps, args)
     stage = target["stage"]
     dest = Path(target["response"])
-    now = _now(steps, args)
     paths: dict[str, Any] = {"response": dest}
 
     if stage == "preseleccion":
@@ -817,10 +809,10 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
                                 "hint": "El JSON de prefinalistas necesita la clave `candidates` (lista)."},
                    data={"stage": stage, "validation": "MISSING_CANDIDATES_LIST"})
             return 0
-        backup = _install_file(source, dest, now)
+        _install_file(source, dest)
         print(f"[llm-import] prefinalistas guardados en {dest} ({len(doc['candidates'])} candidatos)")
         record("llm-import", "COMPLETED", "PREFINALISTAS_IMPORTED", {"candidates": len(doc["candidates"])},
-               {**paths, "backup": backup},
+               paths,
                next_action={"command": f"hour-batch-research --eval-dir {target['eval_dir']} --hour {args.hour:%H:%M} "
                                        f"--shortlist {dest}",
                             "hint": "Prepara la investigación o pasa directamente a hour-batch-schedule/refresh."},
@@ -834,18 +826,18 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
             merged = source.with_name(source.name + ".merged")
             merged.write_text(header + "\n\n" + source.read_text(encoding="utf-8").lstrip("\n"), encoding="utf-8")
             try:
-                backup = _install_file(merged, dest, now)
+                _install_file(merged, dest)
             finally:
                 merged.unlink(missing_ok=True)
         else:
-            backup = _install_file(source, dest, now)
+            _install_file(source, dest)
         print(f"[llm-import] informe de research guardado en {dest}")
-        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, {**paths, "backup": backup},
+        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, paths,
                data={"stage": stage})
         return 0
 
     # cierre: copiar y validar con la comprobación existente (check-cierre-decision).
-    backup = _install_file(source, dest, now)
+    _install_file(source, dest)
     check_argv = ["check-cierre-decision", "--response", str(dest), "--fixture-id", str(args.fixture_id)]
     if getattr(args, "db", None):
         check_argv += ["--db", str(args.db)]
@@ -860,8 +852,6 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
         rc = int(check_args.func(check_args) or 0)
     verdict = buffer.getvalue().strip()
     print(verdict)
-    if backup:
-        paths["backup"] = backup
     if rc != 0:
         record("llm-import", NEEDS_MANUAL, verdict.split(" ")[0] if verdict else "INVALIDO_FORMATO", {}, paths,
                next_action={"command": "llm-import … --file RESPUESTA_CORREGIDA",
