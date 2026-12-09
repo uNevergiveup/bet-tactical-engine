@@ -11,8 +11,10 @@ y el tipo de selección (``OT_ONE``, ``OT_OVER``...), nunca el texto en español
 
 Lo que no tiene equivalente seguro en Bwin se conserva con su nombre de
 YoSports y el sufijo ``(YoSports)`` para que el motor lo vea como no modelado
-en vez de confundirlo con un mercado Bwin. Tampoco se traducen las tarjetas ni
-las paradas sin equipo: Kambi y Bwin no cuentan igual (reglas de Bwin 24e).
+en vez de confundirlo con un mercado Bwin. No se traducen los totales de tarjetas
+de equipo/partido (Kambi y Bwin no cuentan igual la roja, regla 24e de Bwin) ni las
+paradas sin equipo. Los conteos de Opta (tiros, a puerta, faltas, fueras de juego)
+se traducen con los dos lados del Más/Menos para que el motor quite el margen.
 """
 from __future__ import annotations
 
@@ -25,6 +27,19 @@ PERIODS = (
     (re.compile(r"\s*-\s*2nd Half$", re.I), "2ª parte"),
 )
 SIDE = {"OT_ONE": "home", "OT_CROSS": "draw", "OT_TWO": "away"}
+# Conteos de partido/equipo de Kambi (Opta) -> títulos que `bwin_catalog` ya reconoce, con
+# selección "Más de X,5" / "Menos de X,5". El sufijo "(Settled using Opta data)" se ignora.
+_OPTA = r"(?: \(.*\))?"
+COUNT_MARKETS = (
+    (rf"Total Shots on Target by (?P<team>.+?){_OPTA}", "{team}: Tiros a portería"),
+    (rf"Total Shots on Target{_OPTA}", "Tiros a portería del partido"),
+    (rf"Total Shots by (?P<team>.+?){_OPTA}", "{team}: Tiros"),
+    (rf"Total Shots{_OPTA}", "Tiros del partido"),
+    (rf"Total Fouls conceded by (?P<team>.+?){_OPTA}", "{team}: Faltas"),
+    (rf"Total Fouls conceded{_OPTA}", "Faltas del partido"),
+    (rf"Total Offsides by (?P<team>.+?){_OPTA}", "{team}: Fueras de juego"),
+    (rf"Total Offsides{_OPTA}", "Fueras de juego del partido"),
+)
 
 
 def num(value: float) -> str:
@@ -193,27 +208,38 @@ def translate_row(row: dict, home: str, away: str) -> tuple[str, str] | None:
             return "Jugador - Total de asistencias (1+)", player
         if label.startswith("To score or give an assist") and yes and line in (None, 1.0):
             return "Jugador marca o asiste", player
+        # "Recibe una tarjeta" (amarilla o roja, como Bwin). Antes salía nativo con la selección
+        # "<jugador> Sí 1" y el nombre no casaba con el historial de API-Football.
+        if label == "To Get a Card" and yes and line in (None, 1.0):
+            return "Recibe una tarjeta", player
         n = _plus(row)
         if n and label.lower().startswith("player's shots on target"):
             return f"Jugador - Total de tiros a portería ({n}+)", player
         if n and re.match(r"player's (total )?shots( \(|$)", label, re.I):
             return f"Jugador - Total de tiros ({n}+)", player
+        # Faltas cometidas del jugador (Kambi "fouls conceded" = cometidas; Bwin regla 60).
+        if n and re.match(r"player's fouls conceded( \(|$)", label, re.I):
+            return f"Jugador - Total de faltas ({n}+)", player
 
-    # Conteos del partido/equipo en formato Bwin "N+ ..." (solo lado "Más de").
-    n = _plus(row)
-    if n and period == "Tiempo reglamentario":
-        if re.fullmatch(r"Total Shots on Target( \(.*\))?", label, re.I):
-            return "Tiros a portería del partido", f"{n}+ tiros a portería"
-        m = re.fullmatch(r"Total Shots on Target by (.+?)( \(.*\))?", label, re.I)
-        if m:
+    # Conteos del partido/equipo (2026-12-09): los DOS lados del Más/Menos, no solo el "N+".
+    # Con la apuesta contraria el motor quita el margen del propio mercado; antes el "Menos de" se
+    # perdía y el ancla usaba el mayor margen de dos vías del partido (~12 %, córners por mitad).
+    if period == "Tiempo reglamentario":
+        sel = _ou(row)
+        for pattern, title in COUNT_MARKETS:
+            m = re.fullmatch(pattern, label, re.I)
+            if not m:
+                continue
+            if m.groupdict().get("team") is None:
+                return (title.format(team=""), sel) if sel else None
+            team = _team_of(m.group("team"), home, away)
+            return (title.format(team=team), sel) if team and sel else None
+        # Paradas del portero de un equipo: Bwin "<Equipo>: Paradas del portero" · "N+ paradas".
+        m = re.fullmatch(r"Goalkeeper Saves - (.+?)( \(.*\))?", label, re.I)
+        n = _plus(row)
+        if m and n:
             team = _team_of(m.group(1), home, away)
-            return (f"{team}: Tiros a portería", f"{n}+ tiros a portería") if team else None
-        if re.fullmatch(r"Total Shots( \(.*\))?", label, re.I):
-            return "Tiros del partido", f"{n}+ tiros"
-        m = re.fullmatch(r"Total Shots by (.+?)( \(.*\))?", label, re.I)
-        if m:
-            team = _team_of(m.group(1), home, away)
-            return (f"{team}: Tiros", f"{n}+ tiros") if team else None
+            return (f"{team}: Paradas del portero", f"{n}+ paradas") if team else None
     return None
 
 

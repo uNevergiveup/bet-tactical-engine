@@ -256,7 +256,33 @@ class DialectTests(unittest.TestCase):
                                   outcome_type="OT_UNDER", participante="Saka", linea=1.5))
         self.assertEqual(self.tr(mercado_en="Total Shots on Target (Settled using Opta data)",
                                  outcome_type="OT_OVER", linea=8.5),
-                         ("Tiros a portería del partido", "9+ tiros a portería"))
+                         ("Tiros a portería del partido", "Más de 8,5"))
+
+    def test_counts_both_sides_fouls_saves_cards(self):
+        # Conteos de Opta: los dos lados del Más/Menos, para quitar el margen del propio mercado.
+        self.assertEqual(self.tr(mercado_en="Total Shots by Arsenal (Settled using Opta data)",
+                                 outcome_type="OT_UNDER", linea=14.5), ("Arsenal: Tiros", "Menos de 14,5"))
+        self.assertEqual(self.tr(mercado_en="Total Shots (Settled using Opta data)", outcome_type="OT_UNDER",
+                                 linea=27.5), ("Tiros del partido", "Menos de 27,5"))
+        self.assertEqual(self.tr(mercado_en="Total Shots on Target by Real Madrid (Settled using Opta data)",
+                                 outcome_type="OT_UNDER", linea=4.5),
+                         ("Real Madrid: Tiros a portería", "Menos de 4,5"))
+        self.assertEqual(self.tr(mercado_en="Total Fouls conceded by Arsenal (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=10.5), ("Arsenal: Faltas", "Más de 10,5"))
+        self.assertEqual(self.tr(mercado_en="Total Fouls conceded (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=22.5), ("Faltas del partido", "Más de 22,5"))
+        self.assertEqual(self.tr(mercado_en="Total Offsides (Settled using Opta data)", outcome_type="OT_OVER",
+                                 linea=3.5), ("Fueras de juego del partido", "Más de 3,5"))
+        self.assertEqual(self.tr(mercado_en="Goalkeeper Saves - Arsenal (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=2.5), ("Arsenal: Paradas del portero", "3+ paradas"))
+        self.assertIsNone(self.tr(mercado_en="Goalkeeper Saves (Settled using Opta data)",
+                                  outcome_type="OT_OVER", linea=5.5))
+        self.assertEqual(self.tr(mercado_en="Player's fouls conceded (Settled using Opta data)",
+                                 outcome_type="OT_OVER", participante="Rice", linea=1.5),
+                         ("Jugador - Total de faltas (2+)", "Rice"))
+        self.assertEqual(self.tr(mercado_en="To Get a Card", outcome_type="OT_YES", participante="Rice", linea=1.0),
+                         ("Recibe una tarjeta", "Rice"))
+        self.assertIsNone(self.tr(mercado_en="To Get a Red Card", outcome_type="OT_YES", participante="Rice"))
 
     def test_no_translation_for_cards_and_native_suffix(self):
         self.assertIsNone(self.tr(mercado_en="Total Cards", outcome_type="OT_OVER", linea=4.5))
