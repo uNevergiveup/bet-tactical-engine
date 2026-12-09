@@ -46,7 +46,8 @@ CARD_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY", "CAR
 SUPPORTED_FAMILIES = (frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES | goal_derived.FAMILIES
                       | minute_derived.FAMILIES | half_stats_markets.FAMILIES
                       | half_goal_markets.TIMELINE_FAMILIES | player_settlement.FAMILIES
-                      | {"EUROPEAN_HANDICAP_1X2_H1", "SAVES_TEAM", "SAVES_TOTAL", "ON_TARGET_MOST"})
+                      | {"EUROPEAN_HANDICAP_1X2_H1", "SAVES_TEAM", "SAVES_TOTAL", "ON_TARGET_MOST",
+                         "OFFSIDES_COLLECTIVE"})
 
 _COUNT_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 _BOTH_RE = re.compile(r"^\s*(\d+)\s*\+\s*·\s*(s[ií]|no)\s*$", re.I)
@@ -70,6 +71,7 @@ class MatchFacts:
     players: dict[str, Any] | None = None  # titulares, goleadores y amonestados a 90' (player_settlement)
     saves: tuple[int, int] | None = None   # paradas del portero (local, visitante), 2026-12-08
     on_target: tuple[int, int] | None = None  # tiros a puerta (local, visitante), 2026-12-09
+    offsides: tuple[int, int] | None = None   # fueras de juego (local, visitante), 2026-12-09
 
     def half_facts(self) -> "half_stats_markets.HalfFacts":
         cards = None
@@ -238,6 +240,16 @@ def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int,
         if not m_sv or facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.saves is None or facts.status != "FT":
             return NOT_SUPPORTED
         return facts.saves[0 if m_sv.group(1) == "home" else 1] >= int(m_sv.group(2))
+    # Fueras de juego del partido / equipo (Yo Sports, 2026-12-09): 90' (las estadísticas incluyen la prórroga).
+    if str(market_family or "").upper() == "OFFSIDES_COLLECTIVE":
+        m_off = re.fullmatch(r"(?:(home|away)_)?(over|under)_(\d+)_5_offsides", str(canonical_key or ""))
+        if (not m_off or facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.offsides is None
+                or facts.status != "FT"):
+            return NOT_SUPPORTED
+        side, direction, whole = m_off.groups()
+        h, a = facts.offsides
+        n = h if side == "home" else a if side == "away" else h + a
+        return n > int(whole) if direction == "over" else n <= int(whole)
     # Yo Sports (2026-12-09): paradas de los dos porteros y "Equipo con más tiros a puerta" (90').
     if str(market_family or "").upper() in ("SAVES_TOTAL", "ON_TARGET_MOST"):
         if facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.status != "FT":

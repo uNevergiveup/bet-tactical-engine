@@ -66,7 +66,7 @@ COLLECTIVE_COUNT_METRICS = {
     "OFFSIDES_COLLECTIVE": "offsides",
 }
 # Conteos de equipo/partido que el motor sabe modelar (familias SHOTS y FOULS de distributions.py).
-MODELABLE_COUNT_FAMILIES = frozenset({"SHOTS_COLLECTIVE", "FOULS_COLLECTIVE"})
+MODELABLE_COUNT_FAMILIES = frozenset({"SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "OFFSIDES_COLLECTIVE"})
 _COLLECTIVE_HEADERS = {
     "tiros": "SHOTS_COLLECTIVE", "tiros a porteria": "ON_TARGET_COLLECTIVE",
     "tiros a puerta": "ON_TARGET_COLLECTIVE", "remates a puerta": "ON_TARGET_COLLECTIVE",

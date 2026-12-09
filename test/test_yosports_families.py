@@ -206,5 +206,44 @@ class PlayerTests(unittest.TestCase):
         self.assertIn("PLAYER_EITHER_SCORES", hbp.PAIR_FAMILIES)
 
 
+class OffsidesTests(unittest.TestCase):
+    def test_offsides_catalog_model_and_settlement(self) -> None:
+        cat = _catalog([("Fueras de juego del partido", ["Más de 3,5 : 1.9", "Menos de 3,5 : 1.8"]),
+                        (f"{HOME}: Fueras de juego", ["Más de 1,5 : 1.7"])])
+        by = {(e["market_header_literal"], e["selection_literal"]): e for e in cat["entries"]}
+        tot = by[("Fueras de juego del partido", "Más de 3,5")]
+        self.assertEqual((tot["market_family"], tot["canonical_key"]), ("OFFSIDES_COLLECTIVE", "over_3_5_offsides"))
+        self.assertEqual(by[(f"{HOME}: Fueras de juego", "Más de 1,5")]["canonical_key"], "home_over_1_5_offsides")
+        self.assertTrue(_is_modelable_unverified(tot))
+        from dataclasses import replace
+
+        from test_card_model import _bundle
+        from bet_engine.modeling.distributions import CoherentMatchModeler
+        from bet_engine.modeling.tactical_enhancements import enhance_match_model
+
+        def with_offsides(m, own, conc):
+            return replace(m, own_metrics={**m.own_metrics, "offsides": own},
+                           conceded_metrics={**m.conceded_metrics, "offsides": conc})
+
+        base = _bundle()
+        bundle = replace(base, home_matches=tuple(with_offsides(m, 3.0, 1.0) for m in base.home_matches),
+                         away_matches=tuple(with_offsides(m, 1.0, 2.0) for m in base.away_matches))
+        model = enhance_match_model(bundle, CoherentMatchModeler.build_model(bundle))
+        self.assertIn("OFFSIDES", model.families)
+        self.assertNotIn("OFFSIDES", enhance_match_model(base, CoherentMatchModeler.build_model(base)).families)
+        out = {o.selection_key: o for o in BwinMarketEvaluator.evaluate_standard_markets(
+            bundle, model, odds_map={"over_3_5_offsides": 1.9, "under_3_5_offsides": 1.8,
+                                     "home_over_1_5_offsides": 1.7, "away_over_1_5_offsides": 1.7})}
+        self.assertEqual(out["over_3_5_offsides"].market_family, "OFFSIDES")
+        self.assertAlmostEqual(out["over_3_5_offsides"].p_model + out["under_3_5_offsides"].p_model, 1.0, places=3)
+        self.assertGreater(out["home_over_1_5_offsides"].p_model, out["away_over_1_5_offsides"].p_model)
+        facts = MatchFacts(hg=1, ag=0, status="FT", offsides=(3, 1))
+        self.assertIs(settle_any("OFFSIDES_COLLECTIVE", "over_3_5_offsides", hg=1, ag=0, facts=facts), True)
+        self.assertIs(settle_any("OFFSIDES_COLLECTIVE", "home_over_1_5_offsides", hg=1, ag=0, facts=facts), True)
+        self.assertIs(settle_any("OFFSIDES_COLLECTIVE", "away_over_1_5_offsides", hg=1, ag=0, facts=facts), False)
+        self.assertEqual(settle_any("OFFSIDES_COLLECTIVE", "over_3_5_offsides", hg=1, ag=0,
+                                    facts=MatchFacts(hg=1, ag=0, status="AET", offsides=(3, 1))), NOT_SUPPORTED)
+
+
 if __name__ == "__main__":
     unittest.main()

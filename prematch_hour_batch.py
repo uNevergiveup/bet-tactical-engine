@@ -164,7 +164,7 @@ MODELABLE_UNVERIFIED_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARD
                                            "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "SAVES_TEAM",
                                            # Yo Sports (2026-12-09): tarjetas por mitad y hándicap, más a puerta, paradas.
                                            "CARDS_MOST", "CARDS_MOST_H1", "CARDS_MOST_H2", "CARDS_HANDICAP_3W",
-                                           "ON_TARGET_MOST", "SAVES_TOTAL"})
+                                           "ON_TARGET_MOST", "SAVES_TOTAL", "OFFSIDES_COLLECTIVE"})
 # Familias de mitad cuya clave ya lleva el periodo (hs_k_most_h1_…): no exigen ámbito FT.
 _HALF_KEYED_UNVERIFIED = frozenset({"CARDS_MOST_H1", "CARDS_MOST_H2"})
 

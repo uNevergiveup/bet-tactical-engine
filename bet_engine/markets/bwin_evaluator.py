@@ -24,7 +24,7 @@ from bet_engine.modeling.distributions import dixon_coles_joint_grid
 from .market_equivalence import audit_snapshot_equivalences, canonicalize_selection_key
 
 _DYNAMIC_OU_KEY_RE = re.compile(
-    r"^(?:(h1)_)?(?:(home|away)_)?(over|under)_(\d+_\d+)_(goals|corners|cards|shots|on_target|fouls)$"
+    r"^(?:(h1)_)?(?:(home|away)_)?(over|under)_(\d+_\d+)_(goals|corners|cards|shots|on_target|fouls|offsides)$"
 )
 
 _SAVES_KEY_RE = re.compile(r"^(home|away)_saves_(\d+)_plus$")
@@ -39,6 +39,7 @@ _METRIC_TO_FAMILY = {
     ("shots", False): ("SHOTS", "shots", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("on_target", False): ("ON_TARGET", "on_target", "OVER_UNDER_HALF_LINE_REGULATION"),
     ("fouls", False): ("FOULS", "fouls", "OVER_UNDER_HALF_LINE_REGULATION"),
+    ("offsides", False): ("OFFSIDES", "offsides", "OVER_UNDER_HALF_LINE_REGULATION"),
 }
 
 
