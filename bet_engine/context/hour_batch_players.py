@@ -323,6 +323,13 @@ def _threshold(entry):
     return int(line) if line.isdecimal() and int(line) > 0 and entry.get("direction") == f"{line}+" else None
 
 
+# Yo Sports (2026-12-09): familias que se modelan con la estadística de otra (goleador en la 1.ª
+# parte = goles; duelos = a puerta o goles de cada jugador). Priors, escala y rival de la base.
+BASE_FAMILY = {"PLAYER_SCORER_H1": "PLAYER_SCORER", "PLAYER_H2H_ON_TARGET": "PLAYER_ON_TARGET",
+               "PLAYER_H2H_GOALS": "PLAYER_SCORER", "PLAYER_EITHER_SCORES": "PLAYER_SCORER"}
+PAIR_FAMILIES = frozenset({"PLAYER_H2H_ON_TARGET", "PLAYER_H2H_GOALS", "PLAYER_EITHER_SCORES"})
+
+
 def link_player_props(entries, history, match, cutoff):
     props = [entry for entry in entries if entry["target_scope"] == "PLAYER"]
     if not props:
@@ -333,58 +340,76 @@ def link_player_props(entries, history, match, cutoff):
         for game in games.values():
             names[_norm_name(game["name"])].add(key)
 
+    def evidence_for(offered, family, threshold):
+        """(estado, evidencia o None) de un jugador para la estadística de `family`."""
+        matches, identity_basis = resolve_player(offered, names)
+        base = BASE_FAMILY.get(family, family)
+        if base not in METRICS or threshold is None:
+            return "STATISTIC_OR_THRESHOLD_NOT_IMPLEMENTED", None
+        if not players:
+            return "NO_LINKED_PLAYER_HISTORY", None
+        if len(matches) != 1:
+            return ("AMBIGUOUS_PLAYER_NAME" if matches else "PLAYER_ID_NOT_RESOLVED_FROM_HISTORY"), None
+        side, pid = next(iter(matches))
+        games = players[side, pid]
+        metric, fields = METRICS[base]
+        sample = []
+        for game in sorted(games.values(), key=lambda item: item["kickoff_utc"], reverse=True):
+            values = [stat_value(game["stats"], block, key) for block, key in fields]
+            if all(value is not None for value in values):
+                row_out = {k: v for k, v in game.items() if k not in {"name", "stats"}}
+                micro = _extract_player_micro(game["stats"], metric)
+                if micro:
+                    row_out["micro"] = micro
+                row_out["value"] = sum(values)
+                sample.append(row_out)
+        sample, sample_scope = choose_sample_scope(sample)
+        minutes = sum(game["minutes"] for game in sample)
+        if len(sample) < MIN_PLAYER_SAMPLE_MATCHES or minutes < MIN_PLAYER_SAMPLE_MINUTES:
+            return "INSUFFICIENT_OBSERVED_SAMPLE", None
+        status = "DESCRIPTIVE_XI_PENDING"
+        ev_doc = {
+            "status": status, "player_id": pid, "side": side,
+            "identity_basis": identity_basis,
+            "sample_competition_id": match["league_id"], "sample_season": match["season"],
+            "sample_scope": sample_scope,
+            "sample_competitions": dict(Counter(str(game.get("league_name") or game.get("league_id"))
+                                                for game in sample)),
+            "metric": metric, "threshold_at_least": threshold, "n_valid": len(sample),
+            "n_missing_metric_in_observed_appearances": sum(
+                1 for game in games.values()
+                if sample_scope == SCOPE_SEASON or game.get("same_competition", True)) - len(sample), "valid_minutes": minutes,
+            "hits": sum(game["value"] >= threshold for game in sample), "sample": sample,
+        }
+        if side in coaches:
+            ev_doc["recent_coach_in_sample"] = coaches[side]
+        from bet_engine.markets.staking_and_policy import player_props_params
+
+        ev_doc["opponent_factor"] = round(
+            opponent_factor(match, side, base, cutoff, player_props_params().get("opponent")), 4)
+        return status, ev_doc
+
     linked, coverage = {}, defaultdict(Counter)
     for entry in props:
         family = entry["market_family"]
-        status = "DESCRIPTIVE_XI_PENDING"
-        threshold = _threshold(entry)
-        matches, identity_basis = resolve_player(entry.get("target_entity"), names)
         if entry["temporal_scope"] != "FT":
             status = "PERIOD_NOT_SUPPORTED"
-        elif family not in METRICS or threshold is None:
-            status = "STATISTIC_OR_THRESHOLD_NOT_IMPLEMENTED"
-        elif not players:
-            status = "NO_LINKED_PLAYER_HISTORY"
-        elif len(matches) != 1:
-            status = "AMBIGUOUS_PLAYER_NAME" if matches else "PLAYER_ID_NOT_RESOLVED_FROM_HISTORY"
+        elif family in PAIR_FAMILIES:
+            pair = [p.strip() for p in str(entry.get("target_entity") or "").split("||")]
+            docs = [evidence_for(name, family, 1) for name in pair] if len(pair) == 2 else []
+            bad = next((st for st, doc in docs if doc is None), None) if docs else "PAIR_NOT_PARSED"
+            status = bad or "DESCRIPTIVE_XI_PENDING"
+            if not bad:
+                (_, ev_a), (_, ev_b) = docs
+                pick = str(entry.get("direction") or "")
+                # La evidencia de primer nivel es la del jugador elegido (o la del primero en empate /
+                # "cualquiera"), para el contexto de XI; las dos van en `pair`.
+                lead = ev_b if pick == "b" else ev_a
+                linked[entry["selection_id"]] = {**lead, "pair": [ev_a, ev_b], "pair_names": pair,
+                                                 "pair_pick": pick, "pair_family": family}
         else:
-            side, pid = next(iter(matches))
-            games = players[side, pid]
-            metric, fields = METRICS[family]
-            sample = []
-            for game in sorted(games.values(), key=lambda item: item["kickoff_utc"], reverse=True):
-                values = [stat_value(game["stats"], block, key) for block, key in fields]
-                if all(value is not None for value in values):
-                    row_out = {k: v for k, v in game.items() if k not in {"name", "stats"}}
-                    micro = _extract_player_micro(game["stats"], metric)
-                    if micro:
-                        row_out["micro"] = micro
-                    row_out["value"] = sum(values)
-                    sample.append(row_out)
-            sample, sample_scope = choose_sample_scope(sample)
-            minutes = sum(game["minutes"] for game in sample)
-            if len(sample) < MIN_PLAYER_SAMPLE_MATCHES or minutes < MIN_PLAYER_SAMPLE_MINUTES:
-                status = "INSUFFICIENT_OBSERVED_SAMPLE"
-            else:
-                ev_doc = {
-                    "status": status, "player_id": pid, "side": side,
-                    "identity_basis": identity_basis,
-                    "sample_competition_id": match["league_id"], "sample_season": match["season"],
-                    "sample_scope": sample_scope,
-                    "sample_competitions": dict(Counter(str(game.get("league_name") or game.get("league_id"))
-                                                        for game in sample)),
-                    "metric": metric, "threshold_at_least": threshold, "n_valid": len(sample),
-                    "n_missing_metric_in_observed_appearances": sum(
-                        1 for game in games.values()
-                        if sample_scope == SCOPE_SEASON or game.get("same_competition", True)) - len(sample), "valid_minutes": minutes,
-                    "hits": sum(game["value"] >= threshold for game in sample), "sample": sample,
-                }
-                if side in coaches:
-                    ev_doc["recent_coach_in_sample"] = coaches[side]
-                from bet_engine.markets.staking_and_policy import player_props_params
-
-                ev_doc["opponent_factor"] = round(
-                    opponent_factor(match, side, family, cutoff, player_props_params().get("opponent")), 4)
+            status, ev_doc = evidence_for(entry.get("target_entity"), family, _threshold(entry))
+            if ev_doc is not None:
                 linked[entry["selection_id"]] = ev_doc
         coverage[family][status] += 1
     return linked, {"priced_player_options": len(props), "by_family": coverage}, list(sources.values())

@@ -275,8 +275,8 @@ class DialectTests(unittest.TestCase):
                                  linea=3.5), ("Fueras de juego del partido", "Más de 3,5"))
         self.assertEqual(self.tr(mercado_en="Goalkeeper Saves - Arsenal (Settled using Opta data)",
                                  outcome_type="OT_OVER", linea=2.5), ("Arsenal: Paradas del portero", "3+ paradas"))
-        self.assertIsNone(self.tr(mercado_en="Goalkeeper Saves (Settled using Opta data)",
-                                  outcome_type="OT_OVER", linea=5.5))
+        self.assertEqual(self.tr(mercado_en="Goalkeeper Saves (Settled using Opta data)",
+                                 outcome_type="OT_OVER", linea=5.5), ("Paradas del portero del partido", "6+ paradas"))
         self.assertEqual(self.tr(mercado_en="Player's fouls conceded (Settled using Opta data)",
                                  outcome_type="OT_OVER", participante="Rice", linea=1.5),
                          ("Jugador - Total de faltas (2+)", "Rice"))
@@ -284,13 +284,61 @@ class DialectTests(unittest.TestCase):
                          ("Recibe una tarjeta", "Rice"))
         self.assertIsNone(self.tr(mercado_en="To Get a Red Card", outcome_type="OT_YES", participante="Rice"))
 
-    def test_no_translation_for_cards_and_native_suffix(self):
-        self.assertIsNone(self.tr(mercado_en="Total Cards", outcome_type="OT_OVER", linea=4.5))
-        rows, stats = dialect.to_bwin_dialect([{"mercado": "Total asiático", "mercado_en": "Asian Total",
-                                                "seleccion": "Más de 3.75", "outcome_type": "OT_OVER",
-                                                "linea": 3.75, "cuota": "1.73"}], "Arsenal", "Real Madrid")
-        self.assertEqual((rows[0]["mercado"], rows[0]["seleccion"]), ("Total asiático (YoSports)", "Más de 3,75"))
+    def test_native_suffix_for_excluded_markets(self):
+        rows, stats = dialect.to_bwin_dialect([{"mercado": "Penaltis concedidos", "mercado_en": "Total Penalties Awarded",
+                                                "seleccion": "Más de 0.5", "outcome_type": "OT_OVER",
+                                                "linea": 0.5, "cuota": "3.10"}], "Arsenal", "Real Madrid")
+        self.assertEqual((rows[0]["mercado"], rows[0]["seleccion"]), ("Penaltis concedidos (YoSports)", "Más de 0,5"))
         self.assertEqual(stats, {"translated": 0, "native": 1, "duplicates": 0})
+
+    def test_cards_handicaps_asian_and_team_markets(self):
+        # 2026-12-09: tarjetas con el conteo de Bwin (roja = 2), hándicaps 1X2 de córners/tarjetas, total asiático.
+        self.assertEqual(self.tr(mercado_en="Total Cards", outcome_type="OT_OVER", linea=4.5),
+                         ("Total de tarjetas | Tiempo reglamentario", "Más de 4,5"))
+        self.assertEqual(self.tr(mercado_en="Total Cards - Arsenal", outcome_type="OT_UNDER", linea=1.5),
+                         ("Arsenal - Total de tarjetas | Tiempo reglamentario", "Menos de 1,5"))
+        self.assertEqual(self.tr(mercado_en="Most Cards - 2nd Half", outcome_type="OT_TWO"),
+                         ("Más tarjetas | 2ª parte", "Real Madrid"))
+        self.assertEqual(self.tr(mercado_en="Corners 3-Way Handicap", outcome_type="OT_TWO", linea=2.0),
+                         ("Hándicap de córners 1X2 (2)", "Real Madrid -2"))
+        self.assertEqual(self.tr(mercado_en="Cards 3-Way Handicap", outcome_type="OT_CROSS", linea=-1.0),
+                         ("Hándicap de tarjetas 1X2 (-1)", "Hándicap empate"))
+        self.assertEqual(self.tr(mercado_en="Asian Total - 1st Half", outcome_type="OT_UNDER", linea=1.25),
+                         ("Total de goles asiático | 1ª parte", "Menos de 1,25"))
+        self.assertEqual(self.tr(mercado_en="Arsenal to Win At Least One Half", outcome_type="OT_NO"),
+                         ("Arsenal gana al menos una parte", "No"))
+        self.assertEqual(self.tr(mercado_en="Most Shots on Target (Settled using Opta data)", outcome_type="OT_CROSS"),
+                         ("Equipo con más tiros a puerta", "X"))
+        self.assertEqual(self.tr(mercado_en="Player To Score - 1st Half", outcome_type="OT_YES", participante="Saka",
+                                 linea=1.0), ("Goleadores | Marca en la 1ª parte", "Saka"))
+        # Excluidos a propósito (frágiles o demasiado específicos).
+        for label in ("To Get a Red Card", "To score from a header", "Player To Score 0:00-14:59"):
+            self.assertIsNone(self.tr(mercado_en=label, outcome_type="OT_YES", participante="Saka", linea=1.0))
+
+    def test_minute_intervals_do_not_become_full_time_team_totals(self):
+        # Antes "Total Goals By Arsenal - 0:00-14:59" salía como total de Arsenal a 90'.
+        self.assertEqual(self.tr(mercado_en="Total Goals By Arsenal - 0:00-14:59", outcome_type="OT_OVER", linea=0.5),
+                         ("Arsenal - Total de goles entre el 00:00 y el 15:00", "Más de 0,5"))
+        self.assertEqual(self.tr(mercado_en="Total Goals - 0:00-4:59", outcome_type="OT_OVER", linea=0.5),
+                         ("Total de goles entre el 00:00 y el 05:00", "Más de 0,5"))
+        self.assertEqual(self.tr(mercado_en="Interval Winner - 0:00-14:59", outcome_type="OT_CROSS"),
+                         ("Equipo que marca más goles entre el min. 00:00 y el 15:00", "X"))
+        self.assertIsNone(self.tr(mercado_en="Total Corners Interval - 0:00-4:59", outcome_type="OT_OVER", linea=0.5))
+
+    def test_head_to_head_titles_are_per_pair(self):
+        def row(mkt, sel, out="OT_UNTYPED", label="To score most goals"):
+            return {"mercado": label, "mercado_en": label, "mkt_id": mkt, "seleccion": sel, "seleccion_en": sel,
+                    "outcome_type": out, "participante": sel, "linea": None, "cuota": "2.0"}
+        rows = [row("1", "Saka"), row("1", "Same amount of goals"), row("1", "Vinicius"),
+                row("2", "Odegaard"), row("2", "Same amount of goals"), row("2", "Bellingham"),
+                {"mercado": "x", "mercado_en": "Either Player To Score", "mkt_id": "3", "seleccion_en": "Saka || Rice",
+                 "outcome_type": "OT_UNTYPED", "linea": None, "cuota": "1.8"}]
+        out, stats = dialect.to_bwin_dialect(rows, "Arsenal", "Real Madrid")
+        self.assertEqual(stats["duplicates"], 0)
+        got = {(r["mercado"], r["seleccion"]) for r in out}
+        self.assertIn(("Duelo de jugadores: Saka vs Vinicius - Más goles", "Mismo número"), got)
+        self.assertIn(("Duelo de jugadores: Odegaard vs Bellingham - Más goles", "Mismo número"), got)
+        self.assertIn(("Cualquiera de los dos marca: Saka / Rice", "Sí"), got)
 
     def test_engine_catalog_reads_translated_txt(self):
         from bet_engine.markets.bwin_catalog import extract_bwin_catalog

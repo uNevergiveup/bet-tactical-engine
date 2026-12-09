@@ -15,6 +15,9 @@ Mercados:
 | CORNERS_ODD_EVEN | Número de córners Par/Impar \\| Tiempo reglamentario | hs_c_odd_even_ft_{odd,even} |
 | CORNERS_MOST(_H1/_H2) | Equipo con más córners \\| ... | hs_c_most_{ft,h1,h2}_{h,d,a} |
 | CARDS_MOST | Más tarjetas | hs_k_most_ft_{h,d,a} |
+| CARDS_MOST_H1/_H2 | Más tarjetas \\| 1ª parte (Yo Sports, 2026-12-09) | hs_k_most_{h1,h2}_{h,d,a} |
+| CORNERS_HANDICAP_3W | Hándicap de córners 1X2 (h) (Yo Sports, 2026-12-09) | hs_c_eh_{p|m}{n}_{h,d,a} |
+| CARDS_HANDICAP_3W | Hándicap de tarjetas 1X2 (h) (Yo Sports, 2026-12-09) | hs_k_eh_{p|m}{n}_{h,d,a} |
 | CORNERS_TOTAL_H1/H2, CORNERS_TEAM_H1/H2, CARDS_H1_MATCH | ya existían | h1_over_5_5_corners, h2_home_under_2_5_corners, h1_over_1_5_cards… |
 
 "Parte con más córners": Bwin pone "Mismo número de goles" en la opción de empate; se lee como
@@ -57,7 +60,13 @@ _FAMILY_BY_PREFIX = (
     ("hs_c_most_h1_", "CORNERS_MOST_H1"),
     ("hs_c_most_h2_", "CORNERS_MOST_H2"),
     ("hs_k_most_ft_", "CARDS_MOST"),
+    ("hs_k_most_h1_", "CARDS_MOST_H1"),
+    ("hs_k_most_h2_", "CARDS_MOST_H2"),
+    ("hs_c_eh_", "CORNERS_HANDICAP_3W"),
+    ("hs_k_eh_", "CARDS_HANDICAP_3W"),
 )
+CARD_KEY_FAMILIES = frozenset({"CARDS_MOST", "CARDS_MOST_H1", "CARDS_MOST_H2", "CARDS_HANDICAP_3W",
+                               "CARDS_H1_MATCH", "CARDS_H2_MATCH"})
 _HALF_OU_RE = re.compile(r"^(h1|h2)_(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 HALF_OU_FAMILIES = frozenset({"CORNERS_TOTAL_H1", "CORNERS_TOTAL_H2", "CORNERS_TEAM_H1", "CORNERS_TEAM_H2",
                               "CARDS_H1_MATCH", "CARDS_H2_MATCH"})
@@ -117,6 +126,21 @@ def classify(header: Any, selection: Any, side_of: SideOf) -> tuple[str, str] | 
             key = f"hs_c_trange_{side}_{rng}" if side else None
     if re.fullmatch(r"numero de corners par/impar(?: \| tiempo reglamentario)?", h) and s in ("par", "impar"):
         key = f"hs_c_odd_even_ft_{'even' if s == 'par' else 'odd'}"
+    # Hándicap 1X2 de córners/tarjetas (Yo Sports, 2026-12-09): la línea del título es la del local.
+    m = re.fullmatch(r"handicap de (corners|tarjetas) 1x2 \(([+-]?\d+)\)", h)
+    if m:
+        line = int(m.group(2))
+        metric = "c" if m.group(1) == "corners" else "k"
+        tag = f"{'m' if line < 0 else 'p'}{abs(line)}"
+        r = re.fullmatch(r"(.+?) ([+-]?\d+)", s)
+        pick = None
+        if s.startswith("handicap empate"):
+            pick = "d"
+        elif r:
+            side = side_of(r.group(1))
+            want = line if side == "home" else -line if side == "away" else None
+            pick = {"home": "h", "away": "a"}.get(side or "") if want == int(r.group(2)) else None
+        key = f"hs_{metric}_eh_{tag}_{pick}" if pick else None
     fam = family_of(key)
     return (fam, key) if fam else None
 
@@ -124,7 +148,7 @@ def classify(header: Any, selection: Any, side_of: SideOf) -> tuple[str, str] | 
 def most_key(family: str, selection: Any, side_of: SideOf) -> str | None:
     """Clave de "Equipo con más córners" (FT/1.ª/2.ª) y "Más tarjetas" a partir del literal."""
     scope = {"CORNERS_MOST": "c_most_ft", "CORNERS_MOST_H1": "c_most_h1", "CORNERS_MOST_H2": "c_most_h2",
-             "CARDS_MOST": "k_most_ft"}.get(family)
+             "CARDS_MOST": "k_most_ft", "CARDS_MOST_H1": "k_most_h1", "CARDS_MOST_H2": "k_most_h2"}.get(family)
     code = _code(_norm(selection), side_of, draw_words=("x", "empate"))
     return f"hs_{scope}_{code}" if scope and code else None
 
@@ -218,12 +242,30 @@ def outcome(key: str, facts: HalfFacts | None) -> bool | str:  # noqa: C901 - ta
         if pair is None:
             return NOT_SUPPORTED
         return _winner(*pair) == p[-1]
-    if fam == "CARDS_MOST":
+    if fam in ("CARDS_MOST", "CARDS_MOST_H1", "CARDS_MOST_H2"):
+        rng = facts.cards if fam == "CARDS_MOST" else facts.half_cards.get(1 if fam.endswith("H1") else 2)
+        if rng is None:
+            return NOT_SUPPORTED
+        (hl, hh), (al, ah) = rng
+        return _all_same(_winner(x, y) == p[-1] for x in range(hl, hh + 1) for y in range(al, ah + 1))
+    if fam == "CORNERS_HANDICAP_3W":
+        if facts.corners is None:
+            return NOT_SUPPORTED
+        h, a = facts.corners
+        return _winner(h + handicap_of(key), a) == p[-1]
+    if fam == "CARDS_HANDICAP_3W":
         if facts.cards is None:
             return NOT_SUPPORTED
         (hl, hh), (al, ah) = facts.cards
-        return _all_same(_winner(x, y) == p[-1] for x in range(hl, hh + 1) for y in range(al, ah + 1))
+        off = handicap_of(key)
+        return _all_same(_winner(x + off, y) == p[-1] for x in range(hl, hh + 1) for y in range(al, ah + 1))
     return NOT_SUPPORTED
+
+
+def handicap_of(key: str) -> int:
+    """Hándicap del local de una clave hs_{c,k}_eh_{p|m}{n}_{h,d,a}."""
+    tag = key.split("_")[3]
+    return int(tag[1:]) * (-1 if tag[0] == "m" else 1)
 
 
 # --------------------------------------------------------------------------------------------
@@ -313,12 +355,22 @@ def probability(key: str, corners: HalfInputs | None, cards: HalfInputs | None) 
     """(P gana, P devolución) de la clave, o None si falta lo necesario."""
     fam = family_of(key)
     m = _HALF_OU_RE.match(key or "")
-    metric = "cards" if (m and m.group(6) == "cards") or fam == "CARDS_MOST" else "corners"
+    metric = "cards" if (m and m.group(6) == "cards") or fam in CARD_KEY_FAMILIES else "corners"
     inp = cards if metric == "cards" else corners
     if fam is None or inp is None:
         return None
     if fam in ("CORNERS_MOST", "CARDS_MOST"):
         r = _compare(inp.pmf_home, inp.pmf_away)
+        return r[key.split("_")[-1]], 0.0
+    if fam in ("CORNERS_HANDICAP_3W", "CARDS_HANDICAP_3W"):
+        off = handicap_of(key)
+        d: dict[int, float] = {}
+        for i, x in enumerate(inp.pmf_home):
+            for j, y in enumerate(inp.pmf_away):
+                if x and y:
+                    d[i + off - j] = d.get(i + off - j, 0.0) + x * y
+        r = {"h": sum(v for k, v in d.items() if k > 0), "d": d.get(0, 0.0)}
+        r["a"] = max(0.0, 1.0 - r["h"] - r["d"])
         return r[key.split("_")[-1]], 0.0
     if fam in ("CORNERS_RANGE", "CORNERS_RANGE_TEAM", "CORNERS_ODD_EVEN"):
         p = key.split("_")
@@ -354,7 +406,7 @@ def probability(key: str, corners: HalfInputs | None, cards: HalfInputs | None) 
         else:
             hit = (lambda t: t % 2 == 1) if p[5] == "odd" else (lambda t: t % 2 == 0)
         return sum(v for t, v in enumerate(total) if hit(t)), 0.0
-    if fam in ("CORNERS_MOST_H1", "CORNERS_MOST_H2"):
+    if fam in ("CORNERS_MOST_H1", "CORNERS_MOST_H2", "CARDS_MOST_H1", "CARDS_MOST_H2"):
         n = 1 if fam.endswith("H1") else 2
         r = _compare(_marginal(jh, n), _marginal(ja, n))
         return r[p[-1]], 0.0
@@ -376,6 +428,8 @@ def group_id(key: str) -> str | None:
         return f"{fam}:{p[3]}"
     if fam == "CORNERS_ODD_EVEN_HALF":
         return f"{fam}:{p[4]}"
+    if fam in ("CORNERS_HANDICAP_3W", "CARDS_HANDICAP_3W"):
+        return f"{fam}:{p[3]}"
     return fam
 
 

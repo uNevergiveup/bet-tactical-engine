@@ -11,10 +11,16 @@ y el tipo de selección (``OT_ONE``, ``OT_OVER``...), nunca el texto en español
 
 Lo que no tiene equivalente seguro en Bwin se conserva con su nombre de
 YoSports y el sufijo ``(YoSports)`` para que el motor lo vea como no modelado
-en vez de confundirlo con un mercado Bwin. No se traducen los totales de tarjetas
-de equipo/partido (Kambi y Bwin no cuentan igual la roja, regla 24e de Bwin) ni las
-paradas sin equipo. Los conteos de Opta (tiros, a puerta, faltas, fueras de juego)
-se traducen con los dos lados del Más/Menos para que el motor quite el margen.
+en vez de confundirlo con un mercado Bwin. Los conteos de Opta (tiros, a puerta, faltas,
+fueras de juego) se traducen con los dos lados del Más/Menos para que el motor quite el margen.
+
+2026-12-09 (decisión del usuario): también tarjetas (total, por equipo, "Más tarjetas" a 90' y por
+mitad, hándicap 1X2; la roja cuenta 2, como la regla 24e de Bwin), hándicap 1X2 de córners, total
+asiático (90' y 1.ª parte), goles y ganador de los tramos 0–5' y 0–15', "<Equipo> gana al menos
+una parte" Sí/No, "Equipo con más tiros a puerta", paradas del partido, goleador en la 1.ª parte y
+duelos de jugadores (más tiros a puerta, más goles, cualquiera de los dos marca). Fuera a propósito
+(frágiles o demasiado específicos): rojas, penaltis, palo, gol en propia, goles de cabeza o de fuera
+del área, goleador de 0–15', "cualquiera de los dos marca primero" y córners por tramos de minutos.
 """
 from __future__ import annotations
 
@@ -40,6 +46,29 @@ COUNT_MARKETS = (
     (rf"Total Offsides by (?P<team>.+?){_OPTA}", "{team}: Fueras de juego"),
     (rf"Total Offsides{_OPTA}", "Fueras de juego del partido"),
 )
+
+# Tramos de minutos de Kambi ("0:00-14:59") -> literal Bwin "entre el 00:00 y el 15:00". Solo tramos que
+# empiezan en el 0:00 y terminan en 4:59 o 14:59 (los que modela `minute_derived`).
+_INTERVAL_RE = re.compile(r"\s*-?\s*0:00-(4|14):59$")
+# Duelos de jugadores (Kambi "Head to Head"): título por pareja para no mezclar duelos distintos.
+H2H_MARKETS = {
+    "To have most Shots on Target": "Más tiros a puerta",
+    "To score most goals": "Más goles",
+}
+H2H_DRAW = {"Same amount of shots on target", "Same amount of goals"}
+
+
+def _interval(label: str) -> tuple[str, str] | None:
+    """("Total Goals", "entre el 00:00 y el 15:00") de "Total Goals - 0:00-14:59"."""
+    m = _INTERVAL_RE.search(label)
+    if not m:
+        return None
+    end = int(m.group(1)) + 1
+    return label[:m.start()].strip(), f"entre el 00:00 y el {end:02d}:00"
+
+
+def _strip_opta(label: str) -> str:
+    return re.sub(r"\s*\(Settled using Opta data\)$", "", label, flags=re.I).strip()
 
 
 def num(value: float) -> str:
@@ -88,13 +117,32 @@ def _side_name(row: dict, home: str, away: str, draw: str = "X") -> str | None:
     return {"home": home, "away": away, "draw": draw}.get(side or "")
 
 
-def translate_row(row: dict, home: str, away: str) -> tuple[str, str] | None:
-    """(título Bwin, selección Bwin) o None si no hay equivalente seguro."""
+def translate_row(row: dict, home: str, away: str, pair: tuple[str, str] | None = None) -> tuple[str, str] | None:
+    """(título Bwin, selección Bwin) o None si no hay equivalente seguro.
+
+    `pair`: los dos jugadores de un duelo (Kambi "Head to Head"), en el orden de la oferta."""
     label, period = split_period(str(row.get("mercado_en") or ""))
     kind = row.get("outcome_type", "")
     yes = kind == "OT_YES"
     no = kind == "OT_NO"
     yes_no = "Sí" if yes else ("No" if no else None)
+
+    # Tramos de minutos (2026-12-09). Antes "Total Goals By <Equipo> - 0:00-14:59" caía en el total
+    # del equipo a 90' (el regex "Total Goals by (.+)" casaba con "<Equipo> - 0:00-14:59").
+    interval = _interval(label)
+    if interval:
+        base, window = interval
+        if base == "Total Goals":
+            sel = _ou(row)
+            return (f"Total de goles {window}", sel) if sel else None
+        m = re.fullmatch(r"Total Goals By (.+)", base, re.I)
+        if m:
+            team, sel = _team_of(m.group(1), home, away), _ou(row)
+            return (f"{team} - Total de goles {window}", sel) if team and sel else None
+        if base == "Interval Winner":
+            sel = _side_name(row, home, away)
+            return (f"Equipo que marca más goles {window.replace('entre el', 'entre el min.')}", sel) if sel else None
+        return None  # córners por tramo y goleador de 0-15': fuera a propósito
 
     # Resultado 1X2 por periodo.
     if label in {"Full Time", "Match Odds", "Half Time", "2nd Half"}:
@@ -184,17 +232,64 @@ def translate_row(row: dict, home: str, away: str) -> tuple[str, str] | None:
     if m and yes and period == "Tiempo reglamentario":
         team = _team_of(m.group(1), home, away)
         return ("Gana y ambos equipos marcan", f"{team} gana y ambos equipos marcan") if team else None
-    m = re.fullmatch(r"(.+) to Win At Least One Half", label, re.I)
-    if m and yes:
-        team = _team_of(m.group(1), home, away)
-        return ("Gana la 1ª parte o la 2ª parte", team) if team else None
     m = re.fullmatch(r"(.+) to Score in Both Halves", label, re.I)
     if m and yes_no:
         team = _team_of(m.group(1), home, away)
         return (f"{team} marca en ambas partes", yes_no) if team else None
 
+    # Tarjetas (2026-12-09, decisión del usuario): amarilla 1, roja 2, como Bwin (regla 24e).
+    if label == "Total Cards":
+        sel = _ou(row)
+        return (f"Total de tarjetas | {period}", sel) if sel else None
+    m = re.fullmatch(r"Total Cards - (.+)", label, re.I)
+    if m:
+        team, sel = _team_of(m.group(1), home, away), _ou(row)
+        return (f"{team} - Total de tarjetas | {period}", sel) if team and sel else None
+    if label == "Most Cards":
+        sel = _side_name(row, home, away)
+        return (f"Más tarjetas | {period}", sel) if sel else None
+    # Hándicap 1X2 de córners y tarjetas: la línea de Kambi es la del local en las tres patas.
+    if label in {"Corners 3-Way Handicap", "Cards 3-Way Handicap"} and period == "Tiempo reglamentario":
+        line = row.get("linea")
+        if line is None or line % 1:
+            return None
+        h = int(line)
+        what = "córners" if label.startswith("Corners") else "tarjetas"
+        title = f"Hándicap de {what} 1X2 ({h})"
+        side = SIDE.get(kind)
+        return {"home": (title, f"{home} {h}"), "away": (title, f"{away} {-h}"),
+                "draw": (title, "Hándicap empate")}.get(side or "")
+    if label == "Asian Total" and period in ("Tiempo reglamentario", "1ª parte"):
+        sel = _ou(row)
+        return (f"Total de goles asiático | {period}", sel) if sel else None
+    m = re.fullmatch(r"(.+) to Win At Least One Half", label, re.I)
+    if m and yes_no and period == "Tiempo reglamentario":
+        team = _team_of(m.group(1), home, away)
+        return (f"{team} gana al menos una parte", yes_no) if team else None
+    if _strip_opta(label) == "Most Shots on Target" and period == "Tiempo reglamentario":
+        sel = _side_name(row, home, away)
+        return ("Equipo con más tiros a puerta", sel) if sel else None
+    if _strip_opta(label) == "Goalkeeper Saves" and period == "Tiempo reglamentario":
+        n = _plus(row)
+        return ("Paradas del portero del partido", f"{n}+ paradas") if n else None
+
+    # Duelos de jugadores (Kambi "Head to Head"): un título por pareja.
+    h2h = H2H_MARKETS.get(_strip_opta(label))
+    if h2h and pair and period == "Tiempo reglamentario":
+        a, b = pair
+        sel_en = str(row.get("seleccion_en") or "").strip()
+        sel = "Mismo número" if sel_en in H2H_DRAW else sel_en if sel_en in pair else None
+        return (f"Duelo de jugadores: {a} vs {b} - {h2h}", sel) if sel else None
+    if label == "Either Player To Score" and period == "Tiempo reglamentario":
+        players = [p.strip() for p in str(row.get("seleccion_en") or "").split("||")]
+        if len(players) == 2 and all(players):
+            return f"Cualquiera de los dos marca: {players[0]} / {players[1]}", "Sí"
+        return None
+
     # Props de jugador (Kambi: "Player Occurrence Line"; participante = jugador).
     player = str(row.get("participante") or "").strip()
+    if player and label == "Player To Score" and period == "1ª parte" and yes and row.get("linea") in (None, 1.0):
+        return "Goleadores | Marca en la 1ª parte", player
     if player and period == "Tiempo reglamentario":
         line = row.get("linea")
         if label == "To Score" and yes:
@@ -243,6 +338,19 @@ def translate_row(row: dict, home: str, away: str) -> tuple[str, str] | None:
     return None
 
 
+def h2h_pairs(rows: Iterable[dict]) -> dict[str, tuple[str, str]]:
+    """{mkt_id: (jugador A, jugador B)} de los duelos, en el orden de la oferta de Kambi."""
+    names: dict[str, list[str]] = {}
+    for row in rows:
+        if H2H_MARKETS.get(_strip_opta(split_period(str(row.get("mercado_en") or ""))[0])) is None:
+            continue
+        sel = str(row.get("seleccion_en") or "").strip()
+        mkt = str(row.get("mkt_id") or "")
+        if mkt and sel and sel not in H2H_DRAW and sel not in names.setdefault(mkt, []):
+            names[mkt].append(sel)
+    return {mkt: (v[0], v[1]) for mkt, v in names.items() if len(v) == 2}
+
+
 def native_row(row: dict) -> tuple[str, str]:
     """Mercado sin equivalente: nombre de YoSports + sufijo y líneas con coma."""
     sel = str(row.get("seleccion") or "")
@@ -252,11 +360,13 @@ def native_row(row: dict) -> tuple[str, str]:
 
 def to_bwin_dialect(rows: Iterable[dict], home: str, away: str) -> tuple[list[dict], dict]:
     """Filas ``{mercado, seleccion, cuota, ...}`` en dialecto Bwin + resumen de cobertura."""
+    rows = list(rows)
     out: list[dict] = []
     seen: set[tuple[str, str]] = set()
     stats = {"translated": 0, "native": 0, "duplicates": 0}
+    pairs = h2h_pairs(rows)
     for row in rows:
-        translated = translate_row(row, home, away)
+        translated = translate_row(row, home, away, pairs.get(str(row.get("mkt_id") or "")))
         title, sel = translated if translated else native_row(row)
         key = (title, sel)
         if key in seen:

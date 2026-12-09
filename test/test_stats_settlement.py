@@ -103,7 +103,8 @@ class MatchFactsTests(unittest.TestCase):
     def test_summary_and_null_as_zero(self) -> None:
         summary = match_facts.detail_summary(_detail())
         self.assertEqual(summary["halftime"], [2, 2])
-        self.assertEqual(summary["team_stats"]["away"], {"corners": 4, "yellow": 0, "red": 0, "saves": None})
+        self.assertEqual(summary["team_stats"]["away"], {"corners": 4, "yellow": 0, "red": 0, "saves": None,
+                                                              "on_target": None})
         self.assertIsNone(match_facts.detail_summary(_detail(status="NS")))
 
     def test_conflicting_score_gives_no_facts(self) -> None:

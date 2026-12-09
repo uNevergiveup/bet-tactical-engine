@@ -62,7 +62,8 @@ def team_stats_from_detail(fx: dict) -> dict[str, dict[str, int | None]] | None:
             continue
         out[side] = {"corners": _stat_value(stats, "Corner Kicks"),
                      "yellow": _stat_value(stats, "Yellow Cards"), "red": _stat_value(stats, "Red Cards"),
-                     "saves": _stat_value(stats, "Goalkeeper Saves")}
+                     "saves": _stat_value(stats, "Goalkeeper Saves"),
+                     "on_target": _stat_value(stats, "Shots on Goal")}
     return out if set(out) == {"home", "away"} else None
 
 
@@ -225,7 +226,7 @@ def build_facts(score: dict[str, int], summary: dict[str, Any] | None, *,
                       goals=tuple((g[0], int(g[1]), g[2]) for g in goals) if isinstance(goals, list) else None,
                       half_corners=half_corners, half_cards=half_cards,
                       players=summary.get("players") if isinstance(summary.get("players"), dict) else None,
-                      saves=pair("saves"))
+                      saves=pair("saves"), on_target=pair("on_target"))
 
 
 class FactsLookup:

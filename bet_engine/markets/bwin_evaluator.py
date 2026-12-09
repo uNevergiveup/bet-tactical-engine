@@ -28,6 +28,7 @@ _DYNAMIC_OU_KEY_RE = re.compile(
 )
 
 _SAVES_KEY_RE = re.compile(r"^(home|away)_saves_(\d+)_plus$")
+_MATCH_SAVES_KEY_RE = re.compile(r"^match_saves_(\d+)_plus$")
 
 _METRIC_TO_FAMILY = {
     ("goals", False): ("GOALS_FT", "goals", "OVER_UNDER_HALF_LINE_REGULATION"),
@@ -838,6 +839,59 @@ class BwinMarketEvaluator:
                 _append_quoted_derived(fam="SAVES_TEAM", skey=sk, settlement="GOALKEEPER_SAVES_REGULATION",
                                        s_n=min(ot_fam.home_sample_n, ot_fam.away_sample_n), **_append_saves)
 
+        # 3c) Yo Sports (2026-12-09): paradas de los dos porteros (suma de las de cada equipo, igual que
+        # 3b) y "Equipo con más tiros a puerta" (1X2 de los tiros a puerta de cada equipo, binomial
+        # negativa independiente). Liquidación Opta sin reconciliar: sin stake del motor, solo número.
+        match_saves_keys = [k for k in odds if _MATCH_SAVES_KEY_RE.match(k)]
+        ot_most_keys = [k for k in odds if k in ("ot_most_h", "ot_most_d", "ot_most_a")]
+        if (match_saves_keys or ot_most_keys) and ot_fam is not None and g_fam is not None:
+            from bet_engine.modeling.distributions import _pmf_with_disp
+
+            def _band_pmfs(minus_goals: bool) -> list[tuple[list[float], list[float]]]:
+                out_pmfs = []
+                for sh in ("", "_low", "_high"):
+                    for sa in ("", "_low", "_high"):
+                        if sh != sa and "" in (sh, sa):
+                            continue  # centro y las cuatro esquinas de la banda (bajo/alto de cada equipo)
+                        lams = []
+                        for side, suf in (("home", sh), ("away", sa)):
+                            lo = getattr(ot_fam, f"lambda_{side}{suf}", None)
+                            lg = getattr(g_fam, f"lambda_{side}{suf}", None) if minus_goals else 0.0
+                            if lo is None or lg is None:
+                                break
+                            lams.append(max(0.3, float(lo) - float(lg)))
+                        if len(lams) == 2:
+                            out_pmfs.append((_pmf_with_disp(lams[0], ot_fam.dispersion_home, 25),
+                                             _pmf_with_disp(lams[1], ot_fam.dispersion_away, 25)))
+                return out_pmfs
+
+            def _append_band(fam_name: str, key: str, vals: list[float], settlement: str) -> None:
+                if not vals:
+                    return
+                vals = [max(0.001, min(0.999, v)) for v in vals]
+                _append_quoted_derived(fam=fam_name, skey=key, settlement=settlement,
+                                       s_n=min(ot_fam.home_sample_n, ot_fam.away_sample_n),
+                                       p_mod=round(vals[0], 4), p_lo=round(min(vals), 4), p_hi=round(max(vals), 4))
+
+            if match_saves_keys:
+                # Paradas del local = a puerta del visitante − sus goles: se cruzan los lados.
+                saves_pmfs = [(a, h) for h, a in _band_pmfs(minus_goals=True)]
+                for sk in match_saves_keys:
+                    n_min = int(_MATCH_SAVES_KEY_RE.match(sk).group(1))
+                    vals = [sum(x * y for i, x in enumerate(ph) for j, y in enumerate(pa) if i + j >= n_min)
+                            for ph, pa in saves_pmfs]
+                    _append_band("SAVES_TOTAL", sk, vals, "GOALKEEPER_SAVES_REGULATION")
+            if ot_most_keys:
+                ot_pmfs = _band_pmfs(minus_goals=False)
+                for sk in ot_most_keys:
+                    pick = sk[-1]
+                    vals = []
+                    for ph, pa in ot_pmfs:
+                        win = sum(x * y for i, x in enumerate(ph) for j, y in enumerate(pa) if i > j)
+                        draw = sum(x * pa[i] for i, x in enumerate(ph) if i < len(pa))
+                        vals.append({"h": win, "d": draw, "a": 1.0 - win - draw}[pick])
+                    _append_band("ON_TARGET_MOST", sk, vals, "ON_TARGET_MOST_REGULATION")
+
         ft_center, ft_grids = model.joint_grid_with_corners("FT")
         if ft_center:
             mg_ft = len(ft_center) - 1
@@ -1211,7 +1265,7 @@ class BwinMarketEvaluator:
                 win, push = vals[0]
                 conds = [w / max(1e-6, 1.0 - pu) for w, pu in (v for v in vals if v is not None)]
                 p_cond = max(0.0005, min(0.999, conds[0]))
-                metric = "cards" if hs_fam in ("CARDS_MOST", "CARDS_H1_MATCH", "CARDS_H2_MATCH") else "corners"
+                metric = "cards" if hs_fam in hsm.CARD_KEY_FAMILIES else "corners"
                 fam_est = model.families.get("CARDS" if metric == "cards" else "CORNERS")
                 _append_quoted_derived(
                     fam=hs_fam, skey=hs_key, p_mod=round(p_cond, 4),

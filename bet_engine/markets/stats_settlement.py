@@ -46,7 +46,7 @@ CARD_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY", "CAR
 SUPPORTED_FAMILIES = (frozenset(HALF_FAMILIES) | CORNER_FAMILIES | CARD_FAMILIES | goal_derived.FAMILIES
                       | minute_derived.FAMILIES | half_stats_markets.FAMILIES
                       | half_goal_markets.TIMELINE_FAMILIES | player_settlement.FAMILIES
-                      | {"EUROPEAN_HANDICAP_1X2_H1", "SAVES_TEAM"})
+                      | {"EUROPEAN_HANDICAP_1X2_H1", "SAVES_TEAM", "SAVES_TOTAL", "ON_TARGET_MOST"})
 
 _COUNT_OU_RE = re.compile(r"^(?:(home|away)_)?(over|under)_(\d+)_(\d+)_(corners|cards)$")
 _BOTH_RE = re.compile(r"^\s*(\d+)\s*\+\s*·\s*(s[ií]|no)\s*$", re.I)
@@ -69,6 +69,7 @@ class MatchFacts:
     half_cards: dict[int, tuple[int, int, int, int]] | None = None  # {mitad: (amar. l, roj. l, amar. v, roj. v)}
     players: dict[str, Any] | None = None  # titulares, goleadores y amonestados a 90' (player_settlement)
     saves: tuple[int, int] | None = None   # paradas del portero (local, visitante), 2026-12-08
+    on_target: tuple[int, int] | None = None  # tiros a puerta (local, visitante), 2026-12-09
 
     def half_facts(self) -> "half_stats_markets.HalfFacts":
         cards = None
@@ -237,6 +238,18 @@ def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int,
         if not m_sv or facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.saves is None or facts.status != "FT":
             return NOT_SUPPORTED
         return facts.saves[0 if m_sv.group(1) == "home" else 1] >= int(m_sv.group(2))
+    # Yo Sports (2026-12-09): paradas de los dos porteros y "Equipo con más tiros a puerta" (90').
+    if str(market_family or "").upper() in ("SAVES_TOTAL", "ON_TARGET_MOST"):
+        if facts is None or (facts.hg, facts.ag) != (hg, ag) or facts.status != "FT":
+            return NOT_SUPPORTED
+        m_tot = re.fullmatch(r"match_saves_(\d+)_plus", str(canonical_key or ""))
+        if m_tot:
+            return NOT_SUPPORTED if facts.saves is None else sum(facts.saves) >= int(m_tot.group(1))
+        m_ot = re.fullmatch(r"ot_most_([hda])", str(canonical_key or ""))
+        if m_ot and facts.on_target is not None:
+            h, a = facts.on_target
+            return ("h" if h > a else "a" if a > h else "d") == m_ot.group(1)
+        return NOT_SUPPORTED
     if str(market_family or "").upper() == "EUROPEAN_HANDICAP_1X2_H1":
         if facts is None or (facts.hg, facts.ag) != (hg, ag) or not facts.ht or None in facts.ht:
             return NOT_SUPPORTED
@@ -244,7 +257,7 @@ def settle_any(market_family: str | None, canonical_key: str | None, *, hg: int,
     if str(market_family or "").upper() in player_settlement.FAMILIES:
         if facts is None or (facts.hg, facts.ag) != (hg, ag):  # eventos > 90' ya excluidos (prórroga)
             return NOT_SUPPORTED
-        return player_settlement.settle(market_family, canonical_key, literal, facts.players)
+        return player_settlement.settle(market_family, canonical_key, literal, facts.players, header=header)
     outcome = settle_goal_grid_selection(market_family, canonical_key, hg=hg, ag=ag)
     if outcome != NOT_SUPPORTED or facts is None:
         return outcome

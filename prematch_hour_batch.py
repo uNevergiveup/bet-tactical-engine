@@ -161,12 +161,18 @@ def _verified_catalog_prices(entries):
 # Familias con regla comercial documentada pero sin reconciliar API-Football ↔ Opta/Bwin: el motor
 # las valora (números para el analista, PICK_LLM) y la política las deja sin stake del motor.
 MODELABLE_UNVERIFIED_FAMILIES = frozenset({"CARDS_TOTAL", "CARDS_FT_HOME", "CARDS_FT_AWAY",
-                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "SAVES_TEAM"})
+                                           "SHOTS_COLLECTIVE", "FOULS_COLLECTIVE", "SAVES_TEAM",
+                                           # Yo Sports (2026-12-09): tarjetas por mitad y hándicap, más a puerta, paradas.
+                                           "CARDS_MOST", "CARDS_MOST_H1", "CARDS_MOST_H2", "CARDS_HANDICAP_3W",
+                                           "ON_TARGET_MOST", "SAVES_TOTAL"})
+# Familias de mitad cuya clave ya lleva el periodo (hs_k_most_h1_…): no exigen ámbito FT.
+_HALF_KEYED_UNVERIFIED = frozenset({"CARDS_MOST_H1", "CARDS_MOST_H2"})
 
 
 def _is_modelable_unverified(entry):
     return (entry.get("market_family") in MODELABLE_UNVERIFIED_FAMILIES and entry.get("canonical_key")
-            and entry.get("temporal_scope") == "FT" and entry.get("settlement_status") == "SETTLEMENT_UNVERIFIED")
+            and (entry.get("temporal_scope") == "FT" or entry.get("market_family") in _HALF_KEYED_UNVERIFIED)
+            and entry.get("settlement_status") == "SETTLEMENT_UNVERIFIED")
 
 
 def _modelable_catalog_prices(entries):
