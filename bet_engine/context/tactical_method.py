@@ -149,6 +149,22 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "6. **De la lectura al mercado:** qué mercados apoya o desmonta ese plan (goles, por mitades, córners, "
         "tarjetas, resultado, props) y por qué. De aquí salen el candidato, los pivotes y el pick de respaldo; si "
         "tu lectura contradice al candidato, dilo.",
+        "   - **De la idea al mercado (decisión del usuario, 2026-12-10; Getafe–Escaldes: tarjeta de Pochettino "
+        "elegida con un árbitro que pita mucho y amonesta poco).** Por cada idea que salga del plan (un duelo, el "
+        "árbitro, un guion), enumera **todos** los mercados del catálogo que la expresan y elige el que mejor "
+        "encaje con el resto de la lectura. Una idea de contacto (lateral contra un 9 físico, equipo en bloque bajo "
+        "que defiende en asedio) tiene varias salidas: faltas cometidas del jugador, faltas del equipo, tarjeta del "
+        "jugador, tarjetas del equipo, «Más tarjetas», total de tarjetas, y también el lado contrario. Pásalas por "
+        "el árbitro: si pita mucho y amonesta poco, la idea va a **faltas** o a **Menos** en tarjetas, no a la "
+        "tarjeta del jugador; si amonesta mucho, al revés. Si el mercado ideal no se ofrece (Yo Sports no abre "
+        "faltas en muchas competiciones medianas), dilo («faltas de X: no se ofrecen») y baja al siguiente que "
+        "exprese la misma idea (tarjetas de su equipo, total de tarjetas, «Más tarjetas»). Un factor que tú mismo "
+        "marcas «en contra» de un pick debe hacerte cambiar de mercado o explicar por qué la idea lo supera; no lo "
+        "dejes como una nota.",
+        "   - **Inferencia, no solo datos:** lo que los datos no dicen (estilo del jugador, tipo de duelo, cómo "
+        "pita el árbitro este tipo de partido, a qué juega un equipo que solo necesita empatar) se razona y se "
+        "escribe marcado INFERIDO. Cada inferencia termina en el mercado que la expresa o en un veto, nunca en el "
+        "aire.",
         "7. **Factor humano y magnitud del partido:** no te guíes solo por los números. Valora el estado anímico "
         "(racha, presión, importancia del partido: final, eliminatoria, derbi), la revancha o las cuentas "
         "pendientes, los choques previos entre estos equipos y jugadores (tarjetas, faltas, tensión), el perfil de "

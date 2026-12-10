@@ -224,6 +224,29 @@ def _odds_band_rows(report: dict[str, Any]) -> tuple[list[str], list[dict[str, A
     return cols, rows
 
 
+def _review_checkpoint_lines(db: Path, backup: dict[str, Any]) -> list[str]:
+    """Punto de revisión (decisión del usuario, 2026-12-10): con 50 liquidados en el respaldo y en el carril de
+    valor frente a Pinnacle se decide si pasan a stake normal o se cortan. Nunca cambia nada solo."""
+    lines = ["== Punto de revisión (respaldo y valor frente a Pinnacle) =="]
+    try:
+        from bet_engine.acquisition import odds_api
+        from bet_engine.ledger import external_odds
+
+        value = external_odds.value_report(db, odds_api.load_config())
+    except Exception as exc:  # noqa: BLE001 - informativo
+        value = None
+        lines.append(f"Valor frente a Pinnacle: no leído ({exc})")
+    target = llm_pivots.MIN_PIVOTS
+    lines.append(f"Respaldo: {backup['settled']}/{target} liquidados · {backup['lane']['status']}")
+    if value is not None:
+        lines.append(f"Valor frente a Pinnacle: {value['settled']}/{target} liquidados · ROI plano {value['roi_flat']} · "
+                     f"CLV medio {value.get('clv_mean')} · {value['gate']}")
+    ready = backup["settled"] >= target and (value is None or value["settled"] >= target)
+    lines.append("Estado: " + ("REVISAR AHORA (decide si pasan a stake normal o se cortan)" if ready
+                               else "ACUMULANDO: no ajustes umbrales hasta llegar a 50 en ambos"))
+    return lines + [""]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ledger SQLite del proyecto (Capa 1 completa)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -439,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Brier ancla: {adj['brier_anchor']} · Brier ancla ajustada: {adj['brier_adjusted']}")
             print(f"Estado: {adj['gate']}\n")
             bk = backup
-            print("== Picks de respaldo (lo más probable tras el análisis, franja 1,30–1,80, sin stake) ==")
+            print("== Picks de respaldo (lo más probable tras el análisis, franja 1,30–1,80, unidad mínima con freno) ==")
             print(f"Registrados: {bk['registered']} · liquidados: {bk['settled']} · nulos: {bk['void']} · "
                   f"pendientes: {bk['pending']}")
             print(f"Acierto: {bk['hit_rate']} · exige la cuota: {bk['implied_by_odds']} · ancla media: "
@@ -448,7 +471,12 @@ def main(argv: list[str] | None = None) -> int:
                   f"Brier ancla: {bk['brier_anchor']} · Brier ajustada: {bk['brier_adjusted']}")
             for fam, val in sorted(bk["by_family"].items()):
                 print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+            lane = bk["lane"]
+            print(f"Carril jugable: {lane['status']} · saldo {lane['balance_units']} u · máximo {lane['peak_units']} u · "
+                  f"peor caída {lane['max_drawdown_units']} u")
             print(f"Estado: {bk['gate']}\n")
+            for line in _review_checkpoint_lines(db, bk):
+                print(line)
         return 0
     if args.command == "odds-bands":
         report = odds_bands.odds_band_report(

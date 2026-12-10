@@ -158,6 +158,35 @@ class BackupCheckCommandTest(TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("AVISO sin pick_respaldo", out)
 
+    def test_late_refresh_cut_by_time_validates_against_early_close(self):
+        """Lote 2026-12-10 18:00 (Getafe–Escaldes): el refresh de T-18 sale CIERRE_OPERATIVO sin
+        candidatos ni catálogo, pero escribe el encargo de solo-veto. Su respuesta debe validarse contra
+        el cierre anticipado y registrar respaldo y secundarios con el refresh_id nuevo."""
+        rc, out = self._run(_block(...), refresh="2026-12-10_17-56-02_auto")
+        self.assertEqual(rc, 0, out)
+        late = Path(self.tmp.name) / "refresh" / "2026-12-10_18-27-09_auto"
+        (late / str(FID)).mkdir(parents=True)
+        cierre = late / "cierre.json"
+        cierre.write_text(json.dumps({"fixtures": [{"fixture_id": FID, "status": "CIERRE_OPERATIVO",
+                                                    "reason": "MODEL_LEAD_BELOW_30",
+                                                    "execution_ticket": {"allocations": []}}]}), encoding="utf-8")
+        response = late / str(FID) / "resultado_cierre_llm.md"
+        response.write_text(_md(_block({"selection_id": "U45", "reason": "XI refuerza el partido corto"},
+                                       pick_secundario=[{"selection_id": "FOUL", "reason": "duelo físico"}])),
+                            encoding="utf-8")
+        args = argparse.Namespace(response=response, cierre_json=cierre, fixture_id=FID, db=self.db)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = prematch_steps.cmd_check_cierre_decision(args)
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("se valida contra el cierre anticipado 2026-12-10_17-56-02_auto", buf.getvalue())
+        late_rows = [r for r in llm_pivots.pivots(self.db) if r["refresh_id"].startswith("2026-12-10_18-27-09_auto")]
+        self.assertEqual(sorted(r["kind"] for r in late_rows), ["AJUSTE_LLM", "PICK_SECUNDARIO", "RESPALDO"])
+        with sqlite3.connect(self.db) as conn:
+            status = conn.execute("select validation_status from llm_decisions where refresh_id = ?",
+                                  ("2026-12-10_18-27-09_auto",)).fetchone()
+        self.assertEqual(status, ("OK",))
+
     def test_report_counts_one_per_fixture_and_compares_with_odds(self):
         self._run(_block({"selection_id": "U45", "reason": "sin-xi"}))
         self._run(_block({"selection_id": "U45", "reason": "T-75"}), refresh="2026-12-08_18-45-00_xi")

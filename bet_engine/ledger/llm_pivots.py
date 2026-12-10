@@ -476,4 +476,34 @@ def backup_report(db_path: Path | str) -> dict[str, Any]:
         "profit_units_flat": profit, "roi_flat": roi, "clv_n": len(with_clv), "clv_mean": clv,
         "brier_anchor": brier("p_anchor"), "brier_adjusted": brier("p_llm"),
         "by_family": by_family, "gate": gate,
+        "lane": backup_lane_status(settled),
+    }
+
+
+# Respaldo jugable (decisión del usuario, 2026-12-10): es el único carril en positivo (13/17 a ~1,45), así que se
+# juega a la unidad mínima mientras llega a MIN_PIVOTS. Freno: si la caída desde el máximo del saldo acumulado
+# llega a BACKUP_STOP_LOSS_UNITS, se pausa (vuelve a papel) hasta la revisión. Nunca sube la unidad solo.
+BACKUP_STAKE_UNITS = 1.0
+BACKUP_STOP_LOSS_UNITS = 6.0
+
+
+def backup_lane_status(settled: list[dict[str, Any]]) -> dict[str, Any]:
+    """Saldo acumulado del respaldo en orden de partido, máximo, caída actual y si sigue jugable."""
+    ordered = sorted(settled, key=lambda r: (str(r.get("kickoff_utc") or ""), r.get("id") or 0))
+    balance = peak = 0.0
+    worst = 0.0
+    for r in ordered:
+        balance += float(r.get("profit_units") or 0.0) * BACKUP_STAKE_UNITS
+        peak = max(peak, balance)
+        worst = max(worst, peak - balance)
+    drawdown = round(peak - balance, 4)
+    paused = drawdown >= BACKUP_STOP_LOSS_UNITS
+    return {
+        "stake_units": BACKUP_STAKE_UNITS, "stop_loss_units": BACKUP_STOP_LOSS_UNITS,
+        "balance_units": round(balance, 4), "peak_units": round(peak, 4),
+        "drawdown_units": drawdown, "max_drawdown_units": round(worst, 4),
+        "status": ("PAUSADO (caída de {:.1f} u desde el máximo: vuelve a papel hasta la revisión)".format(drawdown)
+                   if paused else
+                   "JUGABLE a {:.0f} u (caída actual {:.1f} u de {:.0f} u de freno)".format(
+                       BACKUP_STAKE_UNITS, drawdown, BACKUP_STOP_LOSS_UNITS)),
     }

@@ -285,6 +285,10 @@ class HourBatchTests(TestCase):
         prompt = second.parent / "encargo_analista_codex_argon.md"
         instructions = prompt.read_text()
         self.assertIn("mejor explicación", instructions)
+        # Lote 2026-12-10 18:00 (Ararat–NEC): "ficha corta" no descarta y los cruces entre ligas leen las dos tablas.
+        self.assertIn("\"la ficha es corta\" no es un motivo de descarte", instructions)
+        self.assertIn("5b. Cruces entre ligas distintas", instructions)
+        self.assertIn("cita las dos tablas y el precio del favorito", instructions)
         for path in (second, row["catalog"], row["snapshot"]["path"],
                      row["statistical_sources"]["preselection"]["path"]):
             self.assertIn(str(path), instructions)

@@ -2484,6 +2484,7 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         if row is None:
             print(f"FIXTURE_NOT_IN_CIERRE_JSON:{args.fixture_id}")
             return 1
+        row, fallback_note = _with_early_close_row(args, row)
         offered_ids = {c.get("selection_id") for c in row.get("comparisons") or [] if c.get("selection_id")}
         # PICK_LLM puede elegir cualquier selección del catálogo de cierre, no solo las comparadas.
         catalog_path = _cierre_catalog_path(args, row)
@@ -2495,6 +2496,8 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids, allocations=allocations
     )
     decision_note = _record_llm_decision(args, response_path, offered_ids, allocations) if args.cierre_json else ""
+    if args.cierre_json and fallback_note:
+        decision_note = fallback_note + decision_note
     if verdict["status"] != "OK":
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}{decision_note}")
         return 1
@@ -2564,6 +2567,43 @@ def _record_llm_decision(args: argparse.Namespace, response_path: Path, offered_
     except Exception as exc:  # noqa: BLE001 - el registro nunca cambia el veredicto del check
         return f"\nAVISO decisión no guardada en llm_decisions: {exc}"
     return f"\nDecisión guardada en llm_decisions (refresh {refresh_id})"
+
+
+def _with_early_close_row(args: argparse.Namespace, row: dict) -> tuple[dict, str]:
+    """Refresh cortado por tiempo (CIERRE_OPERATIVO, p. ej. MODEL_LEAD_BELOW_30) tras un cierre anticipado.
+
+    Ese refresh no recaptura precio ni deja candidatos ni catálogo, pero sí escribe el encargo de
+    solo-veto, que remite al cierre anticipado. Antes la respuesta se validaba contra la fila vacía y
+    salía INVALIDO_FORMATO (SELECTION_ID_NOT_IN_PACKET): se perdían el veto, el respaldo y los picks
+    secundarios (lote 2026-12-10 18:00, Getafe–Escaldes, tarjeta de Pochettino). Ahora se valida contra
+    la fila del refresh anterior más reciente que sí tenga candidatos o catálogo (sus rutas son
+    absolutas, así que el catálogo y los números del motor son los de ese refresh, con su precio).
+    El registro conserva el `refresh_id` actual: la decisión de solo-veto es la vigente."""
+    if row.get("comparisons") or row.get("catalog"):
+        return row, ""
+    cierre_path = args.cierre_json.expanduser().resolve()
+    current = cierre_path.parent
+    for sibling in sorted((p for p in current.parent.iterdir() if p.is_dir() and p.name < current.name),
+                          key=lambda p: p.name, reverse=True):
+        path = sibling / "cierre.json"
+        if not path.is_file():
+            continue
+        try:
+            doc = _read_json(path)
+        except (OSError, ValueError):
+            continue
+        old = next((r for r in doc.get("fixtures") or [] if r.get("fixture_id") == args.fixture_id), None)
+        if old and (old.get("comparisons") or old.get("catalog")):
+            if not old.get("catalog"):
+                old = {**old, "catalog": str(sibling / str(args.fixture_id) / "catalogo_cierre.json")}
+            if not old.get("engine_numbers"):
+                old = {**old, "engine_numbers": str(sibling / str(args.fixture_id) / "numeros_motor.json")}
+            note = (f"\nAVISO refresh {current.name} sin candidatos ({row.get('status')}"
+                    f"{' · ' + str(row.get('reason')) if row.get('reason') else ''}): se valida contra el cierre "
+                    f"anticipado {sibling.name} (catálogo y cuotas de ese refresh)")
+            return {**old, "status": row.get("status"), "reason": row.get("reason"),
+                    "early_close_refresh": sibling.name}, note
+    return row, ""
 
 
 def _cierre_catalog_path(args: argparse.Namespace, row: dict) -> Path:
@@ -2771,7 +2811,26 @@ def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, 
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),
         llm_decision=block["decision"], vetoed_selection_id=None, pivots=resolved,
         response_path=str(response_path), kind="PICK_SECUNDARIO")
-    return 0, f"\nPICK_SECUNDARIO registrado (sin stake, unidad fija) {counts}: " + "; ".join(lines)
+    note = f"\nPICK_SECUNDARIO registrado (sin stake, unidad fija) {counts}: " + "; ".join(lines)
+    return 0, note + _referee_card_warning(row, [by_id.get(p["selection_id"]) or {} for p in resolved])
+
+
+def _referee_card_warning(row: dict, entries: list[dict]) -> str:
+    """Aviso (no rechazo) si se elige la tarjeta de un jugador con un árbitro que amonesta poco
+    (Getafe–Escaldes, 2026-12-10: tarjeta de Pochettino con amarillas ×0,82)."""
+    from bet_engine.context.referee_profile import REFEREE_LOW, REFEREE_MIN_MATCHES
+
+    profile = row.get("referee_profile") or {}
+    yellow = (profile.get("vs_cache_mean") or {}).get("yellow")
+    if profile.get("status") != "OK" or (profile.get("n") or 0) < REFEREE_MIN_MATCHES or yellow is None:
+        return ""
+    if yellow >= REFEREE_LOW:
+        return ""
+    cards = [f"{e.get('selection_literal')}" for e in entries if e.get("market_family") == "PLAYER_CARDS"]
+    if not cards:
+        return ""
+    return (f"\nAVISO tarjeta de jugador ({', '.join(cards)}) con árbitro de amarillas ×{yellow}: su perfil "
+            "favorece faltas o «Menos» en tarjetas; la razón debe explicar por qué el duelo lo supera")
 
 
 def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:

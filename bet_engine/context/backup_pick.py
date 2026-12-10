@@ -132,7 +132,9 @@ INSTRUCTION = (
     '`"pick_respaldo": {{"selection_id": "<de catalogo_cierre.json>", "reason": "...", "context_factors": [...]}}` '
     "(los `context_factors` son opcionales, con el mismo formato que arriba, y su suma no puede ser negativa: "
     "si el contexto va en contra, no es tu respaldo). En `reason` di por qué es lo más probable con hechos "
-    "concretos (filas de la ficha, research) y qué lo rompería. Puede ser el mismo candidato. Sin stake, a "
-    "unidad fija; el ledger mide si estos picks aciertan más de lo que exige la cuota. Si de verdad ninguna "
+    "concretos (filas de la ficha, research) y qué lo rompería. Puede ser el mismo candidato. **Es la apuesta "
+    "que el usuario juega** (decisión del usuario, 2026-12-10): 1 unidad fija, sin stake del motor y con freno de "
+    "pérdidas; elígelo para acertar, no por cubrir el expediente. El ledger mide si acierta más de lo que exige la "
+    "cuota. Si de verdad ninguna "
     "selección cumple, pon `\"pick_respaldo\": null` y explica por qué en el documento."
 ).format(lo=ODD_BAND[0], hi=ODD_BAND[1], anchor=MIN_ANCHOR)

@@ -1518,6 +1518,160 @@
       "national_tier": 2,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Romania · Liga II"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 760,
+      "country": "Liberia",
+      "names": [
+        "LFA First Division"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Liberia · LFA First Division"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 331,
+      "country": "Kuwait",
+      "names": [
+        "Division 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Kuwait · Division 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 402,
+      "country": "Sudan",
+      "names": [
+        "Sudani Premier League"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Sudan · Sudani Premier League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 418,
+      "country": "Azerbaijan",
+      "names": [
+        "Birinci Dasta"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Azerbaijan · Birinci Dasta"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 844,
+      "country": "Congo",
+      "names": [
+        "Ligue 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Congo · Ligue 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 41,
+      "country": "England",
+      "names": [
+        "League One"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · League One"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 63,
+      "country": "France",
+      "names": [
+        "Ligue 3"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · Ligue 3"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 323,
+      "country": "India",
+      "names": [
+        "Indian Super League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: India · Indian Super League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 109,
+      "country": "Poland",
+      "names": [
+        "II Liga - East"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Poland · II Liga - East"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 1227,
+      "country": "Saudi-Arabia",
+      "names": [
+        "Premier League Women"
+      ],
+      "gender": "F",
+      "season": 2027,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Saudi-Arabia · Premier League Women"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 585,
+      "country": "Uganda",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Uganda · Premier League"
     }
   ]
 }

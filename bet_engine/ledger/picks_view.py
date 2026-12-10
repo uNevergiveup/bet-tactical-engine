@@ -33,10 +33,10 @@ MADRID = ZoneInfo("Europe/Madrid")
 TYPES: dict[str, tuple[str, int]] = {
     "FINALISTA": ("Decisión final", 0),
     "PICK_LLM": ("Pick LLM", 1),
-    "RESPALDO": ("Respaldo", 2),
+    "RESPALDO": ("Respaldo (jugable, 1 u)", 2),
     "PREFINALISTA": ("Prefinalista", 3),
     "RESERVA": ("Reserva", 4),
-    "SECUNDARIO": ("Secundario (prop)", 5),
+    "SECUNDARIO": ("Secundario (solo papel)", 5),
     "PIVOTE": ("Pivote en papel", 6),
     "AUTO_MOTOR": ("Propuesta del motor", 7),
     "AJUSTE_LLM": ("Ajuste de contexto", 8),
