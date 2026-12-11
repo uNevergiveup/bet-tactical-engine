@@ -3,120 +3,120 @@
   "family": "SHOTS_COLLECTIVE",
   "competition_type": "DOMESTIC_LEAGUE",
   "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
-  "generated_utc": "2026-12-07T19:02:45.288977+00:00",
+  "generated_utc": "2026-12-11T15:23:06.835461+00:00",
   "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family SHOTS_COLLECTIVE",
   "code_hashes": {
     "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
-    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "tools/backtest_corners_calibration.py": "a324b7e0be04e63d98f9e3056c5003b41d932713a13ff56025c67bc29ccfaff4",
     "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7"
   },
   "corpus_sources": [
     {
       "path": "audit/iteracion_2_4_counts/PREDICCIONES_OOS_SHOTS.csv",
-      "sha256": "db2a67643d08e2858e91079956346654003f842f97d1a0116c34412213c5a123"
+      "sha256": "a9cf7f16d8f0b6df045dab95996f67b7a09fc68c11cb27c3ab2901f8c858410e"
     }
   ],
   "oos_window": {
     "start_utc": "2026-10-03T21:05:00+00:00",
-    "end_utc": "2026-12-06T22:00:00+00:00"
+    "end_utc": "2026-12-11T02:00:00+00:00"
   },
   "leakage_violations": 0,
   "aggregate": {
-    "oos_n": 531,
-    "oos_selections": 7434,
-    "ece": 0.030224,
-    "brier": 0.183259,
-    "baseline_brier": 0.197657,
-    "log_loss": 0.544501,
-    "baseline_log_loss": 0.578718,
-    "brier_improvement_mean": 0.014398,
-    "brier_improvement_ci95_low": 0.010385,
-    "brier_improvement_ci95_high": 0.018322
+    "oos_n": 1231,
+    "oos_selections": 17234,
+    "ece": 0.030462,
+    "brier": 0.186253,
+    "baseline_brier": 0.201329,
+    "log_loss": 0.5517,
+    "baseline_log_loss": 0.587272,
+    "brier_improvement_mean": 0.015076,
+    "brier_improvement_ci95_low": 0.012765,
+    "brier_improvement_ci95_high": 0.017558
   },
   "by_stratum": {
     "AO11.5": {
-      "n": 531,
-      "pred_mean": 0.55,
-      "obs_rate": 0.5593,
-      "ece": 0.045
+      "n": 1231,
+      "pred_mean": 0.5398,
+      "obs_rate": 0.5435,
+      "ece": 0.0608
     },
     "AO13.5": {
-      "n": 531,
-      "pred_mean": 0.3993,
-      "obs_rate": 0.3955,
-      "ece": 0.0415
+      "n": 1231,
+      "pred_mean": 0.3896,
+      "obs_rate": 0.3989,
+      "ece": 0.0668
     },
     "AO15.5": {
-      "n": 531,
-      "pred_mean": 0.2714,
-      "obs_rate": 0.2768,
-      "ece": 0.0285
+      "n": 1231,
+      "pred_mean": 0.2634,
+      "obs_rate": 0.2681,
+      "ece": 0.0447
     },
     "AO9.5": {
-      "n": 531,
-      "pred_mean": 0.7053,
-      "obs_rate": 0.7137,
-      "ece": 0.0228
+      "n": 1231,
+      "pred_mean": 0.6963,
+      "obs_rate": 0.7035,
+      "ece": 0.0336
     },
     "HO11.5": {
-      "n": 531,
-      "pred_mean": 0.7831,
-      "obs_rate": 0.7834,
-      "ece": 0.0561
+      "n": 1231,
+      "pred_mean": 0.778,
+      "obs_rate": 0.7644,
+      "ece": 0.0493
     },
     "HO13.5": {
-      "n": 531,
-      "pred_mean": 0.6567,
-      "obs_rate": 0.6365,
-      "ece": 0.0663
+      "n": 1231,
+      "pred_mean": 0.6506,
+      "obs_rate": 0.6166,
+      "ece": 0.0719
     },
     "HO15.5": {
-      "n": 531,
-      "pred_mean": 0.5201,
-      "obs_rate": 0.5047,
-      "ece": 0.083
+      "n": 1231,
+      "pred_mean": 0.5138,
+      "obs_rate": 0.4882,
+      "ece": 0.079
     },
     "HO9.5": {
-      "n": 531,
-      "pred_mean": 0.8837,
-      "obs_rate": 0.8832,
-      "ece": 0.0251
+      "n": 1231,
+      "pred_mean": 0.88,
+      "obs_rate": 0.8765,
+      "ece": 0.03
     },
     "O20.5": {
-      "n": 531,
-      "pred_mean": 0.8617,
-      "obs_rate": 0.904,
-      "ece": 0.0423
+      "n": 1231,
+      "pred_mean": 0.8556,
+      "obs_rate": 0.8968,
+      "ece": 0.0421
     },
     "O22.5": {
-      "n": 531,
-      "pred_mean": 0.7879,
-      "obs_rate": 0.8418,
-      "ece": 0.0555
+      "n": 1231,
+      "pred_mean": 0.78,
+      "obs_rate": 0.8253,
+      "ece": 0.0468
     },
     "O24.5": {
-      "n": 531,
-      "pred_mean": 0.6993,
-      "obs_rate": 0.7533,
-      "ece": 0.0587
+      "n": 1231,
+      "pred_mean": 0.6899,
+      "obs_rate": 0.7279,
+      "ece": 0.0407
     },
     "O26.5": {
-      "n": 531,
-      "pred_mean": 0.6011,
-      "obs_rate": 0.6384,
-      "ece": 0.0452
+      "n": 1231,
+      "pred_mean": 0.5907,
+      "obs_rate": 0.6068,
+      "ece": 0.0468
     },
     "O28.5": {
-      "n": 531,
-      "pred_mean": 0.5,
-      "obs_rate": 0.516,
-      "ece": 0.056
+      "n": 1231,
+      "pred_mean": 0.4892,
+      "obs_rate": 0.4687,
+      "ece": 0.0412
     },
     "O30.5": {
-      "n": 531,
-      "pred_mean": 0.4024,
-      "obs_rate": 0.3842,
-      "ece": 0.0417
+      "n": 1231,
+      "pred_mean": 0.3919,
+      "obs_rate": 0.355,
+      "ece": 0.0522
     }
   },
   "by_league": {},

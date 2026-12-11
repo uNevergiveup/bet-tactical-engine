@@ -2484,6 +2484,7 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         if row is None:
             print(f"FIXTURE_NOT_IN_CIERRE_JSON:{args.fixture_id}")
             return 1
+        row, fallback_note = _with_early_close_row(args, row)
         offered_ids = {c.get("selection_id") for c in row.get("comparisons") or [] if c.get("selection_id")}
         # PICK_LLM puede elegir cualquier selección del catálogo de cierre, no solo las comparadas.
         catalog_path = _cierre_catalog_path(args, row)
@@ -2495,12 +2496,20 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids, allocations=allocations
     )
     decision_note = _record_llm_decision(args, response_path, offered_ids, allocations) if args.cierre_json else ""
+    if args.cierre_json and fallback_note:
+        decision_note = fallback_note + decision_note
     if verdict["status"] != "OK":
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}{decision_note}")
         return 1
     block = verdict["decision_block"]
     pivots = block.get("paper_pivots") or []
     pivot_note = decision_note
+    if args.cierre_json:
+        rule_reasons, rule_note = _paper_pick_rules_check(args, row, block)
+        if rule_reasons:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(rule_reasons)}{decision_note}")
+            return 1
+        pivot_note += rule_note
     if block["decision"] == "PICK_LLM":
         if not args.cierre_json:
             print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_REQUIRES_CIERRE_JSON")
@@ -2551,6 +2560,38 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     return 0
 
 
+def _paper_pick_rules_check(args: argparse.Namespace, row: dict, block: dict) -> tuple[list[str], str]:
+    """Reglas de `paper_pick_rules.py` (decisión del usuario, 2026-12-11): sin «Menos de» de goles ni
+    cuotas > 2,30 en papel, secundario de jugador solo goleador y un pick por guion. Devuelve los motivos
+    de rechazo y una nota con el semáforo por familia de cada pick. Las selecciones que no están en el
+    catálogo las rechaza después su propio registro."""
+    from bet_engine.context import paper_pick_rules
+    from bet_engine.ledger import llm_pivots
+
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        return [], ""
+    entries = _read_json(catalog_path).get("entries") or []
+    backup = block.get("pick_respaldo")
+    ordered = []
+    for kind, raw in (("RESPALDO", [backup] if backup else []), ("PIVOT", block.get("paper_pivots") or []),
+                      ("PICK_SECUNDARIO", block.get("pick_secundario") or [])):
+        items = [{"selection_id": p.get("selection_id"), "reason": p.get("reason") or ""} for p in raw]
+        resolved, _ = llm_pivots.resolve_pivots(items, entries, [])
+        ordered.extend((kind, p) for p in resolved)
+    reasons = [r for kind, p in ordered for r in paper_pick_rules.rejection_reasons(kind, p)]
+    reasons += paper_pick_rules.script_conflicts(ordered)
+    if not ordered:
+        return reasons, ""
+    record = paper_pick_rules.family_track_record(_ledger_db(args))
+    lines = [f"{kind} {p['selection_literal']} @ {p['odd_at_pivot']}: {paper_pick_rules.light_label(p, record)}"
+             for kind, p in ordered]
+    note = "\nSEMÁFORO " + " · ".join(lines)
+    if backup and any(kind == "RESPALDO" and paper_pick_rules.is_goals_under(p) for kind, p in ordered):
+        note += "\nAVISO respaldo en «Menos de» de goles: es la familia que más falla en papel; justifícalo bien"
+    return reasons, note
+
+
 def _record_llm_decision(args: argparse.Namespace, response_path: Path, offered_ids, allocations) -> str:
     """Guarda la decisión final del cierre en `llm_decisions` (2026-12-08). Antes solo se ingería al
     reprocesar `cierre.json`, que el refresh escribe antes de que exista la respuesta del LLM, así que la
@@ -2564,6 +2605,43 @@ def _record_llm_decision(args: argparse.Namespace, response_path: Path, offered_
     except Exception as exc:  # noqa: BLE001 - el registro nunca cambia el veredicto del check
         return f"\nAVISO decisión no guardada en llm_decisions: {exc}"
     return f"\nDecisión guardada en llm_decisions (refresh {refresh_id})"
+
+
+def _with_early_close_row(args: argparse.Namespace, row: dict) -> tuple[dict, str]:
+    """Refresh cortado por tiempo (CIERRE_OPERATIVO, p. ej. MODEL_LEAD_BELOW_30) tras un cierre anticipado.
+
+    Ese refresh no recaptura precio ni deja candidatos ni catálogo, pero sí escribe el encargo de
+    solo-veto, que remite al cierre anticipado. Antes la respuesta se validaba contra la fila vacía y
+    salía INVALIDO_FORMATO (SELECTION_ID_NOT_IN_PACKET): se perdían el veto, el respaldo y los picks
+    secundarios (lote 2026-12-10 18:00, Getafe–Escaldes, tarjeta de Pochettino). Ahora se valida contra
+    la fila del refresh anterior más reciente que sí tenga candidatos o catálogo (sus rutas son
+    absolutas, así que el catálogo y los números del motor son los de ese refresh, con su precio).
+    El registro conserva el `refresh_id` actual: la decisión de solo-veto es la vigente."""
+    if row.get("comparisons") or row.get("catalog"):
+        return row, ""
+    cierre_path = args.cierre_json.expanduser().resolve()
+    current = cierre_path.parent
+    for sibling in sorted((p for p in current.parent.iterdir() if p.is_dir() and p.name < current.name),
+                          key=lambda p: p.name, reverse=True):
+        path = sibling / "cierre.json"
+        if not path.is_file():
+            continue
+        try:
+            doc = _read_json(path)
+        except (OSError, ValueError):
+            continue
+        old = next((r for r in doc.get("fixtures") or [] if r.get("fixture_id") == args.fixture_id), None)
+        if old and (old.get("comparisons") or old.get("catalog")):
+            if not old.get("catalog"):
+                old = {**old, "catalog": str(sibling / str(args.fixture_id) / "catalogo_cierre.json")}
+            if not old.get("engine_numbers"):
+                old = {**old, "engine_numbers": str(sibling / str(args.fixture_id) / "numeros_motor.json")}
+            note = (f"\nAVISO refresh {current.name} sin candidatos ({row.get('status')}"
+                    f"{' · ' + str(row.get('reason')) if row.get('reason') else ''}): se valida contra el cierre "
+                    f"anticipado {sibling.name} (catálogo y cuotas de ese refresh)")
+            return {**old, "status": row.get("status"), "reason": row.get("reason"),
+                    "early_close_refresh": sibling.name}, note
+    return row, ""
 
 
 def _cierre_catalog_path(args: argparse.Namespace, row: dict) -> Path:
@@ -2771,7 +2849,26 @@ def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, 
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),
         llm_decision=block["decision"], vetoed_selection_id=None, pivots=resolved,
         response_path=str(response_path), kind="PICK_SECUNDARIO")
-    return 0, f"\nPICK_SECUNDARIO registrado (sin stake, unidad fija) {counts}: " + "; ".join(lines)
+    note = f"\nPICK_SECUNDARIO registrado (sin stake, unidad fija) {counts}: " + "; ".join(lines)
+    return 0, note + _referee_card_warning(row, [by_id.get(p["selection_id"]) or {} for p in resolved])
+
+
+def _referee_card_warning(row: dict, entries: list[dict]) -> str:
+    """Aviso (no rechazo) si se elige la tarjeta de un jugador con un árbitro que amonesta poco
+    (Getafe–Escaldes, 2026-12-10: tarjeta de Pochettino con amarillas ×0,82)."""
+    from bet_engine.context.referee_profile import REFEREE_LOW, REFEREE_MIN_MATCHES
+
+    profile = row.get("referee_profile") or {}
+    yellow = (profile.get("vs_cache_mean") or {}).get("yellow")
+    if profile.get("status") != "OK" or (profile.get("n") or 0) < REFEREE_MIN_MATCHES or yellow is None:
+        return ""
+    if yellow >= REFEREE_LOW:
+        return ""
+    cards = [f"{e.get('selection_literal')}" for e in entries if e.get("market_family") == "PLAYER_CARDS"]
+    if not cards:
+        return ""
+    return (f"\nAVISO tarjeta de jugador ({', '.join(cards)}) con árbitro de amarillas ×{yellow}: su perfil "
+            "favorece faltas o «Menos» en tarjetas; la razón debe explicar por qué el duelo lo supera")
 
 
 def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
@@ -2885,7 +2982,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_reg = sub.add_parser("registry-add", parents=[common], help="Clasificar una competición en REVIEW en el registro")
     p_reg.add_argument("--league-id", type=int, required=True)
-    p_reg.add_argument("--tier", choices=("1", "2", "cup"), required=True)
+    p_reg.add_argument("--tier", choices=("1", "2", "cup", "amistoso", "descartar"), required=True,
+                       help="1|2 = liga nacional; cup = copa nacional absoluta; amistoso = amistoso de clubes "
+                            "(admitido, aparte); descartar = competición que no se quiere (se excluye en todas las temporadas)")
     p_reg.add_argument("--evidence", required=True)
     p_reg.set_defaults(func=cmd_registry_add)
 
@@ -2914,6 +3013,9 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Inicio Madrid: dos horas; desde 23:00 cubre el resto de la ventana hasta su cierre")
         batch.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
         batch.add_argument("--confirm-external", action="store_true", help="Autorizar capturas Bwin y, en el cierre, consulta de XI")
+        if command in ("hour-batch-prepare", "hour-batch-refresh"):
+            batch.add_argument("--prueba-sin-margen", action="store_true",
+                               help="PRUEBA con un partido suelto (exige --fixture-id): baja los márgenes a 8 min y no escribe en el ledger. No apostar")
         batch.add_argument("--bankroll", type=float, default=1000.0,
                            help="Bankroll de referencia para calcular el monto exacto por apuesta (1000.0 por defecto)")
         batch.add_argument("--currency", default="EUR",
@@ -2987,6 +3089,22 @@ def build_parser() -> argparse.ArgumentParser:
                               help="Autorizar la consulta a fixtures?id= para obtener el marcador final")
     batch_settle.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
                               refresh_todo=False)
+
+    batch_close = sub.add_parser(
+        "hour-batch-close-capture",
+        help="Captura de cierre de la casa activa poco antes del inicio para medir el CLV de los picks (2026-12-11)",
+    )
+    batch_close.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    batch_close.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
+    batch_close.add_argument("--hour", required=True, type=df.parse_hour, help="Hora inicial del paquete en Europe/Madrid")
+    batch_close.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+    batch_close.add_argument("--fixture-id", type=int, action="append", default=[],
+                             help="Limitar a fixtures concretos (ignora la ventana de minutos); se puede repetir")
+    batch_close.add_argument("--max-lead", type=int, default=None,
+                             help="Captura solo partidos que empiezan en estos minutos o menos (por defecto 30)")
+    batch_close.add_argument("--db", type=Path, default=None, help="Ledger (por defecto outputs/ledger/ledger.sqlite)")
+    batch_close.add_argument("--confirm-external", action="store_true", help="Autorizar abrir la casa para capturar")
+    batch_close.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None, refresh_todo=False)
 
     p_sel = sub.add_parser("select-fixture", parents=[common], help="Seleccionar fixture y preparar recepción de informes")
     p_sel.add_argument("--fixture-id", type=int)
@@ -4236,7 +4354,7 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
 
 
 def cmd_hour_batch(args):
-    from prematch_hour_batch import prepare, refresh, research, schedule, settle
+    from prematch_hour_batch import close_capture, prepare, refresh, research, schedule, settle
 
     if args.hour.minute:
         raise StepError("HOUR_BATCH_REQUIRES_HH_00")
@@ -4244,7 +4362,7 @@ def cmd_hour_batch(args):
         raise StepError("HOUR_BATCH_REFRESH_TODO_REQUIRES_CONFIRM_EXTERNAL")
     action = {"hour-batch-prepare": prepare, "hour-batch-refresh": refresh,
               "hour-batch-research": research, "hour-batch-settle": settle,
-              "hour-batch-schedule": schedule}[args.command]
+              "hour-batch-schedule": schedule, "hour-batch-close-capture": close_capture}[args.command]
     return action(args, sys.modules[__name__])
 
 

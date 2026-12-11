@@ -17,6 +17,28 @@ from bet_engine.markets.tactical_market_comparator import build_comparison_optio
 
 CAPTURE_MIN_LEAD = 45
 FINAL_CAPTURE_MIN_LEAD = 30
+# Modo prueba (decisión del usuario, 2026-12-11): `--prueba-sin-margen` baja los márgenes a TEST_MIN_LEAD
+# para probar el flujo con un partido suelto al vuelo. No escribe en el ledger ni vale para apostar.
+TEST_MIN_LEAD = 8
+_TEST_MODE = False
+
+
+def _set_test_mode(args):
+    global _TEST_MODE
+    _TEST_MODE = bool(getattr(args, "prueba_sin_margen", False))
+    if _TEST_MODE:
+        if not getattr(args, "fixture_id", None):
+            raise ValueError("PRUEBA_SIN_MARGEN_REQUIERE_FIXTURE_ID: usa --fixture-id (un partido suelto)")
+        print(f"[hour-batch] MODO PRUEBA SIN MARGEN: mínimos de {TEST_MIN_LEAD} min, sin ledger. "
+              "La cuota puede estar caducada: NO apostar con este paquete.")
+
+
+def _analysis_min(steps):
+    return TEST_MIN_LEAD if _TEST_MODE else steps.ANALYSIS_MIN_LEAD_MINUTES
+
+
+def _capture_min(default):
+    return min(default, TEST_MIN_LEAD) if _TEST_MODE else default
 CONFIRMED_XI_MIN_LEAD = 5
 LINEUP_CHECK_LEAD = 75
 DEEP_API_CALLS_PER_FIXTURE = 12  # ficha profunda: ~9 llamadas sin caché + margen
@@ -102,6 +124,7 @@ def _lead(steps, target, now):
 
 
 def _capture(steps, root, run, target, *, min_lead=CAPTURE_MIN_LEAD):
+    min_lead = _capture_min(min_lead)
     args = argparse.Namespace(
         command="odds-capture", root=root, eval_dir=run, asof=None,
         fixture_id=[target["fixture_id"]], event_id=target["bwin_event_id"],
@@ -116,7 +139,7 @@ def _capture_final(steps, root, run, target):
     args = argparse.Namespace(
         command="odds-capture", root=root, eval_dir=run, asof=None,
         fixture_id=[target["fixture_id"]], event_id=target["bwin_event_id"],
-        min_lead=FINAL_CAPTURE_MIN_LEAD, snapshot_file=None, confirm_external=True,
+        min_lead=_capture_min(FINAL_CAPTURE_MIN_LEAD), snapshot_file=None, confirm_external=True,
         headless=True, timeout=25000,
     )
     steps.cmd_odds_capture(args)
@@ -454,7 +477,21 @@ def _initial_packet_brief_inputs(steps, previous):
 
 
 def _write_markdown(path, lines):
+    """Escribe un markdown generado en la casa activa de su corrida: en YoSports, «Bwin» pasa a «YoSports»
+    y se añade el aviso de liquidación sin verificar (decisión del usuario, 2026-12-11)."""
+    import bookmakers
+
+    lines = bookmakers.localize_markdown([str(line) for line in lines], bookmakers.casa_for_path(path))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _motor_stake_label(match_decision):
+    """Texto de la boleta para el partido. El `match_decision` del motor solo dice si la familia
+    tiene stake calibrado; NO_BET aquí no es el veredicto del partido (lo da el cierre LLM), y
+    escribirlo así anclaba al analista y al usuario (lote 2026-12-10 18:00)."""
+    if match_decision == "NO_BET":
+        return "Stake del motor: **0** (la decisión del partido es del cierre LLM)"
+    return f"Stake del motor: **`{match_decision}`**"
 
 
 def _write_agent_prompt(prompt, output, lines, *, instruction_name):
@@ -544,7 +581,7 @@ def _extend_player_history(root, args, pre, history, now):
 
 def _prepare_event(steps, args, root, run, output, target, position, player_history):
     now = steps._now_utc()
-    if not target["temporal_eligible"] or _lead(steps, target, now) < steps.ANALYSIS_MIN_LEAD_MINUTES:
+    if not target["temporal_eligible"] or _lead(steps, target, now) < _analysis_min(steps):
         return {"status": "BLOQUEO_OPERATIVO", "reason": target.get("temporal_reason") or "ANALYSIS_LEAD_BELOW_30"}
     pre_path, pre, tactical_path, tactical = steps._fixture_statistical_inputs(run, target, now)
     if pre is None:
@@ -557,7 +594,7 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
     expired = expired or not _diagnostics_consistent(snapshot)
     todo = _todo_view(steps, snapshot)
     needs_todo = args.refresh_todo and todo.get("status") != "TODO_ACTIVO_EN_DOM"
-    can_capture = _lead(steps, target, now) >= CAPTURE_MIN_LEAD
+    can_capture = _lead(steps, target, now) >= _capture_min(CAPTURE_MIN_LEAD)
     if (expired or needs_todo) and args.confirm_external and can_capture:
         snapshot = _capture(steps, root, run, target)
         todo = _todo_view(steps, snapshot)
@@ -566,7 +603,7 @@ def _prepare_event(steps, args, root, run, output, target, position, player_hist
         return {"status": "CAPTURA_PENDIENTE", "reason": "NO_RUN_CAPTURE_OR_CAPTURE_LEAD_BELOW_45"}
     catalog = _catalog(target, snapshot)
     now = steps._now_utc()
-    if _lead(steps, target, now) < steps.ANALYSIS_MIN_LEAD_MINUTES:
+    if _lead(steps, target, now) < _analysis_min(steps):
         return {"status": "BLOQUEO_OPERATIVO", "reason": "ANALYSIS_LEAD_BELOW_30", "snapshot": snapshot}
     price_status = _price(catalog, steps, target, now, SCREEN_PRICE_AGE)
     offers = [entry for entry in catalog["entries"] if _usable_offer(entry)]
@@ -701,7 +738,10 @@ def _match_dossier(steps, args, event_dir, target, pre, now, options=None):
     md_path = event_dir / "ficha_partido.md"
     event_dir.mkdir(parents=True, exist_ok=True)
     json_path.write_text(json.dumps(dossier, ensure_ascii=False, indent=1), encoding="utf-8")
-    md_path.write_text(render_markdown(dossier), encoding="utf-8")
+    import bookmakers
+
+    md_path.write_text(bookmakers.localize_text(render_markdown(dossier), bookmakers.casa_for_path(md_path)),
+                       encoding="utf-8")
     suff = dossier["sufficiency"]
     sufficiency = suff["status"]
     statuses = inputs.get("request_statuses") or {}
@@ -881,6 +921,9 @@ def _attach_preselection_numbers(row):
                     "metodo": ref.get("method")}
 
 
+EXTERNAL_VALUE_MIN_EV = 0.02  # Bwin por encima de la justa de Pinnacle: carril de valor (2026-12-10)
+
+
 def _preselection_references(fixture_id):
     """Pinnacle (The Odds API) ya capturado en el ledger para este fixture, sin red. Lote 2026-12-08
     20:00: la captura llegó después de la preselección y el analista eligió sin esa señal; si se captura
@@ -932,6 +975,12 @@ def _preselection_reach_lines(results, per_fixture=5):
         "por debajo (−) del precio justo de Pinnacle. Con −5 % o peor el mercado afilado no ve ese lado; >= +2 % es "
         "valor externo, independiente del motor, y merece prioridad. Es precio, no contexto. Para que llegue aquí, "
         "captura Pinnacle antes de `hour-batch-prepare`.",
+        "**Carril de valor frente a Pinnacle (decisión del usuario, 2026-12-10).** Es la única señal que ha batido "
+        "al cierre en todos los casos medidos (CLV positivo 9/9). Las opciones con `ev_bwin_vs_ref` >= "
+        f"{EXTERNAL_VALUE_MIN_EV:+.0%} salen **primero** en la lista de cada partido, aunque su cuota sea alta o no "
+        "lleguen a PICK_LLM: elige al menos una como prefinalista si existe, salvo motivo futbolístico concreto en "
+        "contra (dilo en el 'Por qué no'). El cierre no tiene que encontrarle contexto propio: solo vetarla si el "
+        "partido la desmonta. `tools/odds_api_cli.py value-report` mide el carril.",
     ]
     for row in results:
         if row.get("status") != "REVISABLE":
@@ -944,14 +993,18 @@ def _preselection_reach_lines(results, per_fixture=5):
             qp = option.get("quant_policy") or {}
             if qp.get("leak_guard_blocked") and not price_anchored_despite_leak(option.get("market_family"), qp):
                 continue
-            if (nums.get("ancla") or 0.0) < PRESELECTION_LIST_MIN_ANCHOR and not nums.get("stake_motor_autorizado"):
+            ext = nums.get("referencia_externa") or {}
+            external_value = ext.get("ev_bwin_vs_ref") is not None and float(ext["ev_bwin_vs_ref"]) >= EXTERNAL_VALUE_MIN_EV
+            if ((nums.get("ancla") or 0.0) < PRESELECTION_LIST_MIN_ANCHOR and not nums.get("stake_motor_autorizado")
+                    and not external_value):
                 continue
             gap = nums.get("pp_hasta_ev_minimo")
             pp = gap if gap is not None else (nums.get("pp_para_pick_llm") or 0.0)
             # Orden: stake del motor, a tiro, franja preferida, y dentro de cada grupo el hueco relativo al ancla
             # (en pp absolutos las cuotas bajas siempre salían las últimas).
             rel = pp / max(float(nums.get("ancla") or 0.0), 0.01)
-            ranked.append(((not nums.get("stake_motor_autorizado"), preselection_reach(nums) is not None,
+            # Carril de valor frente a Pinnacle (2026-12-10): primero, aunque la cuota sea alta o no llegue a PICK_LLM.
+            ranked.append(((not external_value, not nums.get("stake_motor_autorizado"), preselection_reach(nums) is not None,
                             not nums.get("en_franja_preferida"), rel),
                            pp, option, nums))
         ranked.sort(key=lambda t: t[0])
@@ -974,7 +1027,8 @@ def _preselection_reach_lines(results, per_fixture=5):
             ref = nums.get("referencia_externa")
             if ref:
                 stake += (f" · Pinnacle: Bwin {float(ref['ev_bwin_vs_ref']) * 100:+.1f} % frente a su justa"
-                          + (" (VALOR EXTERNO)" if float(ref["ev_bwin_vs_ref"]) >= 0.02 else ""))
+                          + (" (VALOR EXTERNO: carril propio)" if float(ref["ev_bwin_vs_ref"]) >= EXTERNAL_VALUE_MIN_EV
+                             else ""))
             if nums.get("aviso_motor"):
                 stake += " · p del motor NO fiable (entre ligas sin Elo): ancla = precio, el contexto de fuerza lo pones tú"
             lines.append(f"  - `{option['selection_id']}` {option.get('market_header_literal')} → "
@@ -1318,9 +1372,13 @@ def _build_provisional_shortlist(packet, auto_shortlist=None):
 
 
 def prepare(args, steps):
+    _set_test_mode(args)
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
     batch_end = _batch_end(run, steps, slot)
+    # La ventana original incluye su hora final (inclusive_end): un partido a las 03:00 exactas
+    # pertenece al último lote (23:00 en adelante), no cae entre lotes.
+    last_batch = batch_end == _window_bounds(run, steps)[1]
     _, major = steps._load_major_doc(run)
     rows = steps._bwin_reconcile_records(run, major, now, min_lead_minutes=0)["all"]
     ranked_path = run / "prospective_trial/tactical/tactical_signal_engine.json"
@@ -1331,10 +1389,15 @@ def prepare(args, steps):
     members = [
         r for r in rows if r["identity_state"] == "VERIFIED" and (r.get("kickoff_utc") or r.get("kickoff_madrid"))
         and (not args.fixture_id or r["fixture_id"] in args.fixture_id)
-        and slot <= _kickoff(steps, r).astimezone(steps.trial.TZ) < batch_end
+        and slot <= _kickoff(steps, r).astimezone(steps.trial.TZ)
+        and (_kickoff(steps, r).astimezone(steps.trial.TZ) <= batch_end if last_batch
+             else _kickoff(steps, r).astimezone(steps.trial.TZ) < batch_end)
     ]
     if not members:
         raise ValueError("NO_VERIFIED_FIXTURES_IN_HOUR")
+    notice = lead_time_notice([_kickoff(steps, r) for r in members], now, "prepare")
+    if notice:
+        print(f"[hour-batch-prepare] {notice}")
     preselection = steps._read_json(pre_path) if pre_path.is_file() else {}
     member_ids = {target["fixture_id"] for target in members}
     historical_ids = {
@@ -1418,15 +1481,16 @@ def prepare(args, steps):
     exploratory_path = output / "exploratorios_paper.json"
     exploratory_tier = _build_exploratory_tier(packet)
     steps._atomic_json(exploratory_path, exploratory_tier)
-    _ledger_sync_prepare(
-        run,
-        packet,
-        auto_shortlist.get("candidates") or [],
-        auto_shortlist_path,
-        root=root,
-        now_utc=now.isoformat(),
-        exploratory_candidates=exploratory_tier.get("candidates") or [],
-    )
+    if not _TEST_MODE:
+        _ledger_sync_prepare(
+            run,
+            packet,
+            auto_shortlist.get("candidates") or [],
+            auto_shortlist_path,
+            root=root,
+            now_utc=now.isoformat(),
+            exploratory_candidates=exploratory_tier.get("candidates") or [],
+        )
     prompt = output / "encargo_analista_codex_argon.md"
     response = output / "prefinalistas.json"
     lines = [
@@ -1463,7 +1527,17 @@ def prepare(args, steps):
         "y el refresh de T-75 comprueba al heredero con el XI (API o XI manual) para vetar si no juega.",
         "5. Descartar es un resultado válido, pero con motivo futbolístico o de precio (\"la cuota es justa porque…\", "
         "\"el guion probable no favorece ningún mercado ofrecido\"), nunca solo \"falta evidencia\". Si de verdad faltan "
-        "datos, la ficha lo dirá en `Suficiencia`.",
+        "datos, la ficha lo dirá en `Suficiencia`. Una ficha LIMITADA es un partido revisable: \"la ficha es corta\" "
+        "no es un motivo de descarte; di qué concluyes con lo que sí hay.",
+        "5b. Cruces entre ligas distintas (copas y competiciones continentales): lee las **dos tablas** de "
+        "'Competición de hoy' para cada equipo, la de esta competición y la de su liga, y la fila 'Solo la competición "
+        "de hoy' frente a 'Solo su liga doméstica'. Un colista en Europa puede ir 3.º en su liga y un 8.º europeo "
+        "ser 12.º en la suya. El motor no compara fuerza entre ligas (sin Elo), así que esa lectura la pones tú. "
+        "Después confróntala con el precio: el puesto en la tabla es el dato más público del partido y la cuota "
+        "del favorito ya lo recoge. Solo hay ángulo si la tabla y las filas por competición dicen algo que la "
+        "cuota no refleja (p. ej. el favorito concede mucho en su liga, el colista europeo es fuerte en casa, o un "
+        "mercado de segundo orden como 1.ª parte, goles por equipo o córners que no sigue al 1X2). En el 'Por qué "
+        "no' cita las dos tablas y el precio del favorito.",
         "En `revision_mercados.md` escribe, por fixture REVISABLE, un apartado 'Lectura de entrenador' (4-8 líneas con "
         "referencias a la ficha) y, para cada fixture sin prefinalista, 'Por qué no' en 1-3 líneas.",
         "",
@@ -1751,6 +1825,29 @@ REFRESH_XI_TARGET_LEAD = 45  # objetivo con XI: suele estar en API-Football haci
 REFRESH_XI_PRACTICAL_LIMIT = 20  # el código admite hasta T-5, pero el cierre y la apuesta necesitan tiempo
 
 
+# Momento del pick (decisión del usuario, 2026-12-10; ledger de prefinalistas: la cuota solo se movió a favor con
+# >= 8 h entre preparar y cerrar, +5,4 % de media). Preparar 12–24 h antes y cerrar en sin-xi en cuanto llegue el
+# research; el XI de T-75 solo veta. Avisos, nunca bloquean.
+IDEAL_PREPARE_LEAD_HOURS = 12
+MIN_VALUE_LEAD_HOURS = 8
+
+
+def lead_time_notice(kickoffs, now, stage):
+    """Texto de aviso si el primer partido queda a menos de MIN_VALUE_LEAD_HOURS (o de IDEAL al preparar)."""
+    kickoffs = [k for k in kickoffs if k is not None]
+    if not kickoffs:
+        return None
+    hours = (min(kickoffs) - now).total_seconds() / 3600
+    if stage == "prepare" and hours < IDEAL_PREPARE_LEAD_HOURS:
+        return (f"AVISO ventana: el primer partido empieza en {hours:.1f} h. Lo ideal es preparar con "
+                f"{IDEAL_PREPARE_LEAD_HOURS}–24 h de margen; con menos de {MIN_VALUE_LEAD_HOURS} h la cuota ya no se "
+                "mueve a favor (ledger 2026-12-10). Pide el research en cuanto elijas prefinalistas.")
+    if stage == "research" and hours < MIN_VALUE_LEAD_HOURS + 2:
+        return (f"AVISO ventana: quedan {hours:.1f} h para el primer partido. Lanza el research ya y cierra en "
+                "`sin-xi` en cuanto llegue; no esperes al XI (el refresh de T-75 solo puede vetar).")
+    return None
+
+
 def refresh_schedule(kickoff_utc, requires_confirmed_xi):
     """Horario de refresh de un candidato, en Madrid (texto para el usuario).
 
@@ -1924,6 +2021,13 @@ def research(args, steps):
         now_utc=now.isoformat(),
     )
     rows = {row["fixture_id"]: row for row in packet["fixtures"]}
+    try:
+        notice = lead_time_notice([_kickoff(steps, rows[item["fixture_id"]]) for item, _, _ in selections
+                                   if item.get("fixture_id") in rows], now, "research")
+    except (KeyError, TypeError, ValueError):  # aviso informativo: nunca rompe el research
+        notice = None
+    if notice:
+        print(f"[hour-batch-research] {notice}")
     grouped = defaultdict(list)
     for item, row, option in selections:
         if not args.fixture_id or item["fixture_id"] in args.fixture_id:
@@ -2263,7 +2367,7 @@ def _compare_price(before, catalog):
 def _refresh_event(steps, args, root, run, output, target, previous):
     now = steps._now_utc()
     early = args.lineup_mode == "sin-xi"
-    minimum = steps.ANALYSIS_MIN_LEAD_MINUTES if early else CONFIRMED_XI_MIN_LEAD
+    minimum = _analysis_min(steps) if early else CONFIRMED_XI_MIN_LEAD
     if not target["temporal_eligible"] or _lead(steps, target, now) < minimum:
         return {"status": "CIERRE_OPERATIVO",
                 "reason": target.get("temporal_reason") or f"MODEL_LEAD_BELOW_{minimum}"}
@@ -2303,7 +2407,7 @@ def _refresh_event(steps, args, root, run, output, target, previous):
         timestamp = steps._now_utc(ref["captured_at_utc"])
         return timestamp >= earliest and timestamp > initial_latest and now - timestamp <= timedelta(minutes=FINAL_PRICE_AGE)
 
-    capture_minimum = FINAL_CAPTURE_MIN_LEAD if early else CONFIRMED_XI_MIN_LEAD
+    capture_minimum = _capture_min(FINAL_CAPTURE_MIN_LEAD) if early else CONFIRMED_XI_MIN_LEAD
     capture_error = None
     if not valid_second_capture(snapshot, now) and args.confirm_external and _lead(steps, target, now) >= capture_minimum:
         try:
@@ -2624,6 +2728,28 @@ def _merge_prop_estimates(packet, refreshed):
     return out
 
 
+def _external_value_lines(numbers_doc):
+    """Cierre: selecciones donde Bwin paga >= +2 % sobre la justa de Pinnacle (carril de valor, 2026-12-10)."""
+    rows = [r for r in numbers_doc.get("filas") or []
+            if (r.get("referencia_externa") or {}).get("ev_bwin_vs_ref") is not None
+            and float(r["referencia_externa"]["ev_bwin_vs_ref"]) >= EXTERNAL_VALUE_MIN_EV]
+    if not rows:
+        return []
+    rows.sort(key=lambda r: -float(r["referencia_externa"]["ev_bwin_vs_ref"]))
+    lines = ["", "### Carril de valor frente a Pinnacle (decisión del usuario, 2026-12-10)", "",
+             f"Bwin paga >= {EXTERNAL_VALUE_MIN_EV:+.0%} sobre el precio justo de Pinnacle. Es la señal que ha batido "
+             "al cierre en todos los casos medidos; no necesita contexto propio. Ponla en `paper_pivots` con "
+             "`reason` que empiece por `VALOR_PINNACLE` salvo que tu plan de partido la desmonte (entonces dilo con "
+             "el motivo futbolístico). No es un PICK_LLM ni cambia la monotonía; `tools/odds_api_cli.py value-report` "
+             "la mide aparte.", ""]
+    for r in rows[:5]:
+        ref = r["referencia_externa"]
+        lines.append(f"- `{r['selection_id']}` {r.get('mercado')} → {r.get('seleccion')} @ {r.get('cuota')} · justa "
+                     f"{ref['cuota_justa']} ({ref['casa']}, {ref.get('capturada_utc')}) · Bwin "
+                     f"{float(ref['ev_bwin_vs_ref']) * 100:+.1f} %")
+    return lines
+
+
 def _attach_external_reference(numbers, cat_entries, fixture_id, *, db_path=None, cfg=None, now=None):
     """Añade a cada fila 1X2/goles a 90' la probabilidad justa de Pinnacle/Betfair (The Odds API) ya
     capturada en el ledger (`tools/odds_api_cli.py capture`, o la pantalla «Cuotas de referencia» de la
@@ -2749,7 +2875,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
 
         lineup_ok = bool((row.get("lineup") or {}).get("confirmed_complete_22"))
         lead_ok = _lead(steps, target, published) >= (
-            steps.ANALYSIS_MIN_LEAD_MINUTES if row.get("effective_lineup_mode") == "sin-xi" else CONFIRMED_XI_MIN_LEAD
+            _analysis_min(steps) if row.get("effective_lineup_mode") == "sin-xi" else CONFIRMED_XI_MIN_LEAD
         )
         price_fresh = row.get("price_status") == "RECENT_PREMATCH_SNAPSHOT"
         schedule = target.get("fixture_schedule_check") or {}
@@ -2874,7 +3000,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
     ]
     for fx in boleta_fixtures:
         md.append(f"## {fx['match']} (`{fx['fixture_id']}` · Bwin `{fx['bwin_event_id']}`)")
-        md.append(f"- Inicio: `{fx['kickoff_madrid']}` | Modo XI: `{fx['effective_lineup_mode']}` | Decisión partido: **`{fx['match_decision']}`** (`{fx['total_match_stake_pct']:.2f}%` = `{fx['total_match_amount']:.2f} {currency}`)")
+        md.append(f"- Inicio: `{fx['kickoff_madrid']}` | Modo XI: `{fx['effective_lineup_mode']}` | {_motor_stake_label(fx['match_decision'])} (`{fx['total_match_stake_pct']:.2f}%` = `{fx['total_match_amount']:.2f} {currency}`)")
         if not fx["allocations"]:
             md.append("- Sin candidatos elegibles en esta modalidad.")
         for review in fx.get("placed_bets") or []:
@@ -2899,7 +3025,7 @@ def _finalize_quant_tickets_and_boleta(steps, output, slot, results, targets, by
                 )
             else:
                 md.append(
-                    f"- ⛔ **{alloc['decision']}** (`0 {currency}`) · `{alloc['market_header_literal']} → {alloc['selection_literal']}` @ `{odd_txt}` "
+                    f"- ⚪ **Sin stake del motor** (`0 {currency}`, la decisión es del cierre) · `{alloc['market_header_literal']} → {alloc['selection_literal']}` @ `{odd_txt}` "
                     f"| `p_model={p_txt}` · `EV={ev_txt}` · Motivo: `{alloc['reason']}`"
                 )
         md.append("")
@@ -3003,6 +3129,7 @@ def _refresh_player_layer(steps, args, root, run, target, record, event_output, 
 
 
 def refresh(args, steps):
+    _set_test_mode(args)
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
     if args.manual_lineups_json and (args.lineup_mode != "xi-confirmado" or len(args.fixture_id) != 1):
@@ -3134,7 +3261,7 @@ def refresh(args, steps):
         if row["status"] != "LISTO_REVISION_FINAL":
             continue
         if published > steps._now_utc(row["model_deadline_utc"]):
-            minimum = steps.ANALYSIS_MIN_LEAD_MINUTES if row["effective_lineup_mode"] == "sin-xi" else CONFIRMED_XI_MIN_LEAD
+            minimum = _analysis_min(steps) if row["effective_lineup_mode"] == "sin-xi" else CONFIRMED_XI_MIN_LEAD
             row.update(status="CIERRE_OPERATIVO", reason=f"PUBLISHED_BELOW_T{minimum}")
         elif published > steps._now_utc(row["price_deadline_utc"]):
             row.update(status="PRECIO_PENDIENTE", reason="PRICE_EXPIRED_DURING_BATCH", price_status="SNAPSHOT_ONLY")
@@ -3160,7 +3287,8 @@ def refresh(args, steps):
         steps._atomic_json(output / str(row["fixture_id"]) / "estado.json", estado_row)
         reason = f" | {row['reason']}" if row.get("reason") else ""
         mode = f" | modo={row.get('effective_lineup_mode')}" if args.lineup_mode == "auto" else ""
-        fin = f" | decision_financiera={row.get('financial_decision')}" if row.get("financial_decision") else ""
+        fin = (f" | stake_motor={'0 (decide el cierre LLM)' if row['financial_decision'] == 'NO_BET' else row['financial_decision']}"
+               if row.get("financial_decision") else "")
         print(f"[hour-batch-refresh] {row['fixture_id']} {row['status']}{mode}{fin}{reason}")
         if row.get("snapshot"):
             print(f"  snapshot_cierre [{row['fixture_id']}]: {row['snapshot']['path']}")
@@ -3185,15 +3313,16 @@ def refresh(args, steps):
                       "fixtures": results}
     steps._atomic_json(summary, cierre_payload)
     original = folder / "packets" / packet_id / "lote.json"
-    _ledger_sync_refresh(
-        steps._read_json(original),
-        [item for item, _, _ in selections],
-        shortlist_path,
-        cierre_doc=cierre_payload,
-        cierre_path=summary,
-        root=root,
-        now_utc=published.isoformat(),
-    )
+    if not _TEST_MODE:
+        _ledger_sync_refresh(
+            steps._read_json(original),
+            [item for item, _, _ in selections],
+            shortlist_path,
+            cierre_doc=cierre_payload,
+            cierre_path=summary,
+            root=root,
+            now_utc=published.isoformat(),
+        )
     generated_prompts = []
     previous_by_fixture = {f.get("fixture_id"): f for f in (steps._read_json(original).get("fixtures") or [])}
     for row in results:
@@ -3290,32 +3419,49 @@ def refresh(args, steps):
             if numbers_doc.get("referencias_externas_adjuntas"):
                 lines.append("**Referencia de casa afilada (Pinnacle vía The Odds API).** "
                              + numbers_doc.get("referencia_externa_nota", ""))
+                lines.extend(_external_value_lines(numbers_doc))
             lines.extend(candidate_summary_lines(numbers_doc)
                          or ["- Ningún candidato tiene precio verificado con número del motor: consulta la tabla completa."])
-            board = numbers_doc.get("props_para_pick_secundario") or []
+            from bet_engine.context import paper_pick_rules
+            from bet_engine.ledger import store
+
+            board = [r for r in numbers_doc.get("props_para_pick_secundario") or []
+                     if str(r.get("familia") or "PLAYER_SCORER").upper() in paper_pick_rules.SECONDARY_PROP_FAMILIES
+                     and float(r.get("cuota") or 99) <= paper_pick_rules.MAX_PAPER_ODD]
             if board:
                 lines.extend(["", "### Props de jugador para el pick secundario (motor vs precio)", "",
                               "Por familia, los props con más diferencia entre la p del motor (tasa por 90' del "
                               "jugador encogida hacia su posición, con lo que concede el rival y calibrada fuera de "
                               "muestra: `config/player_props.json`) y el precio sin margen. Una ventaja grande con "
                               "pocos minutos de muestra es una racha, no un hecho. Léelos como entrenador: rol en "
-                              "el XI, rival directo, árbitro, minutos esperados.", ""])
+                              "el XI, rival directo, árbitro, minutos esperados. Las filas **[delantero, sin ventaja del motor]** "
+                              "son delanteros que el tablero antes ocultaba por tener poca o negativa ventaja: el motor "
+                              "no ve su rol en el XI, el duelo ni el guion, así que solo se eligen con un motivo propio "
+                              "(sin él, el motor manda). Van en papel y el ledger mide si ese contexto acierta más que "
+                              "el precio.", ""])
                 for r in board:
                     lines.append(
-                        f"- `{r['selection_id']}` · {r['mercado']} → {r['seleccion']} @ {r['cuota']} · motor "
+                        f"- {'**[delantero, sin ventaja del motor]** ' if r.get('contexto_delantero') else ''}"
+                        f"`{r['selection_id']}` · {r['mercado']} → {r['seleccion']} @ {r['cuota']} · motor "
                         f"{r['p_motor']:.0%} vs precio {r['p_precio']:.0%} ({r['ventaja_pp']:+.1f} pp) · tasa/90 "
                         f"{r.get('tasa_90')} ({r.get('minutos_muestra')} min) · rival ×{r.get('factor_rival')} · "
                         f"u5 {r.get('u5_aciertos')}/5 · u3 {r.get('u3_aciertos')}/3 · pos {r.get('posicion')}")
             from bet_engine.context import backup_pick
             lines.extend(backup_pick.board_lines(backup_pick.board(numbers_doc.get("filas") or [])))
+            lines.extend(paper_pick_rules.instruction_lines(
+                paper_pick_rules.family_track_record(store.default_db_path(Path(steps.__file__).resolve().parent))))
             lines.extend(_rare_markets_lines(steps, row, numbers_doc, event_output))
         else:
             lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
                          "posible; decide entre NO_BET y la ratificación de la boleta.")
         lines.extend([
             "Si un candidato dice **stake del motor posible: NO**, la boleta le dará stake 0 pase lo que pase: no "
-            "es un fallo del flujo ni hay que repetir el cálculo. Tus salidas son NO_BET, PICK_LLM (si el contexto "
-            "justifica los puntos que faltan) o papel.",
+            "es un fallo del flujo ni hay que repetir el cálculo. **Ese stake 0 no es un veredicto sobre el partido:** "
+            "la boleta y el `match_decision` del motor solo dicen que esa familia no tiene calibración para apostar "
+            "con dinero del motor; la decisión del partido es tuya y parte de tu lectura. No cites la boleta, el "
+            "`execution_ticket` sin asignaciones ni la clasificación del Shadow como motivo de veto. Tus salidas son "
+            "PICK_LLM (si el contexto justifica los puntos que faltan), pivote en papel o NO_BET, este último con "
+            "motivo futbolístico o de precio propio.",
             "", "## 3. Contraste con Shadow, pre-boleta cuantitativa y cierre", "",
             f"Después de la evaluación independiente, lee `{summary}` solo para este fixture y revisa `comparisons` y `execution_ticket`. "
             "Ten presente la arquitectura de **dos carriles** del sistema para no confundir coberturas distintas con contradicciones internas:",
@@ -3346,16 +3492,17 @@ def refresh(args, steps):
             "PICK y PICK_TACTICO_PROP siempre lo exigen. "
             "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida. "
             "Opcional: si tu lectura futbolística señala otro mercado del catálogo mejor que el candidato "
-            "(p. ej. vetas un over y el guion apunta al under), añade "
+            "(nunca un «Menos de» de goles ni cuota > 2,30, salvo `VALOR_PINNACLE`; uno por guion), añade "
             '`"paper_pivots": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
             "(máximo 3). Es solo registro en papel: no lleva stake, no cambia la decisión ni la regla de monotonía; "
             "sirve para medir si tus pivotes baten al mercado. Ejecuta `check-cierre-decision` con `--cierre-json` "
             "para registrarlos en el ledger. "
-            "Opcional también, **pick secundario** (el pick arriesgado o «rescatable»: un prop de jugador —goleador, "
-            "tarjeta, tiros, faltas...— o cualquier otra selección del catálogo), aparte de la decisión principal y "
+            "Opcional también, **pick secundario** (el pick arriesgado o «rescatable»: goleador "
+            "o cualquier otra selección del catálogo hasta cuota 2,30; desde el 2026-12-11 ni tarjeta, tiros, faltas, "
+            "entradas ni asistencias de jugador, que acertaron 1/19), aparte de la decisión principal y "
             "aunque esta sea NO_BET: "
             '`"pick_secundario": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
-            "(máximo 2). Sin stake, a unidad fija (el importe lo decide el usuario), fuera de la monotonía. **No hace "
+            "(máximo 2). **Solo en papel** (decisión del usuario 2026-12-10: 4/28, −19,5 u): sin stake ni dinero, se mide en el ledger. **No hace "
             "falta que tenga número del motor** (decisión del usuario 2026-12-09): basta con que haya datos y un "
             "razonamiento, p. ej. un lateral de circunstancias contra un regateador de la tabla de duelos aunque el "
             "lateral tenga pocos minutos. Sin número, el ledger lo mide contra el precio. Elígelo por lectura de "
@@ -3612,3 +3759,70 @@ def _ledger_sync_settlement(settlement_path, *, root=None):
         )
     except Exception as exc:  # pragma: no cover - no debe bloquear la liquidación
         print(f"[ledger-db] Aviso: no se pudo guardar liquidación en SQLite ({exc})")
+
+
+# Captura de cierre (decisión del usuario, 2026-12-11): el respaldo y el resto de picks se registran con la
+# cuota del último refresh y no había ninguna captura posterior antes del inicio, así que casi ninguno tenía
+# CLV (0 de 19 respaldos). Este paso vuelve a capturar la casa activa poco antes del inicio, solo de los
+# partidos con picks pendientes en el ledger, y deja el CLV provisional; `settle-paper` lo confirma.
+CLOSE_CAPTURE_MAX_LEAD = 30
+CLOSE_CAPTURE_MIN_LEAD = 2
+CLOSE_CAPTURE_STAGE = "CIERRE_MERCADO"
+
+
+def close_capture(args, steps):
+    from bet_engine.ledger import llm_pivots, store, sync
+
+    now = steps._now_utc()
+    root, run, slot, folder = _scope(args, steps, now)
+    latest = {}
+    for path in sorted(folder.glob("packets/*/refresh/*/cierre.json")):
+        for row in steps._read_json(path).get("fixtures") or []:
+            fid = row.get("fixture_id")
+            if fid is not None and row.get("bwin_event_id") and (fid not in latest or path.parent.name >= latest[fid][0]):
+                # cierre.json solo trae partidos con vínculo verificado, pero no guarda `identity_state`,
+                # que _resolve_odds_snapshot exige: sin esto la captura acababa en KeyError.
+                latest[fid] = (path.parent.name, {"identity_state": "VERIFIED", **row})
+    db = args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(root)
+    wanted = set(args.fixture_id or [])
+    pending = {r["fixture_id"] for r in llm_pivots.pivots(db, "settlement_status IS NULL")} if db.is_file() else set()
+    max_lead = args.max_lead if args.max_lead is not None else CLOSE_CAPTURE_MAX_LEAD
+    plan, skipped = [], []
+    for fid, (_, row) in sorted(latest.items()):
+        if wanted and fid not in wanted:
+            continue
+        lead = _lead(steps, row, now)
+        if fid not in pending:
+            skipped.append((fid, "SIN_PICKS_PENDIENTES"))
+        elif lead < CLOSE_CAPTURE_MIN_LEAD:
+            skipped.append((fid, f"EMPEZADO_O_A_MENOS_DE_{CLOSE_CAPTURE_MIN_LEAD}_MIN"))
+        elif lead > max_lead and not wanted:
+            skipped.append((fid, f"FALTAN_{lead:.0f}_MIN (captura a <= {max_lead} min del inicio)"))
+        else:
+            plan.append(row)
+    print(f"[hour-batch-close-capture] {slot:%Y-%m-%d %H:%M} · {len(plan)} partido(s) a capturar")
+    for fid, reason in skipped:
+        print(f"  omitido {fid}: {reason}")
+    if plan and not args.confirm_external:
+        print("  sin --confirm-external no se abre la casa: vuelve a lanzarlo con --confirm-external")
+        return 0
+    out_dir = folder / "close_capture" / now.strftime("%Y-%m-%d_%H-%M-%S")
+    for row in plan:
+        fid = int(row["fixture_id"])
+        try:
+            snapshot = _capture(steps, root, run, row, min_lead=0)
+            catalog = _catalog(row, snapshot)
+        except (steps.StepError, OSError, ValueError, RuntimeError) as exc:
+            print(f"  {fid}: captura fallida ({exc})")
+            continue
+        catalog_path = out_dir / str(fid) / "catalogo_cierre_mercado.json"
+        catalog_path.parent.mkdir(parents=True, exist_ok=True)
+        steps._atomic_json(catalog_path, catalog)
+        sync.ingest_catalog_snapshot(fid, str(row["bwin_event_id"]), snapshot, catalog_path, db,
+                                     stage=CLOSE_CAPTURE_STAGE)
+        print(f"  {fid} {row.get('home')} – {row.get('away')}: captura {snapshot.get('captured_at_utc')}")
+        for r in llm_pivots.apply_close_odds(db, fid):
+            clv = f"{r['clv_pct'] * 100:+.1f} %" if r.get("clv_pct") is not None else "sin cuota de cierre"
+            print(f"    {r['kind']:<15} {r.get('selection_literal')} @ {r['odd_at_pivot']} → cierre "
+                  f"{r.get('odd_close')} · CLV {clv}")
+    return 0

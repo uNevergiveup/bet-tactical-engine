@@ -160,7 +160,38 @@ def referee_lines(profile: dict[str, Any] | None) -> list[str]:
         return [f"- Árbitro {profile.get('referee') or 'sin designar'}: sin partidos con estadísticas en la caché "
                 f"({profile.get('status')})."]
     m, r = profile["means"], profile.get("vs_cache_mean") or {}
-    return [f"- Árbitro {profile['referee']}: {profile['n']} partidos en la caché ({', '.join(profile['leagues'][:4])}). "
-            f"Por partido: {m['fouls']} faltas (×{r.get('fouls', '—')} la media), {m['yellow']} amarillas "
-            f"(×{r.get('yellow', '—')}), {m['red']} rojas. Muestra descriptiva, no modelo."]
+    lines = [f"- Árbitro {profile['referee']}: {profile['n']} partidos en la caché ({', '.join(profile['leagues'][:4])}). "
+             f"Por partido: {m['fouls']} faltas (×{r.get('fouls', '—')} la media), {m['yellow']} amarillas "
+             f"(×{r.get('yellow', '—')}), {m['red']} rojas. Muestra descriptiva, no modelo."]
+    reading = referee_market_reading(profile)
+    if reading:
+        lines.append(f"  - Lectura para el mercado: {reading}")
+    return lines
+
+
+# Umbrales para traducir el perfil del árbitro a mercados (2026-12-10, Getafe–Escaldes). Son una pauta
+# para el analista, no un modelo: ±10 % frente a la media de la caché.
+REFEREE_LOW, REFEREE_HIGH = 0.90, 1.10
+REFEREE_MIN_MATCHES = 5
+
+
+def referee_market_reading(profile: dict[str, Any] | None) -> str | None:
+    """Traduce faltas y amarillas del árbitro (frente a la media) a qué mercados favorece su perfil."""
+    if not profile or profile.get("status") != "OK" or (profile.get("n") or 0) < REFEREE_MIN_MATCHES:
+        return None
+    r = profile.get("vs_cache_mean") or {}
+    fouls, yellow = r.get("fouls"), r.get("yellow")
+    if yellow is None:
+        return None
+    if yellow < REFEREE_LOW and (fouls is None or fouls >= 1.0):
+        return ("pita bastante pero amonesta poco: una idea de contacto va mejor a **faltas** (del jugador o del equipo, si "
+                "se ofrecen) o a **Menos** en tarjetas que a la tarjeta de un jugador; si eliges tarjeta, explica "
+                "por qué el duelo supera al árbitro.")
+    if yellow < REFEREE_LOW:
+        return ("deja jugar y amonesta poco: desconfía de tarjetas de jugador y de «Más» en tarjetas; el lado "
+                "«Menos» en tarjetas encaja con su perfil.")
+    if yellow > REFEREE_HIGH:
+        return ("amonesta por encima de la media: la tarjeta del jugador en un duelo caliente y «Más» en tarjetas "
+                "encajan con su perfil; «Menos» en tarjetas va contra él.")
+    return "perfil de tarjetas cercano a la media: el árbitro no inclina por sí solo hacia faltas ni hacia tarjetas."
 

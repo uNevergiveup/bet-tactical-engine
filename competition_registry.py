@@ -142,9 +142,11 @@ def entries():
 
 
 def lookup(row):
-    matches=[e for e in entries() if e['league_id']==row.get('league_id')
-             and e['country']==row.get('country') and e['season']==row.get('season')
-             and label(row.get('league')) in {label(n) for n in e['names']}]
+    base=[e for e in entries() if e['league_id']==row.get('league_id')
+          and e['country']==row.get('country')
+          and label(row.get('league')) in {label(n) for n in e['names']}]
+    # Una entrada de temporada concreta manda; `season: null` (p. ej. DISCARDED) vale para todas las temporadas.
+    matches=[e for e in base if e['season']==row.get('season')] or [e for e in base if e.get('season') is None]
     if len(matches)!=1:return None
     entry=matches[0]
     api_type=row.get('league_type')
@@ -158,6 +160,8 @@ def admission(row):
     if not entry:return 'REVIEW','TIER_UNKNOWN'
     typ=entry['type']
     if typ=='CLUB_FRIENDLY':return 'EXCLUDED','CLUB_FRIENDLY'
+    if typ=='DISCARDED':return 'EXCLUDED','USER_DISCARDED'
+    if typ=='FRIENDLY':return 'ELIGIBLE','FRIENDLY_COMPETITION'
     if typ=='LEAGUE':
         tier=entry['national_tier']
         return ('ELIGIBLE','NATIONAL_TIER_1_OR_2') if tier in (1,2) else ('EXCLUDED','NATIONAL_TIER_NOT_ADMITTED') if isinstance(tier,int) else ('REVIEW','TIER_UNKNOWN')
@@ -195,6 +199,8 @@ def eligibility_details(row):
         participant_reason=reason
     extra = {'coverage_exception_reason': 'NATIONAL_FRIENDLY_NO_STANDINGS_FORMAT'} if (
         entry['type'] == 'NATIONAL_FRIENDLY' and competition_status == 'ELIGIBLE'
+    ) else {'coverage_exception_reason': 'FRIENDLY_NO_STANDINGS_FORMAT'} if (
+        entry['type'] == 'FRIENDLY' and competition_status == 'ELIGIBLE'
     ) else {}
     return {'competition_identity_status':'CORROBORATED',
             'competition_eligibility':competition_status,
@@ -206,7 +212,7 @@ def eligibility_details(row):
 
 def category(row):
     entry=lookup(row)
-    if not entry:return {}
+    if not entry or entry['type']=='DISCARDED':return {}
     evidence=(resolve_national_friendly_evidence(row) or {}) if entry['type']=='NATIONAL_FRIENDLY' else (row.get('national_team_evidence') or {})
     gender,level=entry['gender'],entry['level']
     if entry['type']=='NATIONAL_FRIENDLY' and evidence.get('source'):

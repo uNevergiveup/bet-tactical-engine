@@ -244,6 +244,8 @@ def _default_next_action(command, status, counts, paths, data) -> dict[str, Any]
         "hour-batch-refresh": ("llm-export --eval-dir RUN --hour HH:00 --fixture-id FID --stage cierre",
                                "Pasa el encargo de cierre al LLM y valida su respuesta con llm-import."),
         "day-run": ("batch-list --eval-dir RUN --json", "Elige lote y lanza hour-batch-prepare."),
+        "llm-import": ("hour-batch-close-capture --eval-dir RUN --hour HH:00 --confirm-external",
+                       "A 10–30 min del inicio, captura el cierre de la casa para medir el CLV del respaldo."),
     }
     if command in hints:
         cmd, hint = hints[command]
@@ -375,7 +377,7 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
         return stop(
             "REVIEW_COMPETITIONS_PENDING:filter",
             f"{len(review)} partidos en {len(groups)} competiciones en REVIEW. Clasifícalas con "
-            f"`registry-add --league-id N --tier 1|2|cup --evidence \"…\"` o sigue sin ellas con --allow-review. "
+            f"`registry-add --league-id N --tier 1|2|cup|amistoso|descartar --evidence \"…\"` o sigue sin ellas con --allow-review. "
             f"Informe: {report}",
             again + " --allow-review" + (" --confirm-external" if args.confirm_external else ""),
             {"review_competitions": groups, "review_report": str(report)},

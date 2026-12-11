@@ -38,6 +38,53 @@ class Phase1ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pr.append_registry_entry(path, major, 999, "1", "x")
 
+    def test_registry_amistoso_and_descartar_entries(self):
+        major = {"review": [
+            {"league_id": 901, "country": "Aruba", "season": 2026, "league": "Division Di Honor", "gender": "M"},
+            {"league_id": 902, "country": "Chipre", "season": 2026, "league": "Friendly Cup", "gender": "M"},
+        ]}
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "reg.json"
+            path.write_text('{\n  "schema_version": "x",\n  "competitions": [\n    {\n      "league_id": 1, "country": "A", "season": 2026, "names": ["N"]\n    }\n  ]\n}\n', encoding="utf-8")
+            amis = pr.append_registry_entry(path, major, 902, "amistoso", "amistoso de pretemporada")
+            disc = pr.append_registry_entry(path, major, 901, "descartar", "competición de Aruba, no la quiero")
+            self.assertEqual(amis["type"], "FRIENDLY")
+            self.assertEqual(amis["season"], 2026)
+            self.assertEqual(disc["type"], "DISCARDED")
+            self.assertIsNone(disc["season"])
+            with self.assertRaises(ValueError):
+                pr.append_registry_entry(path, major, 901, "descartar", "otra vez")
+            with self.assertRaises(ValueError):
+                pr.append_registry_entry(path, major, 901, "quinta", "x")
+
+    def test_amistoso_competition_is_admitted_as_separate_kind(self):
+        from unittest import mock
+        import competition_registry as reg
+        from filter_major_leagues import classify, classify_competition_category
+        registry = [{"provider": "API_FOOTBALL", "league_id": 902, "country": "Chipre", "names": ["Friendly Cup"],
+                     "gender": "M", "season": 2026, "type": "FRIENDLY", "national_tier": None, "level": "SENIOR",
+                     "evidence": "x"}]
+        row = {"fixture_id": 2, "status": "NS", "league_id": 902, "country": "Chipre", "season": 2026,
+               "league": "Friendly Cup", "home": "A", "away": "B", "league_type": "League"}
+        with mock.patch.object(reg, "entries", return_value=registry):
+            self.assertEqual(classify(row, policy="top-tier-and-senior-cups"), ("ELIGIBLE", "FRIENDLY_COMPETITION"))
+            self.assertEqual(classify(row, policy="domestic-top-tier")[0], "EXCLUDED")
+            self.assertEqual(classify_competition_category(row), "AMISTOSO")
+
+    def test_discarded_competition_is_excluded_in_any_season(self):
+        from unittest import mock
+        import competition_registry as reg
+        from filter_major_leagues import classify
+        registry = [{"provider": "API_FOOTBALL", "league_id": 901, "country": "Aruba", "names": ["Division Di Honor"],
+                     "gender": "M", "season": None, "type": "DISCARDED", "national_tier": None, "level": None,
+                     "evidence": "x"}]
+        row = {"fixture_id": 1, "status": "NS", "league_id": 901, "country": "Aruba", "season": 2027,
+               "league": "Division Di Honor", "home": "A", "away": "B"}
+        with mock.patch.object(reg, "entries", return_value=registry):
+            self.assertEqual(classify(row, policy="top-tier-and-senior-cups"), ("EXCLUDED", "USER_DISCARDED"))
+            self.assertEqual(classify(row, policy="adult-open"), ("EXCLUDED", "USER_DISCARDED"))
+            self.assertEqual(reg.category(row), {})
+
 
 if __name__ == "__main__":
     unittest.main()

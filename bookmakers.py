@@ -61,3 +61,58 @@ def bind_run_bookmaker(eval_dir: Path, casa: str | None) -> str:
 def _has_bookmaker_artifacts(eval_dir: Path) -> bool:
     trial = eval_dir / "prospective_trial"
     return any((trial / name).is_dir() and any((trial / name).iterdir()) for name in ("bwin", "captures"))
+
+
+def casa_for_path(path: Path | str | None) -> str | None:
+    """Casa de la corrida a la que pertenece un archivo (sube hasta el `casa.json` de su eval_dir).
+    Un archivo dentro de una corrida sin `casa.json` es de Bwin (corridas antiguas); fuera de una corrida
+    (sin carpeta `hour_batches`/`prospective_trial` por encima) devuelve None."""
+    if not path:
+        return None
+    p = Path(path)
+    for parent in [p, *p.parents]:
+        marker = parent / FILENAME
+        if marker.is_file():
+            return run_bookmaker(parent)
+        if (parent / "hour_batches").is_dir() or (parent / "prospective_trial").is_dir():
+            return DEFAULT
+    return None
+
+
+# Textos para el LLM y el usuario cuando la casa activa es YoSports (decisión del usuario, 2026-12-11:
+# "cuando escojo Yo Sports todo tiene que ser Yo Sports"). Los identificadores (`bwin_event_id`,
+# `cuotas_bwin_<id>.txt`, `ev_bwin_vs_ref`) conservan su nombre histórico: solo cambia el texto.
+YOSPORTS_NOTE = (
+    "> **Casa activa: YoSports.** Las cuotas, el catálogo y los `selection_id` de este encargo son de YoSports "
+    "(plataforma Kambi), aunque algunos archivos y claves conserven el nombre histórico `bwin` "
+    "(`bwin_event_id`, `cuotas_bwin_<id>.txt`, `ev_bwin_vs_ref`). Habla de YoSports, no de Bwin, en tu "
+    "respuesta. **Liquidación sin verificar en YoSports:** las reglas que usa el sistema (goleador suplente que "
+    "entra cuenta; resto de props anulados si el jugador no es titular; faltas solo cometidas salvo «a favor»; "
+    "entradas sin intercepciones; roja = 2 tarjetas; fuente Opta/StatsBomb) vienen del reglamento de Bwin y no "
+    "se han contrastado con el de YoSports. En props de jugador y conteos (tarjetas, faltas, remates) trata la "
+    "liquidación como no verificada y dilo si tu pick depende de ella.")
+
+_BWIN_WORD = None
+
+
+def localize_text(text: str, casa: str | None) -> str:
+    """Cambia la palabra «Bwin» por el nombre de la casa activa en textos para el LLM o el usuario.
+    No toca identificadores (`bwin_event_id`, `BwinMarketEvaluator`) ni rutas."""
+    global _BWIN_WORD
+    if casa != "yosports" or "Bwin" not in text:
+        return text
+    if _BWIN_WORD is None:
+        import re
+
+        _BWIN_WORD = re.compile(r"(?<![\w/.`])Bwin(?![\w`])")
+    return _BWIN_WORD.sub(NOMBRES["yosports"], text)
+
+
+def localize_markdown(lines: list[str], casa: str | None) -> list[str]:
+    """Líneas de un markdown generado, en la casa activa. En YoSports añade el aviso tras el título."""
+    if casa != "yosports":
+        return lines
+    out = [localize_text(str(line), casa) for line in lines]
+    if len(out) > 3:
+        out = [out[0], "", YOSPORTS_NOTE, *out[1:]]
+    return out

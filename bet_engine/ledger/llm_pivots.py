@@ -226,6 +226,26 @@ def _close_odd(conn, row: dict[str, Any]) -> tuple[float | None, str | None]:
     return (float(found[0]), found[1]) if found and found[0] else (None, None)
 
 
+def apply_close_odds(db_path: Path | str, fixture_id: int) -> list[dict[str, Any]]:
+    """CLV provisional de los picks sin liquidar de un partido con la última captura posterior a cada pick
+    (la captura de cierre, `hour-batch-close-capture`). `settle_pivots` lo recalcula con la misma consulta.
+    Devuelve las filas con su cuota de cierre (las que no tienen captura posterior quedan sin CLV)."""
+    if not _table_exists(db_path):
+        return []
+    out = []
+    with closing(store._connect(db_path)) as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM llm_pivots WHERE fixture_id = ? AND settlement_status IS NULL", (int(fixture_id),))]
+        for row in rows:
+            odd_close, odd_close_utc = _close_odd(conn, row)
+            clv = round(float(row["odd_at_pivot"]) / odd_close - 1.0, 4) if odd_close else None
+            if odd_close:
+                conn.execute("UPDATE llm_pivots SET odd_close = ?, odd_close_utc = ?, clv_pct = ? WHERE id = ?",
+                             (odd_close, odd_close_utc, clv, row["id"]))
+            out.append({**row, "odd_close": odd_close, "odd_close_utc": odd_close_utc, "clv_pct": clv})
+        conn.commit()
+    return out
+
 def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = None,
                   min_hours_after_kickoff: int = 3, facts_lookup=None) -> dict[str, int]:
     """Liquida pivotes pendientes con `score_lookup(fixture_id) -> {"hg", "ag"} | None` (marcadores
@@ -336,12 +356,51 @@ def settle_manual(db_path: Path | str, pivot_id: int, result: str, *, note: str 
             "settlement_source": "MANUAL", "settlement_note": note}
 
 
-def pivots_report(db_path: Path | str, kind: str | None = None) -> dict[str, Any]:
+_HOUSE_CACHE: dict[str, str] = {}
+
+
+def house_of(row: dict[str, Any]) -> str:
+    """Casa de la corrida de la que salió el pick (por la ruta de su respuesta de cierre). Sin ruta o fuera
+    de una corrida: «desconocida». Decisión del usuario 2026-12-11: los informes se separan por casa."""
+    import bookmakers
+
+    path = row.get("response_path")
+    if not path:
+        return "desconocida"
+    key = str(path)
+    if key not in _HOUSE_CACHE:
+        _HOUSE_CACHE[key] = bookmakers.casa_for_path(key) or "desconocida"
+    return _HOUSE_CACHE[key]
+
+
+def _rows_for_house(rows: list[dict[str, Any]], casa: str | None) -> list[dict[str, Any]]:
+    return rows if not casa else [r for r in rows if house_of(r) == casa]
+
+
+def by_house(settled: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Acierto, lo que exige la cuota y saldo de los picks liquidados, por casa."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in settled:
+        if r.get("result") not in (0, 1):
+            continue
+        h = out.setdefault(house_of(r), {"n": 0, "wins": 0, "implied": 0.0, "profit": 0.0})
+        h["n"] += 1
+        h["wins"] += int(r["result"])
+        h["implied"] += 1.0 / float(r["odd_at_pivot"])
+        h["profit"] += float(r.get("profit_units") or 0.0)
+    for h in out.values():
+        h["implied"] = round(h["implied"] / h["n"], 4)
+        h["profit"] = round(h["profit"], 4)
+    return out
+
+
+def pivots_report(db_path: Path | str, kind: str | None = None, casa: str | None = None) -> dict[str, Any]:
     """Resumen para decidir con datos si un carril de pivote merece stake. `kind` filtra PIVOT o
     PICK_LLM (None: ambos juntos; los AJUSTE_LLM no son apuestas y nunca entran aquí, ver
     `adjustment_report`). Las tablas antiguas sin `kind` cuentan como PIVOT."""
-    rows = [r for r in pivots(db_path)
-            if (r.get("kind") or "PIVOT") != KIND_ADJUSTMENT and (kind is None or (r.get("kind") or "PIVOT") == kind)]
+    rows = _rows_for_house([r for r in pivots(db_path)
+                            if (r.get("kind") or "PIVOT") != KIND_ADJUSTMENT
+                            and (kind is None or (r.get("kind") or "PIVOT") == kind)], casa)
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED"]
     with_clv = [float(r["clv_pct"]) for r in rows if r.get("clv_pct") is not None]
     n = len(settled)
@@ -372,20 +431,21 @@ def pivots_report(db_path: Path | str, kind: str | None = None) -> dict[str, Any
         "profit_units_flat": profit, "roi_flat": roi,
         "clv_n": len(with_clv), "clv_mean": clv_mean,
         "pivots_with_model_p": len(beat_model),
-        "by_family": by_family, "gate": gate,
+        "by_family": by_family, "by_house": by_house(settled), "gate": gate,
     }
 
 
-def adjustment_report(db_path: Path | str) -> dict[str, Any]:
+def adjustment_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any]:
     """¿Mejora el contexto del LLM al ancla del motor? Compara, sobre ajustes y PICK_LLM liquidados,
     el Brier del ancla (`p_anchor`) con el del ancla ajustada (`p_llm`). Solo los ajustes con pp
     distinto de 0 dicen algo: con pp 0 ambos Brier coinciden. Es la evidencia para decidir si el
     umbral del PICK_LLM (`pp_para_pick_llm`) puede bajar o debe subir; nunca cambia nada solo."""
-    rows = [r for r in pivots(db_path)
+    every = _rows_for_house(pivots(db_path), casa)
+    rows = [r for r in every
             if (r.get("kind") or "PIVOT") in (KIND_ADJUSTMENT, "PICK_LLM")
             and r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)
             and r.get("p_anchor") is not None and r.get("p_llm") is not None]
-    registered = [r for r in pivots(db_path) if (r.get("kind") or "PIVOT") == KIND_ADJUSTMENT]
+    registered = [r for r in every if (r.get("kind") or "PIVOT") == KIND_ADJUSTMENT]
     moved = [r for r in rows if abs(float(r.get("context_pp") or 0.0)) > 1e-9]
 
     def brier(key: str, sample: list[dict[str, Any]]) -> float | None:
@@ -417,7 +477,7 @@ def adjustment_report(db_path: Path | str) -> dict[str, Any]:
 KIND_BACKUP = "RESPALDO"
 
 
-def backup_report(db_path: Path | str) -> dict[str, Any]:
+def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any]:
     """¿Lo más probable tras el análisis acierta más de lo que exige la cuota? (pick de respaldo,
     decisión del usuario 2026-12-08). Compara el acierto real de los RESPALDO liquidados con:
     - la probabilidad que exige la cuota (1/cuota media): por encima = gana dinero a la larga;
@@ -426,7 +486,7 @@ def backup_report(db_path: Path | str) -> dict[str, Any]:
     Y el Brier del ancla frente al del ancla ajustada por el analista. Nunca habilita nada solo."""
     # Uno por partido: si el sin-xi y el T-75 registraron respaldo, cuenta el último (el más informado).
     latest: dict[int, dict[str, Any]] = {}
-    for r in pivots(db_path):
+    for r in _rows_for_house(pivots(db_path), casa):
         if (r.get("kind") or "PIVOT") != KIND_BACKUP:
             continue
         prev = latest.get(r["fixture_id"])
@@ -475,5 +535,35 @@ def backup_report(db_path: Path | str) -> dict[str, Any]:
         "avg_odd": mean([float(r["odd_at_pivot"]) for r in settled]),
         "profit_units_flat": profit, "roi_flat": roi, "clv_n": len(with_clv), "clv_mean": clv,
         "brier_anchor": brier("p_anchor"), "brier_adjusted": brier("p_llm"),
-        "by_family": by_family, "gate": gate,
+        "by_family": by_family, "by_house": by_house(settled), "gate": gate,
+        "lane": backup_lane_status(settled),
+    }
+
+
+# Respaldo jugable (decisión del usuario, 2026-12-10): es el único carril en positivo (13/17 a ~1,45), así que se
+# juega a la unidad mínima mientras llega a MIN_PIVOTS. Freno: si la caída desde el máximo del saldo acumulado
+# llega a BACKUP_STOP_LOSS_UNITS, se pausa (vuelve a papel) hasta la revisión. Nunca sube la unidad solo.
+BACKUP_STAKE_UNITS = 1.0
+BACKUP_STOP_LOSS_UNITS = 6.0
+
+
+def backup_lane_status(settled: list[dict[str, Any]]) -> dict[str, Any]:
+    """Saldo acumulado del respaldo en orden de partido, máximo, caída actual y si sigue jugable."""
+    ordered = sorted(settled, key=lambda r: (str(r.get("kickoff_utc") or ""), r.get("id") or 0))
+    balance = peak = 0.0
+    worst = 0.0
+    for r in ordered:
+        balance += float(r.get("profit_units") or 0.0) * BACKUP_STAKE_UNITS
+        peak = max(peak, balance)
+        worst = max(worst, peak - balance)
+    drawdown = round(peak - balance, 4)
+    paused = drawdown >= BACKUP_STOP_LOSS_UNITS
+    return {
+        "stake_units": BACKUP_STAKE_UNITS, "stop_loss_units": BACKUP_STOP_LOSS_UNITS,
+        "balance_units": round(balance, 4), "peak_units": round(peak, 4),
+        "drawdown_units": drawdown, "max_drawdown_units": round(worst, 4),
+        "status": ("PAUSADO (caída de {:.1f} u desde el máximo: vuelve a papel hasta la revisión)".format(drawdown)
+                   if paused else
+                   "JUGABLE a {:.0f} u (caída actual {:.1f} u de {:.0f} u de freno)".format(
+                       BACKUP_STAKE_UNITS, drawdown, BACKUP_STOP_LOSS_UNITS)),
     }

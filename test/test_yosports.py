@@ -184,6 +184,70 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(later["status"], "MANUAL_LINK_REJECTED")
         self.assertIsNone(later["yosports_event_id"])
 
+    def test_manual_link_similar_names(self):
+        # Yo Sports quita las formas de club que API-Football conserva (FC, FK...).
+        e = self._entry("1030200001", "Iberia 1999", "Crvena Zvezda", "2026-12-10T15:00:00+00:00",
+                        ["football", "champions_league"], "Champions League")
+        f = fixture(fixture_id=8, home="FC Iberia 1999", away="FK Crvena Zvezda", league="UEFA Champions League",
+                    country="World", kickoff_madrid="2026-12-10T16:00:00+01:00")
+        row = yd.verify_manual_link(f, e)
+        self.assertEqual(row["status"], "IDENTITY_VERIFIED_AUTOMATICALLY", row["manual_link_problems"])
+        self.assertEqual(row["yosports_event_id"], "1030200001")
+        # Misma hora pero otros equipos parecidos: sigue rechazando y lo explica.
+        other = yd.verify_manual_link({**f, "home": "FC Dinamo Tbilisi"}, e)
+        self.assertEqual(other["status"], "MANUAL_LINK_REJECTED")
+        self.assertIn("los equipos no coinciden", other["manual_link_problems"][0])
+        self.assertIn("Dinamo Tbilisi", other["manual_link_problems"][0])
+        swapped = yd.verify_manual_link({**f, "home": "FK Crvena Zvezda", "away": "FC Iberia 1999"}, e)
+        self.assertEqual(swapped["status"], "MANUAL_LINK_REJECTED")
+        self.assertIn("invertidos", swapped["manual_link_problems"][0])
+
+    def test_manual_link_acronym_and_one_side_anchor(self):
+        # Sigla exacta (ABB = Academia del Balompie Boliviano) + mismo inicio.
+        e_abb = self._entry("1030090927", "Academia del Balompie Boliviano", "Nacional Potosí",
+                            "2026-12-12T19:00:00+00:00", ["football", "bolivia", "liga_profesional_bolivia"],
+                            "Liga Profesional Bolivia", "Bolivia")
+        f_abb = fixture(fixture_id=1654203, home="ABB", away="Nacional Potosí", league="Primera División",
+                        country="Bolivia", kickoff_madrid="2026-12-12T20:00:00+01:00")
+        row_abb = yd.verify_manual_link(f_abb, e_abb)
+        self.assertEqual(row_abb["status"], "IDENTITY_VERIFIED_AUTOMATICALLY", row_abb["manual_link_problems"])
+
+        # Un equipo idéntico en el mismo lado + misma hora + mismo país doméstico: acepta nombre institucional distinto.
+        e_dom = self._entry("1030999001", "Club Ejemplo Local", "Nombre Comercial Visitante",
+                            "2026-12-12T16:00:00+00:00", ["football", "morocco", "botola"],
+                            "Botola", "Marruecos")
+        e_dom["country_english"] = "Morocco"
+        f_dom = fixture(fixture_id=9901, home="Club Ejemplo Local", away="Otro Alias Oficial",
+                        league="Botola Pro", country="Morocco", kickoff_madrid="2026-12-12T17:00:00+01:00")
+        row_dom = yd.verify_manual_link(f_dom, e_dom)
+        self.assertEqual(row_dom["status"], "IDENTITY_VERIFIED_AUTOMATICALLY", row_dom["manual_link_problems"])
+
+        # Pero sigue rechazando si hay conflicto de filial/juvenil o país distinto o diferente hora.
+        e_u19 = {**e_dom, "away": "Otro Alias U19"}
+        self.assertEqual(yd.verify_manual_link(f_dom, e_u19)["status"], "MANUAL_LINK_REJECTED")
+        e_other_country = {**e_dom, "country": "Egipto", "country_english": "Egypt",
+                           "path_term_keys": ["football", "egypt", "premier_league"]}
+        self.assertEqual(yd.verify_manual_link(f_dom, e_other_country)["status"], "MANUAL_LINK_REJECTED")
+        f_late = {**f_dom, "kickoff_madrid": "2026-12-12T18:00:00+01:00"}
+        self.assertEqual(yd.verify_manual_link(f_late, e_dom)["status"], "MANUAL_LINK_REJECTED")
+
+    def test_manual_team_similarity(self):
+        sim = yd.manual_team_similarity
+        for api, yo in [("FK Crvena Zvezda", "Crvena Zvezda"), ("Atletico Madrid", "Atlético de Madrid"),
+                        ("Bayern München", "Bayern Munich"), ("1. FC Köln", "Colonia"),
+                        ("Sporting CP", "Sporting Lisboa"), ("Ferencvarosi TC", "Ferencváros"),
+                        ("Slavia Praha", "Slavia Praga"), ("FK Partizan", "Partizan Belgrado"),
+                        ("FC Nordsjaelland", "FC Nordsjælland"), ("HNK Hajduk Split", "Hajduk Split"),
+                        ("Bodo/Glimt", "Bodø/Glimt"), ("Aalborg", "AaB Ålborg"), ("Malmo FF", "Malmö FF"),
+                        ("Brondby", "Brøndby IF"), ("Lodz", "ŁKS Łódź"),
+                        ("ABB", "Academia del Balompie Boliviano"), ("PSV", "Philips Sport Vereniging")]:
+            self.assertGreaterEqual(sim(api, yo), yd.MANUAL_NAME_THRESHOLD, (api, yo))
+        for api, yo in [("Real Madrid", "Real Betis"), ("Manchester United", "Manchester City"),
+                        ("Barcelona", "Barcelona B"), ("Crvena Zvezda", "Crvena Zvezda U19"),
+                        ("Dinamo Zagreb", "Dinamo Kiev"), ("Simba", "Azam FC"),
+                        ("Borussia Dortmund", "Borussia Mönchengladbach"), ("Sevilla", "Sevilla (F)")]:
+            self.assertLess(sim(api, yo), yd.MANUAL_NAME_THRESHOLD, (api, yo))
+
     def test_country_term_key(self):
         self.assertEqual(yd.country_term_key("England"), "england")
         self.assertEqual(yd.country_term_key("Saudi Arabia"), "saudi_arabia")

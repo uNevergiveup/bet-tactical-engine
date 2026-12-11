@@ -393,3 +393,32 @@ class CompetitionTodayTests(TestCase):
         target_row["league"] = {**league, "round": "League Stage - 6"}
         c2 = md.competition_today(target, target_row, None, [ida], {}, None)
         assert not c2["knockout"] and c2["first_leg"] is None
+
+
+class ConfiguredZonesTest(TestCase):
+    """Bolivia (2026-12-11, Aurora–Blooming): API-Football no publica zonas y la ficha decía «sin premio»
+    a un 7.º con plaza de Sudamericana asegurada."""
+
+    @staticmethod
+    def _table():
+        rows = [(1, 67), (2, 67), (3, 55), (4, 49), (5, 43), (6, 43), (7, 43), (8, 40), (9, 35), (10, 34)]
+        return [[{"rank": r, "team": {"id": r}, "points": p, "description": None, "group": "Primera División",
+                  "all": {"played": 29}} for r, p in rows]]
+
+    def test_zones_from_config_and_clinch(self):
+        self.assertEqual(md.league_zones(344)["jornadas"], 30)
+        aurora = md.table_position(self._table(), 7, 344)
+        self.assertEqual((aurora["zone"], aurora["zones_source"]), ("Copa Sudamericana", "CONFIG"))
+        self.assertEqual(aurora["zone_math"]["status"], "ASEGURADA")  # el 9.º llega como mucho a 38
+        self.assertEqual(aurora["zone_math"]["above"]["status"], "INALCANZABLE")
+        self.assertIn("Copa Sudamericana ASEGURADA", md._fmt_position(aurora))
+        blooming = md.table_position(self._table(), 10, 344)
+        self.assertIsNone(blooming["zone"])
+        self.assertIn("'Copa Sudamericana' ya inalcanzable", md._fmt_position(blooming))
+
+    def test_without_config_says_no_data_instead_of_no_prize(self):
+        pos = md.table_position(self._table(), 7, 999999)
+        self.assertEqual(pos["zones_source"], "SIN_ZONAS")
+        text = md._fmt_position(pos)
+        self.assertIn("API-Football no publica las zonas", text)
+        self.assertNotIn("sin premio", text)

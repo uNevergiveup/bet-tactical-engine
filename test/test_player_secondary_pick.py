@@ -65,6 +65,15 @@ class SecondaryPickTests(unittest.TestCase):
         self.assertEqual([r["selection_id"] for r in board], ["S4", "S3", "S2"])
         self.assertAlmostEqual(board[0]["p_precio"], round((1 / 3.0) / 1.05, 4))
 
+    def test_board_adds_forwards_with_low_edge(self) -> None:
+        entries = [{"selection_id": f"S{i}", "target_scope": "PLAYER", "market_family": "PLAYER_SCORER",
+                    "market_header_literal": "Goleadores", "selection_literal": f"J{i}", "odd": 3.0} for i in range(7)]
+        est = {f"S{i}": {"p_model": 0.20 + 0.02 * i, "p_low": 0.1, "p_high": 0.5,
+                         "position": "F" if i in (0, 1, 2) else "M"} for i in range(7)}
+        board = secondary_pick_board(entries, 0.05, {}, est)
+        self.assertEqual([r["selection_id"] for r in board], ["S6", "S5", "S4", "S2", "S1"])
+        self.assertEqual([bool(r.get("contexto_delantero")) for r in board], [False, False, False, True, True])
+
     def test_schema_accepts_secondary_pick_alongside_no_bet(self) -> None:
         base = {"decision": "NO_BET", "selection_id": None, "stake_pct": 0.0, "veto_reasons": ["x"],
                 "ratifies_quant_decision": False}

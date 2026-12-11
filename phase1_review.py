@@ -68,10 +68,11 @@ def build_filter_review_md(major_doc: dict[str, Any], eval_dir: Path) -> list[st
         "",
         "## Qué hacer",
         "",
-        "Para cada competición que quieras admitir, registra su nivel (`1` o `2` = división nacional, `cup` = copa nacional absoluta):",
+        "Para cada competición registra qué es (`1` o `2` = división nacional, `cup` = copa nacional absoluta, "
+        "`amistoso` = amistoso de clubes que se admite aparte, `descartar` = no se quiere en ninguna temporada):",
         "",
         "```bash",
-        '"$PY" prematch_steps.py registry-add --league-id <ID> --tier 1 --evidence "motivo"',
+        '"$PY" prematch_steps.py registry-add --league-id <ID> --tier 1|2|cup|amistoso|descartar --evidence "motivo"',
         "```",
         "",
         "Luego reanuda: `phase1-run --eval-dir <corrida> --resume --confirm-external` (vuelve a filtrar con tu registro y sigue con Bwin).",
@@ -153,13 +154,21 @@ def build_bwin_review_md(recon: dict[str, Any], eval_dir: Path) -> list[str]:
     return lines
 
 
+TIERS = ("1", "2", "cup", "amistoso", "descartar")
+
+
 def append_registry_entry(
     registry_path: Path, major_doc: dict[str, Any], league_id: int, tier: str, evidence: str,
 ) -> dict[str, Any]:
-    """Añade al registro una competición vista en REVIEW. `tier` = '1' | '2' | 'cup'."""
+    """Añade al registro una competición vista en REVIEW.
+
+    `tier`: '1' | '2' (liga nacional), 'cup' (copa nacional absoluta), 'amistoso' (amistoso de clubes:
+    se admite y se ve aparte) o 'descartar' (no se quiere: se excluye en todas las temporadas, también las
+    futuras, para que no vuelva a aparecer en REVIEW).
+    """
     tier = str(tier).lower()
-    if tier not in {"1", "2", "cup"}:
-        raise ValueError("TIER_MUST_BE_1_2_OR_CUP")
+    if tier not in TIERS:
+        raise ValueError("TIER_MUST_BE_1_2_CUP_AMISTOSO_OR_DESCARTAR")
     if not evidence.strip():
         raise ValueError("EVIDENCE_REQUIRED")
     rows = [r for r in major_doc.get("review") or [] if r.get("league_id") == league_id]
@@ -172,15 +181,23 @@ def append_registry_entry(
     gender = rows[0].get("gender") if rows[0].get("gender") in ("M", "F") else "M"
     text = registry_path.read_text(encoding="utf-8")
     for e in json.loads(text)["competitions"]:
-        if e["league_id"] == league_id and e["country"] == country and e["season"] == season:
+        if e["league_id"] == league_id and e["country"] == country and e["season"] in (season, None):
             raise ValueError(f"ALREADY_IN_REGISTRY:{league_id}")
-    entry = {
-        "provider": "API_FOOTBALL", "league_id": league_id, "country": country, "names": [league],
-        "gender": gender, "season": season,
-        "type": "NATIONAL_CUP" if tier == "cup" else "LEAGUE",
-        "national_tier": None if tier == "cup" else int(tier),
-        "level": "SENIOR", "evidence": f"User-confirmed in phase1 review: {evidence.strip()}",
-    }
+    if tier == "descartar":
+        entry = {
+            "provider": "API_FOOTBALL", "league_id": league_id, "country": country, "names": [league],
+            "gender": gender, "season": None,  # null = todas las temporadas
+            "type": "DISCARDED", "national_tier": None, "level": None,
+            "evidence": f"User-discarded in phase1 review (all seasons): {evidence.strip()}",
+        }
+    else:
+        entry = {
+            "provider": "API_FOOTBALL", "league_id": league_id, "country": country, "names": [league],
+            "gender": gender, "season": season,
+            "type": {"cup": "NATIONAL_CUP", "amistoso": "FRIENDLY"}.get(tier, "LEAGUE"),
+            "national_tier": int(tier) if tier in ("1", "2") else None,
+            "level": "SENIOR", "evidence": f"User-confirmed in phase1 review: {evidence.strip()}",
+        }
     # Inserción textual con el estilo del archivo: no reformatea las entradas existentes.
     body = json.dumps(entry, ensure_ascii=False, indent=2)
     body = "\n".join("    " + ln for ln in body.splitlines())

@@ -400,6 +400,13 @@ def _prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decis
 
 SECONDARY_PER_FAMILY = 3
 SECONDARY_MAX_ODD = 15.0
+# Delanteros titulares con ventaja baja o negativa (decisión del usuario, 2026-12-11): el tablero solo
+# enseñaba los props con más ventaja del motor, y el mercado suele cotizar caro al 9 (Cruz Azul–Chivas:
+# Fernández marca o asiste @ 2,25, motor 35 % vs precio 44 %) mientras el motor no ve su rol en el XI.
+# Por familia se añaden hasta N delanteros (`posicion` F) con p del motor más alta que no estén ya en
+# la lista, marcados `contexto_delantero`: solo se eligen con un motivo propio del analista (rol,
+# duelo, guion) y el ledger (`kind = PICK_SECUNDARIO`) mide si ese contexto acierta más que el precio.
+SECONDARY_FORWARDS_PER_FAMILY = 2
 
 
 def secondary_pick_board(catalog_entries, max_margin, candidate_decisions, prop_estimates) -> list[dict[str, Any]]:
@@ -450,7 +457,12 @@ def secondary_pick_board(catalog_entries, max_margin, candidate_decisions, prop_
         })
     out: list[dict[str, Any]] = []
     for fam in sorted(by_family):
-        out.extend(sorted(by_family[fam], key=lambda r: -r["ventaja_pp"])[:SECONDARY_PER_FAMILY])
+        ranked = sorted(by_family[fam], key=lambda r: -r["ventaja_pp"])
+        top = ranked[:SECONDARY_PER_FAMILY]
+        out.extend(top)
+        forwards = [r for r in ranked[SECONDARY_PER_FAMILY:] if str(r.get("posicion") or "").upper() in ("F", "FW", "ATTACKER")]
+        for r in sorted(forwards, key=lambda r: -r["p_motor"])[:SECONDARY_FORWARDS_PER_FAMILY]:
+            out.append({**r, "contexto_delantero": True})
     return out
 
 

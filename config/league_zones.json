@@ -1,0 +1,14 @@
+{
+  "_doc": "Zonas de la tabla para ligas en las que API-Football no rellena `description` (la ficha decía «sin premio»). Rangos de puesto por liga (league_id de API-Football) y jornadas totales para saber si una plaza está asegurada. Añadido el 2026-12-11 tras Aurora–Blooming. Revisar cada temporada.",
+  "344": {
+    "liga": "Bolivia · División Profesional (Primera División)",
+    "temporada": 2026,
+    "jornadas": 30,
+    "desempate": "victorias (no diferencia de goles)",
+    "fuente": "La Razón 07/12/2026 y Visión 360 11/12/2026, citados en el research de Aurora–Blooming",
+    "zonas": [
+      {"desde": 1, "hasta": 4, "nombre": "Copa Libertadores"},
+      {"desde": 5, "hasta": 8, "nombre": "Copa Sudamericana"}
+    ]
+  }
+}

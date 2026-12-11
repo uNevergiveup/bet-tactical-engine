@@ -751,17 +751,71 @@ def is_knockout_round(round_name: str | None) -> bool:
     return any(w in name for w in KNOCKOUT_WORDS) and "stage -" not in name and "regular" not in name
 
 
-def table_position(groups: list | None, team_id: int | None) -> dict | None:
+LEAGUE_ZONES_PATH = Path(__file__).resolve().parents[2] / "config" / "league_zones.json"
+
+
+def league_zones(league_id: Any) -> dict | None:
+    """Zonas configuradas para una liga sin `description` en API-Football (config/league_zones.json)."""
+    if league_id is None or not LEAGUE_ZONES_PATH.is_file():
+        return None
+    return (json.loads(LEAGUE_ZONES_PATH.read_text(encoding="utf-8")) or {}).get(str(league_id))
+
+
+def _with_configured_zones(entries: list[dict], config: dict | None) -> tuple[list[dict], bool]:
+    """Si ningún equipo trae `description` y la liga tiene zonas configuradas, las pone por puesto."""
+    if not config or any(e.get("description") for e in entries):
+        return entries, False
+    out = []
+    for e in entries:
+        zone = next((z["nombre"] for z in config.get("zonas") or [] if z["desde"] <= e["rank"] <= z["hasta"]), None)
+        out.append({**e, "description": zone})
+    return out, True
+
+
+def _zone_math(entries: list[dict], me: dict, zone: str | None, total_rounds: int | None) -> dict | None:
+    """¿Plaza asegurada o aún alcanzable con las jornadas que quedan? Sin desempates: un empate a puntos
+    máximos queda como DEPENDE_DEL_DESEMPATE."""
+    if not total_rounds:
+        return None
+
+    def max_pts(e):
+        played = (e.get("all") or {}).get("played")
+        return None if played is None else (e.get("points") or 0) + 3 * max(int(total_rounds) - int(played), 0)
+
+    pts = me.get("points") or 0
+    out: dict = {"remaining": max(int(total_rounds) - int((me.get("all") or {}).get("played") or 0), 0)}
+    if zone:
+        ranks = [e["rank"] for e in entries if e.get("description") == zone]
+        chasers = [m for m in (max_pts(e) for e in entries if e["rank"] > max(ranks)) if m is not None]
+        best = max(chasers) if chasers else None
+        out["status"] = ("ASEGURADA" if best is None or pts > best
+                         else "DEPENDE_DEL_DESEMPATE" if pts == best else "EN_JUEGO")
+    above = [e for e in entries if e["rank"] < me["rank"] and e.get("description") and e.get("description") != zone]
+    if above:
+        last = max(above, key=lambda e: e["rank"])
+        mine = max_pts(me)
+        if mine is not None:
+            out["above"] = {"zone": last["description"],
+                            "status": "INALCANZABLE" if mine < (last.get("points") or 0) else "ALCANZABLE"}
+    return out
+
+
+def table_position(groups: list | None, team_id: int | None, league_id: Any = None) -> dict | None:
     """Puesto, puntos y distancia a las zonas vecinas (según `description` de API-Football:
-    "Promotion - Champions League (Round of 16)", "Relegation"...) dentro del grupo del equipo."""
+    "Promotion - Champions League (Round of 16)", "Relegation"...) dentro del grupo del equipo. Si la API
+    no trae ninguna zona, usa las de `config/league_zones.json` (2026-12-11, Bolivia) o dice que no hay
+    zonas publicadas en vez de «sin premio»."""
     if not team_id:
         return None
+    config = league_zones(league_id)
     for group in groups or []:
         entries = [e for e in (group if isinstance(group, list) else [group]) if isinstance(e, dict)]
         entries = sorted((e for e in entries if e.get("rank")), key=lambda e: e["rank"])
         me = next((e for e in entries if (e.get("team") or {}).get("id") == team_id), None)
         if me is None:
             continue
+        entries, configured = _with_configured_zones(entries, config)
+        me = next(e for e in entries if (e.get("team") or {}).get("id") == team_id)
         pts = me.get("points")
         zone = me.get("description") or None
         up = next((e for e in reversed(entries) if e["rank"] < me["rank"] and (e.get("description") or None) != zone), None)
@@ -775,6 +829,11 @@ def table_position(groups: list | None, team_id: int | None) -> dict | None:
             "zone_below": None if down is None else {"zone": down.get("description") or "sin premio", "rank": down["rank"],
                                                      "points_ahead": (pts or 0) - (down.get("points") or 0)},
             "leader_gap": (entries[0].get("points") or 0) - (pts or 0) if entries else None,
+            "zones_source": ("CONFIG" if configured else "API" if any(e.get("description") for e in entries)
+                             else "SIN_ZONAS"),
+            "zones_note": (config or {}).get("fuente") if configured else None,
+            "tiebreak": (config or {}).get("desempate") if configured else None,
+            "zone_math": _zone_math(entries, me, zone, (config or {}).get("jornadas")),
         }
     return None
 
@@ -837,10 +896,10 @@ def competition_today(target: dict, target_row: dict | None, standings: list | N
         out["first_leg"] = first_leg(target, target_row, h2h_rows, rows_by_id)
     for side in ("home", "away"):
         tid = int(target[f"{side}_id"]) if target.get(f"{side}_id") else None
-        out["table"][side] = table_position(standings, tid)
+        out["table"][side] = table_position(standings, tid, target.get("league_id"))
         dom = (domestic_standings or {}).get(side)
         if dom:
-            pos = table_position(dom.get("groups"), tid)
+            pos = table_position(dom.get("groups"), tid, dom.get("league_id"))
             out["domestic"][side] = {"league": dom.get("league"), "league_id": dom.get("league_id"),
                                      "season": dom.get("season"), **(pos or {"rank": None})}
     return out
@@ -853,7 +912,15 @@ def _fmt_position(pos: dict | None) -> str:
     group = pos.get("group") or ""
     parts = [f"{pos['rank']}.º de {pos['n_teams']}" + (f" ({group})" if "group" in group.lower() else ""),
              f"{pos.get('points')} pts en {pos.get('played')} PJ" if pos.get("played") is not None else f"{pos.get('points')} pts",
-             f"zona: {pos.get('zone') or 'sin premio'}"]
+             ("zona: sin datos (API-Football no publica las zonas de esta liga)"
+              if pos.get("zones_source") == "SIN_ZONAS" else f"zona: {pos.get('zone') or 'sin premio'}")]
+    zm = pos.get("zone_math") or {}
+    if zm.get("status") and pos.get("zone"):
+        parts.append({"ASEGURADA": f"{pos['zone']} ASEGURADA (nadie de abajo la alcanza en {zm['remaining']} jornada(s))",
+                      "DEPENDE_DEL_DESEMPATE": f"{pos['zone']} depende del desempate",
+                      "EN_JUEGO": f"{pos['zone']} aún en juego"}[zm["status"]])
+    if (zm.get("above") or {}).get("status") == "INALCANZABLE":
+        parts.append(f"'{zm['above']['zone']}' ya inalcanzable")
     if pos.get("zone_above"):
         z = pos["zone_above"]
         parts.append(f"a {pts(z['points_behind'])} de '{z['zone']}' ({z['rank']}.º)")
@@ -864,6 +931,8 @@ def _fmt_position(pos: dict | None) -> str:
         parts.append(f"a {pts(pos['leader_gap'])} del líder")
     if pos.get("form"):
         parts.append(f"forma {pos['form']}")
+    if pos.get("zones_source") == "CONFIG":
+        parts.append(f"zonas de config/league_zones.json ({pos.get('zones_note')}; desempate: {pos.get('tiebreak')})")
     return " · ".join(parts)
 
 
