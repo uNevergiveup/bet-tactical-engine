@@ -377,7 +377,7 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
         return stop(
             "REVIEW_COMPETITIONS_PENDING:filter",
             f"{len(review)} partidos en {len(groups)} competiciones en REVIEW. Clasifícalas con "
-            f"`registry-add --league-id N --tier 1|2|cup --evidence \"…\"` o sigue sin ellas con --allow-review. "
+            f"`registry-add --league-id N --tier 1|2|cup|amistoso|descartar --evidence \"…\"` o sigue sin ellas con --allow-review. "
             f"Informe: {report}",
             again + " --allow-review" + (" --confirm-external" if args.confirm_external else ""),
             {"review_competitions": groups, "review_report": str(report)},

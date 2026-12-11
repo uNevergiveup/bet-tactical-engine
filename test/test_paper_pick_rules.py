@@ -80,6 +80,9 @@ class RulesTest(TestCase):
         self.assertEqual(rules.light(record["GOALS_UNDER"]), "🔴")
         self.assertTrue(rules.light_label(_pick("x", "GOALS_FT", "Menos de 1,5", 2.0), record).startswith("🔴 GOALS_UNDER"))
         self.assertIn("🟢 CORNERS_MOST: 5/5", "\n".join(rules.instruction_lines(record)))
+        info = rules.light_info(_pick("x", "CORNERS_MOST", "Local", 1.8), record)
+        self.assertEqual((info["color"], info["n"], info["aciertos"]), ("verde", 5, 5))
+        self.assertEqual(rules.light_info(_pick("y", "SAVES_TOTAL", "Más", 1.8), record)["color"], "amarillo")
 
 
 class CheckCommandTest(BackupCheckCommandTest):

@@ -162,6 +162,20 @@ def light(rec: dict[str, Any] | None) -> str:
     return "🟡"
 
 
+_COLORS = {"🟢": "verde", "🟡": "amarillo", "🔴": "rojo"}
+
+
+def light_info(entry: dict[str, Any], record: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Semáforo de un pick para la consola: color, familia del historial y sus números."""
+    key = "GOALS_UNDER" if is_goals_under(entry) else str(entry.get("market_family") or "OTRO")
+    rec = record.get(key)
+    out = {"color": _COLORS[light(rec)], "familia_historial": key, "etiqueta": light_label(entry, record)}
+    if rec:
+        out.update({"n": rec["n"], "aciertos": rec["won"], "acierto": round(rec["hit"], 4),
+                    "exige": round(rec["required"], 4), "beneficio_u": rec["profit"]})
+    return out
+
+
 def light_label(entry: dict[str, Any], record: dict[str, dict[str, Any]]) -> str:
     """Etiqueta corta para un pick: «🟢 CORNERS_MOST 8/8, +5.9 u»."""
     key = "GOALS_UNDER" if is_goals_under(entry) else str(entry.get("market_family") or "OTRO")

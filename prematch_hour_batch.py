@@ -3780,7 +3780,9 @@ def close_capture(args, steps):
         for row in steps._read_json(path).get("fixtures") or []:
             fid = row.get("fixture_id")
             if fid is not None and row.get("bwin_event_id") and (fid not in latest or path.parent.name >= latest[fid][0]):
-                latest[fid] = (path.parent.name, row)
+                # cierre.json solo trae partidos con vínculo verificado, pero no guarda `identity_state`,
+                # que _resolve_odds_snapshot exige: sin esto la captura acababa en KeyError.
+                latest[fid] = (path.parent.name, {"identity_state": "VERIFIED", **row})
     db = args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(root)
     wanted = set(args.fixture_id or [])
     pending = {r["fixture_id"] for r in llm_pivots.pivots(db, "settlement_status IS NULL")} if db.is_file() else set()

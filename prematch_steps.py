@@ -2982,7 +2982,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_reg = sub.add_parser("registry-add", parents=[common], help="Clasificar una competición en REVIEW en el registro")
     p_reg.add_argument("--league-id", type=int, required=True)
-    p_reg.add_argument("--tier", choices=("1", "2", "cup"), required=True)
+    p_reg.add_argument("--tier", choices=("1", "2", "cup", "amistoso", "descartar"), required=True,
+                       help="1|2 = liga nacional; cup = copa nacional absoluta; amistoso = amistoso de clubes "
+                            "(admitido, aparte); descartar = competición que no se quiere (se excluye en todas las temporadas)")
     p_reg.add_argument("--evidence", required=True)
     p_reg.set_defaults(func=cmd_registry_add)
 

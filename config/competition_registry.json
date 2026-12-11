@@ -520,7 +520,8 @@
       "league_id": 667,
       "country": "World",
       "names": [
-        "Club Friendlies"
+        "Club Friendlies",
+        "Friendlies Clubs"
       ],
       "gender": "M",
       "season": 2026,
@@ -2246,6 +2247,34 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: New-Zealand · National League - Championship - Final"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 146,
+      "country": "Belgium",
+      "names": [
+        "Super League Women"
+      ],
+      "gender": "F",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · Super League Women"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 315,
+      "country": "Bosnia",
+      "names": [
+        "Premijer Liga"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Bosnia · Premijer Liga"
     }
   ]
 }

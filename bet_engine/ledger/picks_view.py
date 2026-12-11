@@ -98,7 +98,9 @@ def _pick(type_: str, **fields: Any) -> dict[str, Any]:
             "seleccion": None, "cuota": None, "p_motor": None, "p_ancla": None, "p_llm": None,
             "context_pp": None, "stake_pct": None, "decision": None, "motivo": None, "refresh_id": None,
             "vigente": True, "estado": "PENDIENTE", "profit_units": None, "clv_pct": None,
-            "registrado_utc": None, "liquidacion": None, "familia": None}
+            "registrado_utc": None, "liquidacion": None, "familia": None,
+            # 2026-12-11: qué se juega, en qué casa, con qué historial de familia y qué CLV.
+            "es_apuesta": type_ == "RESPALDO", "casa": None, "cuota_cierre": None, "semaforo": None}
     base.update(fields)
     return base
 
@@ -159,6 +161,10 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     outputs_root = Path(outputs_root) if outputs_root is not None else db_path.parent.parent
     if not db_path.is_file():
         return {"db": str(db_path), "matches": [], "counts": {}}
+    from bet_engine.context import paper_pick_rules
+    from bet_engine.ledger import llm_pivots
+
+    record = paper_pick_rules.family_track_record(db_path)
     with sqlite3.connect(db_path) as conn:
         shortlist = _rows(conn, "SELECT * FROM shortlist_candidates")
         decisions = _rows(conn, "SELECT * FROM llm_decisions ORDER BY id")
@@ -302,8 +308,12 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             continue
         vigente = (r["id"] == last_backup.get(fid) if type_ == "RESPALDO"
                    else _base_refresh(r.get("refresh_id")) == latest_refresh.get(fid))
+        family = r.get("market_family") or (observed.get((fid, r.get("selection_id"))) or {}).get("market_family")
         picks[fid].append(_pick(
-            type_, selection_id=r.get("selection_id"), mercado=r.get("market_header_literal"),
+            type_, casa=llm_pivots.house_of(r), cuota_cierre=_num(r.get("odd_close")),
+            semaforo=(None if type_ == "AJUSTE_LLM" else paper_pick_rules.light_info(
+                {"market_family": family, "selection_literal": r.get("selection_literal")}, record)),
+            selection_id=r.get("selection_id"), mercado=r.get("market_header_literal"),
             seleccion=r.get("selection_literal"), cuota=_num(r.get("odd_at_pivot")), p_motor=_num(r.get("p_model")),
             p_ancla=_num(r.get("p_anchor")), p_llm=_num(r.get("p_llm")), context_pp=_num(r.get("context_pp")),
             stake_pct=0.0, decision=r.get("llm_decision"), motivo=(r.get("reason") or "")[:900] or None,
@@ -330,11 +340,22 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             if p["vigente"]:
                 counts[p["tipo"]] += 1
         final = next((p for p in items if p["tipo"] == "FINALISTA" and p["vigente"]), None)
+        casas = {p["casa"] for p in items if p.get("casa") and p["casa"] != "desconocida"}
         matches.append({**info[fid], "decision_final": final["decision"] if final else None,
+                        "casa": casas.pop() if len(casas) == 1 else None,
                         "refresh_vigente": latest_refresh.get(fid), "marcador": scores.get(fid), "picks": items})
     matches.sort(key=lambda m: (m.get("kickoff_utc") or m.get("kickoff_madrid") or "", m["fixture_id"]))
+    lane = llm_pivots.backup_report(db_path)
     return {"db": str(db_path), "matches": matches, "counts": dict(counts),
-            "types": {k: v[0] for k, v in TYPES.items()}}
+            "types": {k: v[0] for k, v in TYPES.items()},
+            # 2026-12-11: semáforo por familia y estado del carril jugable (respaldo) para la consola.
+            "semaforo_familias": [{"familia": k, "color": paper_pick_rules._COLORS[paper_pick_rules.light(v)],
+                                   "n": v["n"], "aciertos": v["won"], "acierto": round(v["hit"], 4),
+                                   "exige": round(v["required"], 4), "beneficio_u": v["profit"]}
+                                  for k, v in sorted(record.items(), key=lambda kv: -kv[1]["n"])],
+            "respaldo": {"acierto": lane["hit_rate"], "exige": lane["implied_by_odds"], "liquidados": lane["settled"],
+                         "clv_medio": lane["clv_mean"], "clv_n": lane["clv_n"], "por_casa": lane["by_house"],
+                         "carril": lane["lane"]}}
 
 
 def _json_list(value: Any) -> list[str]:

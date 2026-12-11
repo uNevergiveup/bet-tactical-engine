@@ -263,6 +263,10 @@ def classify_competition_category(
         gender = registered_entry.get('gender')
         if typ == 'CLUB_FRIENDLY':
             return 'CLUB_FRIENDLY'
+        if typ == 'FRIENDLY':
+            return 'AMISTOSO'
+        if typ == 'DISCARDED':
+            return 'DISCARDED'
         if typ == 'LEAGUE':
             if tier == 1 and lvl == 'SENIOR':
                 return 'SENIOR_FEMALE_TOP_TIER' if gender == 'F' else 'SENIOR_MALE_TOP_TIER'
@@ -309,11 +313,16 @@ def classify(row: dict[str,Any], policy: str='adult-open') -> tuple[str,str]:
         return 'EXCLUDED','RESERVE_TEAM'
     from competition_registry import admission, lookup, resolve_national_friendly_evidence
     entry = lookup(row)
+    if entry and entry.get('type') == 'DISCARDED':
+        # Decisión del usuario en la consola: la competición no se quiere, en ninguna temporada.
+        return 'EXCLUDED', 'USER_DISCARDED'
     if policy == 'domestic-top-tier':
         if entry:
             typ = entry.get('type')
             if typ == 'CLUB_FRIENDLY':
                 return 'EXCLUDED', 'CLUB_FRIENDLY'
+            if typ == 'FRIENDLY':
+                return 'EXCLUDED', 'FRIENDLY_OUTSIDE_DOMESTIC_TOP_TIER'
             if typ == 'LEAGUE':
                 tier = entry.get('national_tier')
                 if tier == 1 and entry.get('level') == 'SENIOR':
@@ -336,6 +345,8 @@ def classify(row: dict[str,Any], policy: str='adult-open') -> tuple[str,str]:
             typ = entry.get('type')
             if typ == 'CLUB_FRIENDLY':
                 return 'EXCLUDED', 'CLUB_FRIENDLY'
+            if typ == 'FRIENDLY':
+                return 'ELIGIBLE', 'FRIENDLY_COMPETITION'
             if typ == 'LEAGUE':
                 tier = entry.get('national_tier')
                 if tier == 1 and entry.get('level') == 'SENIOR':
