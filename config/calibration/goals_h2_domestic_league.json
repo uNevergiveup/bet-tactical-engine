@@ -3,11 +3,11 @@
   "family": "GOALS_H2",
   "competition_type": "DOMESTIC_LEAGUE",
   "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
-  "generated_utc": "2026-12-07T19:02:45.886974+00:00",
+  "generated_utc": "2026-12-11T15:23:05.908524+00:00",
   "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family GOALS_H2",
   "code_hashes": {
     "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
-    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "tools/backtest_corners_calibration.py": "a324b7e0be04e63d98f9e3056c5003b41d932713a13ff56025c67bc29ccfaff4",
     "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7",
     "tools/evaluate_h2_goal_share.py": "d982a213fcbfdbc8f968f47cb89152baa1ea88ab582a1830f447dee3541da124"
   },

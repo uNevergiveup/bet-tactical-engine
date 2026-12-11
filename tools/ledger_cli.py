@@ -326,6 +326,8 @@ def build_parser() -> argparse.ArgumentParser:
     pv = sub.add_parser("pivots-report",
                         help="Picks propios del LLM (PICK_LLM), pivotes en papel y ajustes de contexto: acierto, ROI, CLV, Brier")
     pv.add_argument("--format", choices=("table", "json"), default="table")
+    pv.add_argument("--casa", choices=("todas", "yosports", "bwin"), default="todas",
+                    help="Solo los picks de corridas de esa casa (por defecto, todas con desglose por casa)")
     pv.add_argument("--db", type=Path, default=None)
 
     pp = sub.add_parser("pivots-pending",
@@ -364,6 +366,16 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
     r.add_argument("--only-settled", action="store_true")
     return parser
+
+
+def _house_line(report: dict[str, Any]) -> str:
+    """«Por casa: yosports 12/15 (exige 70 %, +2.07 u) · bwin 3/4 (…)»."""
+    houses = report.get("by_house") or {}
+    if not houses:
+        return "Por casa: sin liquidados"
+    parts = [f"{casa} {h['wins']}/{h['n']} (exige {h['implied']:.0%}, {h['profit']:+.2f} u)"
+             for casa, h in sorted(houses.items(), key=lambda kv: -kv[1]["n"])]
+    return "Por casa: " + " · ".join(parts)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -436,14 +448,18 @@ def main(argv: list[str] | None = None) -> int:
               f"@ {row.get('odd_at_pivot')} = {args.result} ({row['profit_units']:+g} u, CLV {row.get('clv_pct')})")
         return 0
     if args.command == "pivots-report":
-        reports = {kind: llm_pivots.pivots_report(db, kind=kind) for kind in ("PICK_LLM", "PIVOT")}
-        adjustments = llm_pivots.adjustment_report(db)
-        backup = llm_pivots.backup_report(db)
+        casa = None if args.casa == "todas" else args.casa
+        reports = {kind: llm_pivots.pivots_report(db, kind=kind, casa=casa)
+                   for kind in ("PICK_LLM", "PIVOT", "PICK_SECUNDARIO")}
+        adjustments = llm_pivots.adjustment_report(db, casa=casa)
+        backup = llm_pivots.backup_report(db, casa=casa)
         if args.format == "json":
             print(json.dumps({**reports, llm_pivots.KIND_ADJUSTMENT: adjustments, llm_pivots.KIND_BACKUP: backup},
                              ensure_ascii=False, indent=2))
         else:
-            titles = {"PICK_LLM": "Picks propios del LLM (PICK_LLM, unidad fija)", "PIVOT": "Pivotes en papel"}
+            titles = {"PICK_LLM": "Picks propios del LLM (PICK_LLM, unidad fija)", "PIVOT": "Pivotes en papel",
+                      "PICK_SECUNDARIO": "Picks secundarios (papel)"}
+            print(f"Casa: {args.casa}\n")
             for kind, report in reports.items():
                 print(f"== {titles[kind]} ==")
                 print(f"Registrados: {report['registered']} · liquidados: {report['settled']} · "
@@ -452,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
                       f"ROI plano: {report['roi_flat']} · CLV medio: {report['clv_mean']} (n={report['clv_n']})")
                 for fam, val in sorted(report["by_family"].items()):
                     print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+                print(_house_line(report))
                 print(f"Estado: {report['gate']}\n")
             adj = adjustments
             print("== Ajustes de contexto del LLM sobre el ancla (AJUSTE_LLM y PICK_LLM, sin stake) ==")
@@ -471,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"Brier ancla: {bk['brier_anchor']} · Brier ajustada: {bk['brier_adjusted']}")
             for fam, val in sorted(bk["by_family"].items()):
                 print(f"  {fam}: n={val['n']} aciertos={val['wins']} beneficio={val['profit']}")
+            print(_house_line(bk))
             lane = bk["lane"]
             print(f"Carril jugable: {lane['status']} · saldo {lane['balance_units']} u · máximo {lane['peak_units']} u · "
                   f"peor caída {lane['max_drawdown_units']} u")

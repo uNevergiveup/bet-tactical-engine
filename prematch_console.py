@@ -244,6 +244,8 @@ def _default_next_action(command, status, counts, paths, data) -> dict[str, Any]
         "hour-batch-refresh": ("llm-export --eval-dir RUN --hour HH:00 --fixture-id FID --stage cierre",
                                "Pasa el encargo de cierre al LLM y valida su respuesta con llm-import."),
         "day-run": ("batch-list --eval-dir RUN --json", "Elige lote y lanza hour-batch-prepare."),
+        "llm-import": ("hour-batch-close-capture --eval-dir RUN --hour HH:00 --confirm-external",
+                       "A 10–30 min del inicio, captura el cierre de la casa para medir el CLV del respaldo."),
     }
     if command in hints:
         cmd, hint = hints[command]

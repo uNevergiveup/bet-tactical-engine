@@ -3,67 +3,67 @@
   "family": "CARDS_TOTAL",
   "competition_type": "DOMESTIC_LEAGUE",
   "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
-  "generated_utc": "2026-12-07T19:02:45.532997+00:00",
+  "generated_utc": "2026-12-11T15:23:04.093747+00:00",
   "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family CARDS_TOTAL",
   "code_hashes": {
     "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
-    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "tools/backtest_corners_calibration.py": "a324b7e0be04e63d98f9e3056c5003b41d932713a13ff56025c67bc29ccfaff4",
     "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7",
     "bet_engine/modeling/card_model.py": "61b87b7268ad45ab4a093535f7a789f3ef0f9676e40c9489123bc81d84c5eb67"
   },
   "corpus_sources": [
     {
       "path": "audit/iteracion_2_4_counts/PREDICCIONES_OOS_CARDS.csv",
-      "sha256": "6169d928be6d3dbbb150b0fdec86979708cbed4574baf90eda5ddd0be890232e"
+      "sha256": "c0057b9de9edb382e879718262756e145776eab088be7840c93f469df3dccc1b"
     }
   ],
   "oos_window": {
-    "start_utc": "2026-04-11T23:00:00+00:00",
-    "end_utc": "2026-12-06T22:00:00+00:00"
+    "start_utc": "2025-07-19T19:00:00+00:00",
+    "end_utc": "2026-12-11T02:00:00+00:00"
   },
   "leakage_violations": 0,
   "aggregate": {
-    "oos_n": 1050,
-    "oos_selections": 5250,
-    "ece": 0.020023,
-    "brier": 0.197156,
-    "baseline_brier": 0.205261,
-    "log_loss": 0.578175,
-    "baseline_log_loss": 0.598063,
-    "brier_improvement_mean": 0.008105,
-    "brier_improvement_ci95_low": 0.00371,
-    "brier_improvement_ci95_high": 0.01266
+    "oos_n": 2437,
+    "oos_selections": 12185,
+    "ece": 0.019141,
+    "brier": 0.198451,
+    "baseline_brier": 0.206484,
+    "log_loss": 0.581443,
+    "baseline_log_loss": 0.60062,
+    "brier_improvement_mean": 0.008032,
+    "brier_improvement_ci95_low": 0.005199,
+    "brier_improvement_ci95_high": 0.01081
   },
   "by_stratum": {
     "O2.5": {
-      "n": 1050,
-      "pred_mean": 0.8479,
-      "obs_rate": 0.8333,
-      "ece": 0.0231
+      "n": 2437,
+      "pred_mean": 0.8363,
+      "obs_rate": 0.8342,
+      "ece": 0.0092
     },
     "O3.5": {
-      "n": 1050,
-      "pred_mean": 0.7053,
-      "obs_rate": 0.6905,
-      "ece": 0.0341
+      "n": 2437,
+      "pred_mean": 0.6876,
+      "obs_rate": 0.6906,
+      "ece": 0.0096
     },
     "O4.5": {
-      "n": 1050,
-      "pred_mean": 0.54,
-      "obs_rate": 0.519,
-      "ece": 0.0303
+      "n": 2437,
+      "pred_mean": 0.5192,
+      "obs_rate": 0.5285,
+      "ece": 0.0188
     },
     "O5.5": {
-      "n": 1050,
-      "pred_mean": 0.3808,
-      "obs_rate": 0.3771,
-      "ece": 0.0307
+      "n": 2437,
+      "pred_mean": 0.3608,
+      "obs_rate": 0.3923,
+      "ece": 0.0374
     },
     "O6.5": {
-      "n": 1050,
-      "pred_mean": 0.2486,
-      "obs_rate": 0.2533,
-      "ece": 0.0263
+      "n": 2437,
+      "pred_mean": 0.2323,
+      "obs_rate": 0.261,
+      "ece": 0.0411
     }
   },
   "by_league": {},

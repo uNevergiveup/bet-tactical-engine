@@ -33,6 +33,10 @@ CATALOG = [
      "market_header_literal": "Jugador - Total de faltas (2+)", "selection_literal": "Enzo Fernández",
      "target_scope": "PLAYER", "target_entity": "Enzo Fernández", "settlement_status": "SETTLEMENT_UNVERIFIED",
      "captured_at_utc": "2026-12-08T14:06:44+00:00"},
+    {"selection_id": "GOL", "market_family": "PLAYER_SCORER", "canonical_key": "player_scorer_y", "odd": "2.10",
+     "market_header_literal": "Goleador", "selection_literal": "Borja Mayoral", "target_scope": "PLAYER",
+     "target_entity": "Borja Mayoral", "settlement_status": "SETTLEMENT_UNVERIFIED",
+     "captured_at_utc": "2026-12-08T14:06:44+00:00"},
 ]
 
 
@@ -172,7 +176,7 @@ class BackupCheckCommandTest(TestCase):
                                                     "execution_ticket": {"allocations": []}}]}), encoding="utf-8")
         response = late / str(FID) / "resultado_cierre_llm.md"
         response.write_text(_md(_block({"selection_id": "U45", "reason": "XI refuerza el partido corto"},
-                                       pick_secundario=[{"selection_id": "FOUL", "reason": "duelo físico"}])),
+                                       pick_secundario=[{"selection_id": "GOL", "reason": "tira los penaltis"}])),
                             encoding="utf-8")
         args = argparse.Namespace(response=response, cierre_json=cierre, fixture_id=FID, db=self.db)
         buf = io.StringIO()

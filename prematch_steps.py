@@ -2504,6 +2504,12 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     block = verdict["decision_block"]
     pivots = block.get("paper_pivots") or []
     pivot_note = decision_note
+    if args.cierre_json:
+        rule_reasons, rule_note = _paper_pick_rules_check(args, row, block)
+        if rule_reasons:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(rule_reasons)}{decision_note}")
+            return 1
+        pivot_note += rule_note
     if block["decision"] == "PICK_LLM":
         if not args.cierre_json:
             print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_REQUIRES_CIERRE_JSON")
@@ -2552,6 +2558,38 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         f"ratifies_quant_decision={block['ratifies_quant_decision']}{pivot_note}"
     )
     return 0
+
+
+def _paper_pick_rules_check(args: argparse.Namespace, row: dict, block: dict) -> tuple[list[str], str]:
+    """Reglas de `paper_pick_rules.py` (decisión del usuario, 2026-12-11): sin «Menos de» de goles ni
+    cuotas > 2,30 en papel, secundario de jugador solo goleador y un pick por guion. Devuelve los motivos
+    de rechazo y una nota con el semáforo por familia de cada pick. Las selecciones que no están en el
+    catálogo las rechaza después su propio registro."""
+    from bet_engine.context import paper_pick_rules
+    from bet_engine.ledger import llm_pivots
+
+    catalog_path = _cierre_catalog_path(args, row)
+    if not catalog_path.is_file():
+        return [], ""
+    entries = _read_json(catalog_path).get("entries") or []
+    backup = block.get("pick_respaldo")
+    ordered = []
+    for kind, raw in (("RESPALDO", [backup] if backup else []), ("PIVOT", block.get("paper_pivots") or []),
+                      ("PICK_SECUNDARIO", block.get("pick_secundario") or [])):
+        items = [{"selection_id": p.get("selection_id"), "reason": p.get("reason") or ""} for p in raw]
+        resolved, _ = llm_pivots.resolve_pivots(items, entries, [])
+        ordered.extend((kind, p) for p in resolved)
+    reasons = [r for kind, p in ordered for r in paper_pick_rules.rejection_reasons(kind, p)]
+    reasons += paper_pick_rules.script_conflicts(ordered)
+    if not ordered:
+        return reasons, ""
+    record = paper_pick_rules.family_track_record(_ledger_db(args))
+    lines = [f"{kind} {p['selection_literal']} @ {p['odd_at_pivot']}: {paper_pick_rules.light_label(p, record)}"
+             for kind, p in ordered]
+    note = "\nSEMÁFORO " + " · ".join(lines)
+    if backup and any(kind == "RESPALDO" and paper_pick_rules.is_goals_under(p) for kind, p in ordered):
+        note += "\nAVISO respaldo en «Menos de» de goles: es la familia que más falla en papel; justifícalo bien"
+    return reasons, note
 
 
 def _record_llm_decision(args: argparse.Namespace, response_path: Path, offered_ids, allocations) -> str:
@@ -2973,6 +3011,9 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Inicio Madrid: dos horas; desde 23:00 cubre el resto de la ventana hasta su cierre")
         batch.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
         batch.add_argument("--confirm-external", action="store_true", help="Autorizar capturas Bwin y, en el cierre, consulta de XI")
+        if command in ("hour-batch-prepare", "hour-batch-refresh"):
+            batch.add_argument("--prueba-sin-margen", action="store_true",
+                               help="PRUEBA con un partido suelto (exige --fixture-id): baja los márgenes a 8 min y no escribe en el ledger. No apostar")
         batch.add_argument("--bankroll", type=float, default=1000.0,
                            help="Bankroll de referencia para calcular el monto exacto por apuesta (1000.0 por defecto)")
         batch.add_argument("--currency", default="EUR",
@@ -3046,6 +3087,22 @@ def build_parser() -> argparse.ArgumentParser:
                               help="Autorizar la consulta a fixtures?id= para obtener el marcador final")
     batch_settle.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None,
                               refresh_todo=False)
+
+    batch_close = sub.add_parser(
+        "hour-batch-close-capture",
+        help="Captura de cierre de la casa activa poco antes del inicio para medir el CLV de los picks (2026-12-11)",
+    )
+    batch_close.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    batch_close.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
+    batch_close.add_argument("--hour", required=True, type=df.parse_hour, help="Hora inicial del paquete en Europe/Madrid")
+    batch_close.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+    batch_close.add_argument("--fixture-id", type=int, action="append", default=[],
+                             help="Limitar a fixtures concretos (ignora la ventana de minutos); se puede repetir")
+    batch_close.add_argument("--max-lead", type=int, default=None,
+                             help="Captura solo partidos que empiezan en estos minutos o menos (por defecto 30)")
+    batch_close.add_argument("--db", type=Path, default=None, help="Ledger (por defecto outputs/ledger/ledger.sqlite)")
+    batch_close.add_argument("--confirm-external", action="store_true", help="Autorizar abrir la casa para capturar")
+    batch_close.set_defaults(func=cmd_hour_batch, start=None, end=None, window=None, asof=None, refresh_todo=False)
 
     p_sel = sub.add_parser("select-fixture", parents=[common], help="Seleccionar fixture y preparar recepción de informes")
     p_sel.add_argument("--fixture-id", type=int)
@@ -4295,7 +4352,7 @@ def cmd_early_scout(args: argparse.Namespace) -> int:
 
 
 def cmd_hour_batch(args):
-    from prematch_hour_batch import prepare, refresh, research, schedule, settle
+    from prematch_hour_batch import close_capture, prepare, refresh, research, schedule, settle
 
     if args.hour.minute:
         raise StepError("HOUR_BATCH_REQUIRES_HH_00")
@@ -4303,7 +4360,7 @@ def cmd_hour_batch(args):
         raise StepError("HOUR_BATCH_REFRESH_TODO_REQUIRES_CONFIRM_EXTERNAL")
     action = {"hour-batch-prepare": prepare, "hour-batch-refresh": refresh,
               "hour-batch-research": research, "hour-batch-settle": settle,
-              "hour-batch-schedule": schedule}[args.command]
+              "hour-batch-schedule": schedule, "hour-batch-close-capture": close_capture}[args.command]
     return action(args, sys.modules[__name__])
 
 

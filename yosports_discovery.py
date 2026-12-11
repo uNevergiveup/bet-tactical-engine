@@ -329,13 +329,44 @@ def _club_core(name: str) -> list[str]:
     return core or words
 
 
+_ACRONYM_SKIP = {"de", "del", "la", "las", "el", "los", "do", "da", "dos", "das", "of", "the", "y", "and", "e", "d"}
+
+
+def _is_acronym(a: list[str], b: list[str]) -> bool:
+    """True si un nombre es la sigla (2–5 letras) de las palabras del otro (ej. ABB / Academia del Balompie Boliviano)."""
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    if len(short) != 1 or len(long) < 2:
+        return False
+    code = short[0]
+    if not (2 <= len(code) <= 5 and code.isalpha()):
+        return False
+    initials_all = "".join(w[0] for w in long if w)
+    initials_content = "".join(w[0] for w in long if w and w not in _ACRONYM_SKIP)
+    return code in {initials_all, initials_content}
+
+
+def _has_reserve_conflict(api_name: str, yo_name: str) -> bool:
+    return bool((set(_club_core(api_name)) ^ set(_club_core(yo_name))) & RESERVE_TOKENS)
+
+
+def _same_domestic_country(fixture: dict, event: dict) -> bool:
+    f_key = country_term_key(str(fixture.get("country") or ""))
+    if not f_key:
+        return False
+    e_keys = {
+        country_term_key(str(event.get("country_english") or "")),
+        country_term_key(str(event.get("country") or "")),
+    } | {str(k).lower() for k in (event.get("path_term_keys") or [])}
+    return f_key in e_keys
+
+
 def manual_team_similarity(api_name: str, yo_name: str) -> float:
     """Parecido simétrico entre el nombre de API-Football y el de Yo Sports para un enlace manual.
 
     Quita formas de club (FC, FK, CF...) y acentos; un nombre contenido en el otro vale si
-    lo que sobra no es una filial o categoría (B, II, U19, Women...). Si no, compara palabra a
-    palabra con tolerancia ortográfica y la cadena completa. También acepta los alias
-    verificados del descubrimiento automático (Colonia/Köln, Brujas/Brugge...).
+    lo que sobra no es una filial o categoría (B, II, U19, Women...). Si no, compara siglas,
+    alias verificados del descubrimiento automático (Colonia/Köln, Brujas/Brugge...) y
+    palabra a palabra con tolerancia ortográfica.
     """
     a, b = _club_core(api_name), _club_core(yo_name)
     if not a or not b:
@@ -348,6 +379,8 @@ def manual_team_similarity(api_name: str, yo_name: str) -> float:
     small, large = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
     if small <= large and any(len(t) >= 4 and not t.isdigit() for t in small):
         return 0.95
+    if _is_acronym(a, b):
+        return 0.85
     alias = team_similarity(str(api_name or "").translate(_TRANSLIT), str(yo_name or "").translate(_TRANSLIT))
     if alias >= 0.94:
         return round(alias, 4)
@@ -404,7 +437,16 @@ def verify_manual_link(fixture: dict, event: dict) -> dict:
     category = category_compatibility(fixture, evidence_text(event))
     problems = []
     order = team_order_status(fixture["home"], fixture["away"], f"{yo_home} {yo_away}")
-    if min(home, away) < MANUAL_NAME_THRESHOLD:
+    one_side_anchored = (
+        max(home, away) >= 0.90
+        and crossed < MANUAL_NAME_THRESHOLD
+        and diff is not None and diff <= KICKOFF_TOLERANCE_MIN
+        and category not in {"GENDER_CONFLICT", "NON_ADULT_CONFLICT"}
+        and not _has_reserve_conflict(fixture["home"], yo_home)
+        and not _has_reserve_conflict(fixture["away"], yo_away)
+        and _same_domestic_country(fixture, event)
+    )
+    if min(home, away) < MANUAL_NAME_THRESHOLD and not one_side_anchored:
         if crossed >= MANUAL_NAME_THRESHOLD:
             problems.append(f"local y visitante invertidos: Yo Sports tiene {yo_home} – {yo_away} y "
                             f"API-Football {fixture['home']} – {fixture['away']}")

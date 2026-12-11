@@ -3,96 +3,96 @@
   "family": "CORNERS_TEAM",
   "competition_type": "DOMESTIC_LEAGUE",
   "model_version": "CoherentMatchModeler_2.2_goal_rate_recal",
-  "generated_utc": "2026-12-07T19:02:44.824929+00:00",
+  "generated_utc": "2026-12-11T15:23:04.956738+00:00",
   "generator_command": "PYTHONPATH=. .venv/bin/python tools/generate_family_calibration.py --family CORNERS_TEAM",
   "code_hashes": {
     "bet_engine/modeling/distributions.py": "f9aaee13646a9ce28da3c6913cf1f126a23d27e1dab18cc16e2a65a237c9fccf",
-    "tools/backtest_corners_calibration.py": "370a3d4747f8105e2476771bc506e8e244747562ffe1781f93ab84081a0564a9",
+    "tools/backtest_corners_calibration.py": "a324b7e0be04e63d98f9e3056c5003b41d932713a13ff56025c67bc29ccfaff4",
     "config/count_level.json": "e5968b1bf846428533907f8de04c7df4173c9e3a4a78368669c5e8afe4c838b7"
   },
   "corpus_sources": [
     {
       "path": "audit/iteracion_2_3_corners/PREDICCIONES_OOS_CORNERS.csv",
-      "sha256": "9fbca85af6b045d40603e1a012a6fab9c52762e2aa61c370a8c2e5435bccb7f0"
+      "sha256": "fc3acd28f46f9d1e2b4bf73b39cb1338c25d209e548d6532a0af9905839adf9f"
     }
   ],
   "oos_window": {
     "start_utc": "2026-10-03T21:05:00+00:00",
-    "end_utc": "2026-12-06T22:00:00+00:00"
+    "end_utc": "2026-12-11T02:00:00+00:00"
   },
   "leakage_violations": 0,
   "aggregate": {
-    "oos_n": 532,
-    "oos_selections": 5320,
-    "ece": 0.014726,
-    "brier": 0.201999,
-    "baseline_brier": 0.209,
-    "log_loss": 0.588185,
-    "baseline_log_loss": 0.60552,
-    "brier_improvement_mean": 0.007001,
-    "brier_improvement_ci95_low": 0.003619,
-    "brier_improvement_ci95_high": 0.010439
+    "oos_n": 1235,
+    "oos_selections": 12350,
+    "ece": 0.009954,
+    "brier": 0.201428,
+    "baseline_brier": 0.208482,
+    "log_loss": 0.588094,
+    "baseline_log_loss": 0.604763,
+    "brier_improvement_mean": 0.007054,
+    "brier_improvement_ci95_low": 0.004918,
+    "brier_improvement_ci95_high": 0.009215
   },
   "by_stratum": {
     "AO2.5": {
-      "n": 532,
-      "pred_mean": 0.7468,
-      "obs_rate": 0.7763,
-      "ece": 0.0295
+      "n": 1235,
+      "pred_mean": 0.7379,
+      "obs_rate": 0.766,
+      "ece": 0.0298
     },
     "AO3.5": {
-      "n": 532,
-      "pred_mean": 0.5907,
-      "obs_rate": 0.5865,
-      "ece": 0.0366
+      "n": 1235,
+      "pred_mean": 0.5795,
+      "obs_rate": 0.5789,
+      "ece": 0.0182
     },
     "AO4.5": {
-      "n": 532,
-      "pred_mean": 0.4378,
-      "obs_rate": 0.4305,
-      "ece": 0.0377
+      "n": 1235,
+      "pred_mean": 0.4262,
+      "obs_rate": 0.4227,
+      "ece": 0.0223
     },
     "AO5.5": {
-      "n": 532,
-      "pred_mean": 0.3063,
-      "obs_rate": 0.3214,
-      "ece": 0.0224
+      "n": 1235,
+      "pred_mean": 0.2961,
+      "obs_rate": 0.3077,
+      "ece": 0.0384
     },
     "AO6.5": {
-      "n": 532,
-      "pred_mean": 0.2042,
-      "obs_rate": 0.2368,
-      "ece": 0.0348
+      "n": 1235,
+      "pred_mean": 0.196,
+      "obs_rate": 0.2162,
+      "ece": 0.0259
     },
     "HO2.5": {
-      "n": 532,
-      "pred_mean": 0.8768,
-      "obs_rate": 0.8703,
-      "ece": 0.0141
+      "n": 1235,
+      "pred_mean": 0.8709,
+      "obs_rate": 0.8583,
+      "ece": 0.0136
     },
     "HO3.5": {
-      "n": 532,
-      "pred_mean": 0.7691,
-      "obs_rate": 0.7425,
-      "ece": 0.0415
+      "n": 1235,
+      "pred_mean": 0.7599,
+      "obs_rate": 0.7401,
+      "ece": 0.0274
     },
     "HO4.5": {
-      "n": 532,
-      "pred_mean": 0.64,
-      "obs_rate": 0.609,
-      "ece": 0.0309
+      "n": 1235,
+      "pred_mean": 0.6284,
+      "obs_rate": 0.5903,
+      "ece": 0.0422
     },
     "HO5.5": {
-      "n": 532,
-      "pred_mean": 0.5057,
-      "obs_rate": 0.4906,
-      "ece": 0.0296
+      "n": 1235,
+      "pred_mean": 0.4933,
+      "obs_rate": 0.4648,
+      "ece": 0.0386
     },
     "HO6.5": {
-      "n": 532,
-      "pred_mean": 0.3809,
-      "obs_rate": 0.3891,
-      "ece": 0.0328
+      "n": 1235,
+      "pred_mean": 0.3691,
+      "obs_rate": 0.3611,
+      "ece": 0.0216
     }
   },
   "by_league": {},
