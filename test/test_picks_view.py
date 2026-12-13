@@ -77,9 +77,11 @@ class PicksViewTest(unittest.TestCase):
         self.assertEqual(match["decision_final"], "NO_BET")
         self.assertEqual(match["refresh_vigente"], R2)
         current = [(p["tipo"], p["selection_id"]) for p in match["picks"] if p["vigente"]]
-        self.assertEqual(current, [("FINALISTA", "CAND"), ("RESPALDO", "O25"), ("PREFINALISTA", "CAND"),
-                                   ("SECUNDARIO", "GORDON"), ("PIVOTE", "PIV_NEW"), ("AUTO_MOTOR", "AUTO"),
-                                   ("AJUSTE_LLM", "CAND")])
+        self.assertEqual(current, [("FINALISTA", "CAND"), ("RESPALDO", "O25"), ("SECUNDARIO", "GORDON"),
+                                   ("PIVOTE", "PIV_NEW"), ("AUTO_MOTOR", "AUTO")])
+        # Prefinalista y ajuste de contexto repiten la selección de la decisión final: una sola fila.
+        self.assertEqual(match["picks"][0]["tambien_como"], ["Prefinalista", "Ajuste de contexto"])
+        self.assertEqual(match["picks"][0]["tambien_como_tipos"], ["PREFINALISTA", "AJUSTE_LLM"])
         history = [(p["tipo"], p["selection_id"], p["refresh_id"]) for p in match["picks"] if not p["vigente"]]
         self.assertEqual(sorted(history), [("FINALISTA", "CAND", R1), ("PIVOTE", "PIV_OLD", R1)])
         by_sid = {(p["tipo"], p["selection_id"]): p for p in match["picks"] if p["vigente"]}
@@ -87,8 +89,7 @@ class PicksViewTest(unittest.TestCase):
         self.assertEqual(by_sid[("FINALISTA", "CAND")]["mercado"], "Resultado al min. 60:00")
         self.assertEqual(by_sid[("PIVOTE", "PIV_NEW")]["estado"], "GANADA")
         self.assertEqual(by_sid[("RESPALDO", "O25")]["refresh_id"], R2)
-        self.assertEqual(by_sid[("PREFINALISTA", "CAND")]["estado"], "CANDIDATO")
-        self.assertEqual(doc["counts"]["PREFINALISTA"], 1)
+        self.assertNotIn("PREFINALISTA", doc["counts"])
 
     def test_invalid_later_decision_does_not_replace_valid_one(self) -> None:
         with sqlite3.connect(self.db) as conn:
@@ -121,7 +122,7 @@ class PicksViewTest(unittest.TestCase):
                                              "amarillas": [2, 4], "rojas": [0, 1]})
         by_sid = {(p["tipo"], p["selection_id"]): p for p in match["picks"] if p["vigente"]}
         self.assertEqual(by_sid[("FINALISTA", "CAND")]["liquidacion"], "PERDIDA")
-        self.assertEqual(by_sid[("PREFINALISTA", "CAND")]["familia"], "RESULT_AT_MINUTE")
+        self.assertEqual(by_sid[("FINALISTA", "CAND")]["familia"], "RESULT_AT_MINUTE")
         self.assertEqual(by_sid[("AUTO_MOTOR", "AUTO")]["liquidacion"], "SIN_LIQUIDACION")
         self.assertEqual(by_sid[("PIVOTE", "PIV_NEW")]["liquidacion"], "GANADA")
         self.assertIsNone(by_sid[("RESPALDO", "O25")]["liquidacion"])

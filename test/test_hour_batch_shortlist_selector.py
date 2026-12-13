@@ -75,13 +75,21 @@ class ReadShortlistSelectorTests(TestCase):
     def test_usa_auto_shortlist_si_prefinalistas_esta_vacio(self) -> None:
         steps._atomic_json(self.shortlist_path, {"packet_id": self.packet_id, "candidates": []})
         steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
-                            _auto_shortlist(self.packet_id, "A", "B"))
+                            _auto_shortlist(self.packet_id, "A"))
         packet_id, selected, _ = self._read()
         self.assertEqual(packet_id, self.packet_id)
-        self.assertEqual({item[0]["selection_id"] for item in selected}, {"A", "B"})
+        self.assertEqual({item[0]["selection_id"] for item in selected}, {"A"})
 
     def test_llm_puede_anadir_del_bloque_como_exploratorio(self) -> None:
-        steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "A", "B"))
+        # Un candidato por partido: B va en otro partido del lote (2 partidos REVISABLE).
+        lote = _lote(self.packet_id, self.run, self.slot_iso)
+        lote["fixtures"].append({"fixture_id": 1002, "status": "REVISABLE", "priced_and_linked_options": [
+            {"selection_id": "B", "market_family": "GOALS_FT", "canonical_key": "under_2_5_goals", "odd": "1.90"}]})
+        steps._atomic_json(self.packet_dir / "lote.json", lote)
+        steps._atomic_json(self.shortlist_path, {"packet_id": self.packet_id, "candidates": [
+            {"fixture_id": 1001, "selection_id": "A", "role": "prefinalist", "case_for": "Tesis", "lineup_condition": "Condición"},
+            {"fixture_id": 1002, "selection_id": "B", "role": "prefinalist", "case_for": "Tesis", "lineup_condition": "Condición"},
+        ]})
         steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json",
                             _auto_shortlist(self.packet_id, "A"))
         packet_id, selected, _ = self._read()
@@ -91,6 +99,25 @@ class ReadShortlistSelectorTests(TestCase):
         self.assertNotIn("exploratory", by_id["A"])
         self.assertIs(by_id["B"]["exploratory"], True)
         self.assertIn("FUERA_DEL_SHORTLIST_DEL_MOTOR", by_id["B"]["exploratory_reason"])
+
+    def test_rechaza_dos_candidatos_del_mismo_partido(self) -> None:
+        steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "A", "B"))
+        with self.assertRaisesRegex(ValueError, "HOUR_SHORTLIST_MAX_1_PER_FIXTURE"):
+            self._read()
+
+    def test_research_need_invalida_se_rechaza(self) -> None:
+        candidate = {"fixture_id": 1001, "selection_id": "A", "role": "prefinalist",
+                     "case_for": "Tesis", "lineup_condition": "Condición", "research_need": "QUIZA"}
+        steps._atomic_json(self.shortlist_path, {"packet_id": self.packet_id, "candidates": [candidate]})
+        with self.assertRaisesRegex(ValueError, "INVALID_HOUR_CANDIDATE"):
+            self._read()
+
+    def test_research_need_valido_se_conserva(self) -> None:
+        candidate = {"fixture_id": 1001, "selection_id": "A", "role": "prefinalist",
+                     "case_for": "Tesis", "lineup_condition": "Condición", "research_need": "NO_NECESARIA"}
+        steps._atomic_json(self.shortlist_path, {"packet_id": self.packet_id, "candidates": [candidate]})
+        _, selected, _ = self._read()
+        self.assertEqual(selected[0][0]["research_need"], "NO_NECESARIA")
 
     def test_motivo_exploratorio_del_llm_se_conserva(self) -> None:
         doc = _llm_shortlist(self.packet_id, "B")

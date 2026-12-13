@@ -336,6 +336,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         items = sorted(picks.get(fid, []), key=lambda p: (not p["vigente"], p["orden"], p.get("registrado_utc") or ""))
         if not items:
             continue
+        items = _merge_same_selection(items)
         for p in items:
             if p["vigente"]:
                 counts[p["tipo"]] += 1
@@ -356,6 +357,33 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             "respaldo": {"acierto": lane["hit_rate"], "exige": lane["implied_by_odds"], "liquidados": lane["settled"],
                          "clv_medio": lane["clv_mean"], "clv_n": lane["clv_n"], "por_casa": lane["by_house"],
                          "carril": lane["lane"]}}
+
+
+# Tipos que son la misma selección vista desde distintos pasos del flujo (no apuestas distintas).
+_MERGEABLE = {"FINALISTA", "PREFINALISTA", "RESERVA", "AUTO_MOTOR", "AJUSTE_LLM"}
+
+
+def _merge_same_selection(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Una sola fila por selección vigente: prefinalista, decisión final (NO BET sobre ese candidato),
+    propuesta del motor y ajuste de contexto repiten el mismo `selection_id`. Se conserva la de menor
+    orden y las demás pasan a `tambien_como` (2026-12-13)."""
+    keep: dict[tuple[str, str], dict[str, Any]] = {}
+    out: list[dict[str, Any]] = []
+    for p in items:
+        key = ("", p.get("selection_id") or "")
+        if p["tipo"] in _MERGEABLE and p["vigente"] and p.get("selection_id"):
+            first = keep.get(key)
+            if first is not None:
+                first.setdefault("tambien_como", []).append(TYPES[p["tipo"]][0])
+                # Códigos de tipo (los de la clave de marca de la consola) para marcar todas las filas fusionadas.
+                first.setdefault("tambien_como_tipos", []).append(p["tipo"])
+                for k, v in p.items():  # no perder datos (p. ej. familia, p_motor) que solo traía el duplicado
+                    if first.get(k) is None and v is not None:
+                        first[k] = v
+                continue
+            keep[key] = p
+        out.append(p)
+    return out
 
 
 def _json_list(value: Any) -> list[str]:
