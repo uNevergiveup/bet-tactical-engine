@@ -602,7 +602,9 @@ class HourBatchTests(TestCase):
             self.assertIn("FIXTURE_NOT_FINISHED",
                           self.cli("hour-batch-settle", "--fixture-id", str(self.fid), "--confirm-external", expected=2))
 
-    def test_early_refresh_reuses_packet_and_limits_shadow_to_independent_selection(self):
+    def test_early_refresh_rechaza_dos_candidatos_del_mismo_partido(self):
+        """Un único candidato por partido (el cupo de investigación se gasta por evento). Dos candidatos
+        del mismo partido se rechazan al leer prefinalistas.json, antes de gastar research."""
         extra = "\nMERCADO: Total de goles | Tiempo reglamentario\nMenos de 2,5 : 1.75\n"
         with patch.object(batch, "_capture", side_effect=lambda _, root, run, target: self.local_capture(target, extra=extra)):
             self.cli("hour-batch-prepare", "--fixture-id", str(self.fid), "--confirm-external")
@@ -616,72 +618,9 @@ class HourBatchTests(TestCase):
         ]
         self.assertEqual(len(candidates), 2)
         steps._atomic_json(shortlist, {"packet_id": packet["packet_id"], "candidates": candidates})
-        self.now = self.now.replace(hour=13)
-        command = ("--shortlist", str(shortlist), "--confirm-external", "--lineup-mode", "sin-xi")
-        # 2026-12-08: un colectivo sin `requires_confirmed_xi = false` ya no se aparta en sin-xi (picks
-        # tempranos): se decide con el XI probable y queda marcado como sensible al XI.
-        candidates[0]["requires_confirmed_xi"] = False
-        steps._atomic_json(shortlist, {"packet_id": packet["packet_id"], "candidates": candidates})
-        research_out = self.cli("hour-batch-research", "--shortlist", str(shortlist), "--provider", "gemini",
-                                "--research-mode", "focused", "--fixture-id", str(self.fid))
-        research_dir = directory / "events" / str(self.fid) / "research"
-        response = research_dir / "responses" / f"gemini_{self.eid}_focused.md"
-        prompt = research_dir / "requests" / f"encargo_gemini_{self.eid}_focused.md"
-        inventory = research_dir / "requests" / f"insumos_gemini_{self.eid}_focused.json"
-        self.assertIn(str(response), research_out)
-        self.assertIn("alineaciones", prompt.read_text())
-        research_input = steps._read_json(inventory)
-        self.assertEqual(research_input["fixture"]["fixture_id"], self.fid)
-        self.assertEqual(len(research_input["candidates"]), 2)
-        report_body = (f"fixture_id: {self.fid}\nevent_id: {self.eid}\n"
-                       f"analysis_cutoff_utc: {self.now.isoformat()}\ngenerated_at_utc: {self.now.isoformat()}\n\n"
-                       "Hallazgo fechado y [fuente](https://club.example/news).\n")
-        response.write_text(report_body, encoding="utf-8")
-        self.cli("hour-batch-research", "--shortlist", str(shortlist), "--provider", "gemini",
-                 "--research-mode", "focused", "--fixture-id", str(self.fid))
-        self.assertIn("Hallazgo fechado", response.read_text())
-        with patch.object(batch, "_fetch_lineups") as fetch, \
-                patch.object(batch, "_capture_final", side_effect=lambda _, root, run, target: self.local_capture(target, extra=extra)) as capture:
-            self.assertIn("LISTO_REVISION_FINAL", self.cli("hour-batch-refresh", *command))
-            fetch.assert_not_called()
-            capture.assert_called_once()
-        closed = [steps._read_json(p) for p in directory.glob("refresh/*/cierre.json")]
-        ready = next(result for result in closed if result["fixtures"][0]["status"] == "LISTO_REVISION_FINAL")
-        self.assertEqual(ready["lineup_mode"], "sin-xi")
-        row = ready["fixtures"][0]
-        self.assertIsNone(row["lineup"])
-        self.assertEqual(row["pending_lineup_candidates"], [])
-        self.assertEqual([c["selection_id"] for c in row["xi_sensitive_candidates"]], [candidates[1]["selection_id"]])
-        self.assertEqual({c["selection_id"] for c in row["comparisons"]}, {c["selection_id"] for c in candidates})
-        comparison = next(c for c in row["comparisons"] if c["selection_id"] == candidates[0]["selection_id"])
-        report = steps._read_json(Path(row["model_json"]))
-        self.assertFalse(report["lineup_gate"]["confirmed_complete_22"])
-        self.assertEqual(set(report["lineup_gate"]["lineup_independent_selection_keys"]),
-                         {c["canonical_key"] for c in row["comparisons"]})
-        self.assertFalse(any(reason.startswith("LINEUPS_NOT_CONFIRMED") for reason in report["no_bet_reasons"]))
-        priced = {o["selection_key"]: o for o in report["market_comparisons"] if o["odd"] is not None}
-        self.assertIn(comparison["canonical_key"], priced)
-        # Las demás líneas conservan su cuota (antes salían NO_ODDS en sin-xi), pero sin XI nunca son accionables.
-        self.assertGreater(len(priced), 1)
-        self.assertFalse(any(o["decision_category"] == "PICK_ACCIONABLE"
-                             for key, o in priced.items() if key != comparison["canonical_key"]))
-        audit = steps._read_json(Path(row["research"]["audit_path"]))
-        self.assertEqual({(r["source"], r["path"]) for r in audit["accepted"]}, {("gemini", str(response))})
-        self.assertEqual(len(audit["ignored"]), 1)
-
-        from bet_engine.ledger import store
-        db_path = store.default_db_path(self.root)
-        self.assertTrue(db_path.is_file())
-        cand_rows = store.fetch_shortlist_candidates(db_path, "fixture_id = ?", (self.fid,))
-        self.assertTrue(any(r["origin"] == "LLM" and r["cierre_status"] == "LISTO_REVISION_FINAL" for r in cand_rows))
-        obs_rows = store.fetch_rows(db_path, "fixture_id = ?", (self.fid,))
-        # ingest_lote_observations (Paso 2, docs/PLAN_CORRECCION_FLUJO.md) registra como
-        # observación "paper" TODAS las opciones del lote desde hour-batch-prepare, no solo la
-        # que termina en comparisons de cierre: aquí son las 2 opciones de la prueba.
-        self.assertEqual(len(obs_rows), 2)
-        by_selection = {r["selection_id"]: r for r in obs_rows}
-        self.assertIn(comparison["selection_id"], by_selection)
-        self.assertEqual(by_selection[comparison["selection_id"]]["source_stage"], "cierre")
+        out = self.cli("hour-batch-research", "--shortlist", str(shortlist), "--provider", "gemini",
+                       "--research-mode", "focused", "--fixture-id", str(self.fid), expected=2)
+        self.assertIn("HOUR_SHORTLIST_MAX_1_PER_FIXTURE", out)
 
     def test_auto_mode_uses_confirmed_xi_when_available(self):
         directory, shortlist = self.initial_shortlist()

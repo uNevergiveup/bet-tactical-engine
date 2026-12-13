@@ -2275,6 +2275,118 @@
       "national_tier": 1,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Bosnia · Premijer Liga"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 266,
+      "country": "Chile",
+      "names": [
+        "Primera B"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Chile · Primera B"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 698,
+      "country": "England",
+      "names": [
+        "FA Women's Cup"
+      ],
+      "gender": "F",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: England · FA Women's Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 426,
+      "country": "Italy",
+      "names": [
+        "Serie D - Girone A"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Italy · Serie D - Girone A"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 132,
+      "country": "Argentina",
+      "names": [
+        "Primera C"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Argentina · Primera C"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 747,
+      "country": "Germany",
+      "names": [
+        "Oberliga - Westfalen"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Germany · Oberliga - Westfalen"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 428,
+      "country": "Italy",
+      "names": [
+        "Serie D - Girone C"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Italy · Serie D - Girone C"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 432,
+      "country": "Italy",
+      "names": [
+        "Serie D - Girone G"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Italy · Serie D - Girone G"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 962,
+      "country": "Lesotho",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Lesotho · Premier League"
     }
   ]
 }

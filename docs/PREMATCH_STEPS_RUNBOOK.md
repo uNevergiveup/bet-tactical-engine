@@ -600,6 +600,11 @@ la tesis favorable y sus condiciones, con el precio y la acreditación
 probabilística por separado. Los datos sin calibración acreditada se usan
 como diagnóstico exploratorio.
 
+**Reglas de cupo de candidatos e investigación (2026-12-12):**
+- Máximo **un candidato por partido** (prefinalista o suplente), `MAX_CANDIDATES_PER_FIXTURE = 1`. Si dos mercados del mismo partido compiten, se elige el mejor y el otro se explica en `case_for`. El validador rechaza `HOUR_SHORTLIST_MAX_1_PER_FIXTURE`.
+- Cada candidato lleva `research_need`: `OBLIGATORIA` (la tesis depende de algo táctico o cualitativo que la ficha no responde), `OPCIONAL` (calibrada con una pregunta concreta de contexto; valor por defecto si falta) o `NO_NECESARIA` (calibrada y la ficha basta). Es solo una **etiqueta**: el research genera el encargo de todos los partidos, ordenados por necesidad, y la consola/encargo muestran la etiqueta para que el usuario decida a cuáles gastar el límite de Gemini Deep Research (NO_NECESARIA: la ficha y el motor bastan).
+- Una búsqueda profunda por partido (el encargo ya se agrupa por evento). No hay cupo diario automático: el límite de Gemini lo gestiona el usuario con la etiqueta `research_need`.
+
 ### Investigación cualitativa dinámica por finalista
 
 Después de recibir `prefinalistas.json`, la investigación externa es opcional.

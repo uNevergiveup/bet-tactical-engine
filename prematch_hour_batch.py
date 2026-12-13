@@ -55,6 +55,15 @@ FINAL_PRICE_AGE = 20
 KICKOFF_MATCH_TOLERANCE_MINUTES = 5
 BWIN_START_OBSERVATION_MAX_AGE_MINUTES = 180
 MAX_PREFINALISTS = 4
+# Un único candidato (prefinalista o suplente) por partido: el cupo de investigación se gasta por
+# evento, no por mercado, así que dos candidatos del mismo partido serían dos búsquedas o una
+# tesis partida. Los mercados alternativos del partido se razonan dentro del encargo.
+MAX_CANDIDATES_PER_FIXTURE = 1
+# Marca de necesidad de investigación cualitativa por candidato (campo `research_need`). Es solo una
+# etiqueta para que el usuario gaste con criterio el límite de Gemini Deep Research: no bloquea encargos.
+RESEARCH_NEED_VALUES = ("OBLIGATORIA", "OPCIONAL", "NO_NECESARIA")
+RESEARCH_NEED_DEFAULT = "OPCIONAL"
+RESEARCH_NEED_PRIORITY = {"OBLIGATORIA": 0, "OPCIONAL": 1, "NO_NECESARIA": 2}
 OUTSIDE_ENGINE_SHORTLIST_REASON = (
     "FUERA_DEL_SHORTLIST_DEL_MOTOR: elegido por el LLM entre las opciones del bloque; "
     "el motor no lo preseleccionó: solo recibe stake si su familia está calibrada y el refresh lo autoriza."
@@ -880,7 +889,11 @@ def _market_review_rules():
         "que lo mantendría como hipótesis, y qué lo descartaría. Un resultado histórico del tipo 4 de 6 es descriptivo. "
         "Los props enlazados solo se pueden incluir como prefinalistas exploratorios mientras falte acreditar "
         "la liquidación o la estimación probabilística.",
-        "Selecciona hasta tres prefinalistas y un suplente del cruce cuando proceda. Usa solo fixture_id y selection_id de priced_and_linked_options "
+        "Selecciona hasta tres prefinalistas y un suplente del cruce cuando proceda, como máximo UN candidato por partido "
+        "(si dos mercados del mismo partido compiten, elige el mejor y explica el otro en `case_for`). Cada candidato lleva "
+        "`research_need`: OBLIGATORIA si la tesis depende de algo táctico o cualitativo que ni la ficha ni los datos responden "
+        "(entrenador, bajas, motivación, rol real); OPCIONAL si está calibrada pero hay una pregunta de contexto concreta; "
+        "NO_NECESARIA si la familia está calibrada y la ficha con los datos basta. Usa solo fixture_id y selection_id de priced_and_linked_options "
         "en fixtures REVISABLE (un fixture DATOS_INSUFICIENTES nunca aporta prefinalistas). Las demás cuotas quedan en el inventario. "
         "Reserva PICK, NO BET y stake para el cierre.",
         "En cada candidato añade `evidence_refs`: lista de textos que identifiquen los partidos o señales de la ficha que "
@@ -1179,7 +1192,7 @@ def _build_auto_quant_shortlist(packet):
     for _, ev, fx, opt, qp, is_prop in pool:
         fid = fx["fixture_id"]
         axis = str(qp.get("correlation_axis") or "OTHER")
-        if (fid, axis) in seen_axis or per_fixture_count[fid] >= 2:
+        if (fid, axis) in seen_axis or per_fixture_count[fid] >= MAX_CANDIDATES_PER_FIXTURE:
             continue
         seen_axis.add((fid, axis))
         per_fixture_count[fid] += 1
@@ -1709,7 +1722,8 @@ def _read_shortlist(steps, run, slot, folder, path):
         )
         if (not isinstance(item, dict) or not keys <= item.keys()
                 or item.keys() - keys - {"watch_players", "requires_confirmed_xi", "min_odd", "exploratory", "exploratory_reason",
-                                         "evidence_refs"}
+                                         "evidence_refs", "research_need"}
+                or item.get("research_need", RESEARCH_NEED_DEFAULT) not in RESEARCH_NEED_VALUES
                 or not isinstance(item.get("evidence_refs", []), list)
                 or any(not isinstance(r, str) or not r.strip() for r in item.get("evidence_refs", []))
                 or not valid_min_odd
@@ -1729,6 +1743,11 @@ def _read_shortlist(steps, run, slot, folder, path):
     roles = [item[0]["role"] for item in selected.values()]
     if roles.count("prefinalist") > 3 or roles.count("reserve") > 1:
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
+    per_fixture = defaultdict(int)
+    for fid, _ in selected:
+        per_fixture[fid] += 1
+    if any(n > MAX_CANDIDATES_PER_FIXTURE for n in per_fixture.values()):
+        raise ValueError("HOUR_SHORTLIST_MAX_1_PER_FIXTURE")
     _warn_out_of_reach(selected.values())
     return packet_id, list(selected.values()), hashlib.sha256(raw).hexdigest()
 
@@ -2004,6 +2023,12 @@ def _link_prefinalist_events(packet_root, rows, fixture_ids):
         return None
 
 
+def _research_need_of(candidates):
+    """Marca de necesidad de investigación del partido: la más exigente de sus candidatos."""
+    needs = [item.get("research_need", RESEARCH_NEED_DEFAULT) for item, _ in candidates]
+    return min(needs, key=RESEARCH_NEED_PRIORITY.__getitem__, default="NO_NECESARIA")
+
+
 def research(args, steps):
     """Create one portable, fixture-specific manual research handoff per shortlisted event."""
     from bet_engine.analytics.early_tactical_scout import RESEARCH_PLACEHOLDER
@@ -2040,9 +2065,22 @@ def research(args, steps):
     if shortlist_dir:
         print(f"[hour-batch-research] prefinalistas: {shortlist_dir}")
 
+    needs_rows = [{
+        "fixture_id": fid, "home": rows[fid].get("home"), "away": rows[fid].get("away"),
+        "kickoff_madrid": rows[fid].get("kickoff_madrid"),
+        "research_need": _research_need_of(cands),
+        "selection_ids": [item.get("selection_id") for item, _ in cands],
+    } for fid, cands in sorted(grouped.items(), key=lambda kv: (RESEARCH_NEED_PRIORITY[_research_need_of(kv[1])], kv[0]))]
+    needs_path = packet_root / "research_needs.json"
+    steps._atomic_json(needs_path, {"packet_id": packet_id, "generated_at_utc": now.isoformat(), "fixtures": needs_rows})
+    print(f"[hour-batch-research] research_needs_json: {needs_path}")
+    for r in needs_rows:
+        print(f"[hour-batch-research] NECESIDAD_GEMINI {r['research_need']:<13} | {r['fixture_id']} | {r['home']} – {r['away']} | {r['kickoff_madrid']}")
     generated = 0
-    for fid, candidates in sorted(grouped.items()):
+    labels = []
+    for fid, candidates in sorted(grouped.items(), key=lambda kv: (RESEARCH_NEED_PRIORITY[_research_need_of(kv[1])], kv[0])):
         row = rows[fid]
+        need = _research_need_of(candidates)
         if _lead(steps, row, now) <= 0:
             print(f"[hour-batch-research] {fid} CIERRE_OPERATIVO | KICKOFF_REACHED")
             continue
@@ -2115,6 +2153,7 @@ def research(args, steps):
         lines = [
             f"# Investigación {research_mode} · {row['home']} – {row['away']} · {provider} (Deep Research)", "",
             f"Fixture `{fid}` · Event ID `{eid}` · kickoff `{row['kickoff_madrid']}`.",
+            f"**Necesidad de Deep Research: {need}** (etiqueta del analista para gastar con criterio el límite de Gemini).",
             f"Lee el archivo adjunto `{inventory.name}`. Analiza únicamente este evento y sus candidatos.",
             "La investigación externa es opcional y no decide BET/NO BET. Aporta hechos cualitativos, fuentes y contradicciones al cierre.",
             "Usa información disponible antes del kickoff. Cita cada fuente como enlace Markdown con medio y fecha de publicación. "
@@ -2135,11 +2174,15 @@ def research(args, steps):
             "No emitas la decisión financiera final (BET/NO BET/stake).",
         ]
         _write_markdown(prompt, lines)
-        print(f"[hour-batch-research] {fid} {provider} {research_mode}")
+        print(f"[hour-batch-research] {fid} {provider} {research_mode} | research_need: {need}")
+        labels.append((fid, need))
         print(f"  research_prompt: {prompt}")
         print(f"  research_input: {inventory}")
         print(f"  research_response: {response}")
         generated += 1
+    if labels:
+        print("[hour-batch-research] necesidad de Gemini Deep Research (por orden; ahorra límite en NO_NECESARIA): "
+              + ", ".join(f"{fid}={need}" for fid, need in labels))
     _print_refresh_schedule(selections, rows, packet_root=packet_root)
     return 0 if generated else 2
 
