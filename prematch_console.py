@@ -605,13 +605,37 @@ def list_batches(steps, run: Path, now: datetime) -> list[dict[str, Any]]:
                 **_batch_state(folder),
             })
         slot += timedelta(hours=1)
+    _mark_hidden(batches, now)
     return batches
+
+
+def _mark_hidden(batches: list[dict[str, Any]], now: datetime) -> None:
+    """Marca los lotes SIN_PREPARAR que ya no tiene sentido mostrar (solo visualización).
+
+    - HORA_PASADA: su hora de inicio ya terminó (a las 3:01 el lote de las 3 sale).
+    - CUBIERTO_POR_LOTE: su hora de inicio cae dentro del tramo de un lote anterior ya preparado
+      (preparar el de las 20:00 cubre 20:00–22:00, así que el de las 21:00 sobra).
+    Un lote ya preparado nunca se oculta: aún puede tener research o cierre pendiente.
+    """
+    prepared = [(datetime.fromisoformat(b["from_madrid"]), datetime.fromisoformat(b["to_madrid"]))
+                for b in batches if b["state"] != "SIN_PREPARAR"]
+    for b in batches:
+        b["hidden"], b["hidden_reason"] = False, None
+        if b["state"] != "SIN_PREPARAR":
+            continue
+        start = datetime.fromisoformat(b["from_madrid"])
+        if start + timedelta(hours=1) <= now:
+            b["hidden"], b["hidden_reason"] = True, "HORA_PASADA"
+        elif any(ps < start < pe for ps, pe in prepared):
+            b["hidden"], b["hidden_reason"] = True, "CUBIERTO_POR_LOTE"
 
 
 def cmd_batch_list(args: argparse.Namespace, steps) -> int:
     now = _now(steps, args)
     run = args.eval_dir.expanduser().resolve()
-    batches = list_batches(steps, run, now)
+    all_batches = list_batches(steps, run, now)
+    batches = [b for b in all_batches if not b["hidden"]]
+    hidden = [b for b in all_batches if b["hidden"]]
     _human([f"Lotes de {run}", "", "| Hora | Tramo | Partidos | Verificados | Estado |", "|---|---|---:|---:|---|"])
     for b in batches:
         tramo = f"{b['from_madrid'][11:16]}–{b['to_madrid'][11:16]}"
@@ -622,7 +646,9 @@ def cmd_batch_list(args: argparse.Namespace, steps) -> int:
            {"batches": len(batches), "open_with_verified": len(open_)}, {"eval_dir": run},
            next_action=({"command": f"hour-batch-prepare --eval-dir {run} --hour {open_[0]['hour']} --confirm-external",
                          "hint": "Primer lote abierto con partidos verificados."} if open_ else None),
-           data={"eval_dir": str(run), "casa": __import__("bookmakers").run_bookmaker(run), "batches": batches})
+           data={"eval_dir": str(run), "casa": __import__("bookmakers").run_bookmaker(run), "batches": batches,
+                 "hidden_batches": [{"hour": b["hour"], "date": b["date"], "hidden_reason": b["hidden_reason"]}
+                                    for b in hidden]})
     return 0
 
 
