@@ -58,8 +58,7 @@ El motor (`bet-tactical-engine`) cambió el 2026-12-11 y la pantalla **Picks** t
 
 ## 8. Rechazos nuevos al importar un cierre
 `llm-import` puede devolver `INVALIDO_FORMATO` con estos motivos. Muéstralos legibles en la fila «Formato inválido»:
-- `PAPEL_UNDER_GOLES`: un «Menos de» de goles como pivote o secundario. No se permite.
-- `PAPEL_CUOTA_ALTA`: un pivote o secundario con cuota mayor de 2,30.
+- ~~`PAPEL_UNDER_GOLES`~~ y ~~`PAPEL_CUOTA_ALTA`~~: **eliminados el 2026-12-13**; ya no se rechazan «Menos de» de goles ni cuotas altas. Si el front los mostraba, ya no llegan.
 - `SECUNDARIO_PROP_NO_GOLEADOR`: un secundario de jugador que no es goleador.
 - `PAPEL_MISMO_GUION`: dos picks del mismo guion (goles, resultado, córners…). Hay que dejar uno.
 

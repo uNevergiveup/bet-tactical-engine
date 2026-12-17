@@ -101,7 +101,7 @@ _CANDIDATE_COLUMNS = (
     "market_header_literal", "selection_literal", "odd_initial", "odd_close", "min_odd",
     "ev_model", "p_model", "requires_confirmed_xi", "case_for", "lineup_condition",
     "cierre_status", "effective_lineup_mode", "quant_decision", "allocation_decision",
-    "stake_pct_bank", "source_file", "created_at_utc", "updated_at_utc",
+    "stake_pct_bank", "source_file", "created_at_utc", "updated_at_utc", "analyst", "analyst_origin",
 )
 
 _CANDIDATE_UPDATE_COLUMNS = (
@@ -109,7 +109,7 @@ _CANDIDATE_UPDATE_COLUMNS = (
     "role", "market_family", "market_header_literal", "selection_literal", "odd_initial",
     "odd_close", "min_odd", "ev_model", "p_model", "requires_confirmed_xi", "case_for",
     "lineup_condition", "cierre_status", "effective_lineup_mode", "quant_decision",
-    "allocation_decision", "stake_pct_bank", "source_file", "updated_at_utc",
+    "allocation_decision", "stake_pct_bank", "source_file", "updated_at_utc", "analyst", "analyst_origin",
 )
 
 _RUN_COLUMNS = (
@@ -259,6 +259,8 @@ CREATE TABLE IF NOT EXISTS llm_decisions (
     settled_at_utc TEXT,
     response_path TEXT,
     response_sha256 TEXT,
+    analyst TEXT,
+    analyst_origin TEXT,
     UNIQUE(fixture_id, refresh_id)
 );
 CREATE TABLE IF NOT EXISTS observations (
@@ -334,6 +336,8 @@ CREATE TABLE IF NOT EXISTS shortlist_candidates (
     source_file TEXT,
     created_at_utc TEXT,
     updated_at_utc TEXT,
+    analyst TEXT,
+    analyst_origin TEXT,
     UNIQUE(packet_id, origin, fixture_id, selection_id)
 );
 CREATE TABLE IF NOT EXISTS api_cache_index (
@@ -583,6 +587,13 @@ def init_db(db_path: Path | str) -> None:
         for col_name, col_type in _OBS_COLUMN_TYPES:
             if col_name not in cols:
                 conn.execute(f"ALTER TABLE observations ADD COLUMN {col_name} {col_type}")
+        # Migración aditiva (2026-12-14): quién analizó cada prefinalista y cada cierre
+        # (`bet_engine/analytics/analyst_mark.py`).
+        for table in ("shortlist_candidates", "llm_decisions"):
+            have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for col_name in ("analyst", "analyst_origin"):
+                if col_name not in have:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_obs_kickoff ON observations(kickoff_utc)")
         conn.executescript(_VIEW_SQL)
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
@@ -770,7 +781,7 @@ def upsert_llm_decision(db_path: Path | str, row: dict[str, Any]) -> str:
         "fixture_id", "refresh_id", "decision", "selection_id", "stake_pct",
         "ratifies_quant_decision", "veto_reasons_json", "validation_status",
         "final_hg", "final_ag", "match_status", "settled_at_utc",
-        "response_path", "response_sha256",
+        "response_path", "response_sha256", "analyst", "analyst_origin",
     )
     with closing(_connect(db_path)) as conn:
         existing = conn.execute(

@@ -100,7 +100,9 @@ def _pick(type_: str, **fields: Any) -> dict[str, Any]:
             "vigente": True, "estado": "PENDIENTE", "profit_units": None, "clv_pct": None,
             "registrado_utc": None, "liquidacion": None, "familia": None,
             # 2026-12-11: qué se juega, en qué casa, con qué historial de familia y qué CLV.
-            "es_apuesta": type_ == "RESPALDO", "casa": None, "cuota_cierre": None, "semaforo": None}
+            "es_apuesta": type_ == "RESPALDO", "casa": None, "cuota_cierre": None, "semaforo": None,
+            # 2026-12-14: quién eligió el prefinalista o escribió el cierre (`analyst_mark`).
+            "analista": None, "analista_origen": None}
     base.update(fields)
     return base
 
@@ -254,7 +256,8 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             p_motor=_num(r.get("p_model")), stake_pct=_num(r.get("stake_pct_bank")),
             decision=r.get("allocation_decision") or r.get("quant_decision"),
             motivo=(r.get("case_for") or "")[:600] or None, registrado_utc=r.get("created_at_utc"),
-            estado="CANDIDATO", **_settlement(r["fixture_id"], r["selection_id"])))
+            analista=("motor" if r.get("origin") == "PYTHON" else r.get("analyst") or "no_declarado"),
+            analista_origen=r.get("analyst_origin"), estado="CANDIDATO", **_settlement(r["fixture_id"], r["selection_id"])))
     for r in pivots:
         if r["fixture_id"] in wanted and r.get("selection_id"):
             literal.setdefault((r["fixture_id"], r["selection_id"]),
@@ -294,7 +297,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             stake_pct=_num(r.get("stake_pct")), decision=r.get("decision"),
             motivo="; ".join(_json_list(r.get("veto_reasons_json")))[:900] or None,
             refresh_id=r.get("refresh_id"), vigente=r.get("refresh_id") == latest_refresh.get(fid),
-            estado=estado, **_settlement(fid, r.get("selection_id"))))
+            analista=r.get("analyst") or "no_declarado", analista_origen=r.get("analyst_origin"), estado=estado, **_settlement(fid, r.get("selection_id"))))
 
     # El respaldo vigente es el último registrado del partido (como en pivots-report).
     last_backup: dict[int, int] = {}
@@ -311,6 +314,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         family = r.get("market_family") or (observed.get((fid, r.get("selection_id"))) or {}).get("market_family")
         picks[fid].append(_pick(
             type_, casa=llm_pivots.house_of(r), cuota_cierre=_num(r.get("odd_close")),
+            analista=r.get("analyst") or "no_declarado", analista_origen=r.get("analyst_origin"),
             semaforo=(None if type_ == "AJUSTE_LLM" else paper_pick_rules.light_info(
                 {"market_family": family, "selection_literal": r.get("selection_literal")}, record)),
             selection_id=r.get("selection_id"), mercado=r.get("market_header_literal"),
@@ -330,6 +334,13 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         if fid in wanted and fid not in scores and isinstance(r.get("final_hg"), int) and isinstance(r.get("final_ag"), int):
             scores[fid] = {"ft": [r["final_hg"], r["final_ag"]], "ht": None, "status": None, "corners": None,
                            "amarillas": None, "rojas": None}
+    from bet_engine.ledger import pick_ranking
+
+    # Carpeta del último cierre de cada partido (donde están numeros_motor.json y catalogo_cierre.json).
+    folders: dict[int, Path] = {}
+    for r in sorted([*decisions, *pivots], key=lambda x: x["id"]):
+        if r.get("response_path") and r["fixture_id"] in wanted:
+            folders[r["fixture_id"]] = Path(r["response_path"]).parent
     matches = []
     counts: dict[str, int] = defaultdict(int)
     for fid in wanted:
@@ -337,18 +348,38 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         if not items:
             continue
         items = _merge_same_selection(items)
+        # 2026-12-14 (Hull–Tottenham, Van Hecke enfermo): lo que el cierre descartó no es un pick y no se pinta.
+        final = next((p for p in items if p["tipo"] == "FINALISTA" and p["vigente"]), None)
+        items, discarded, veto = _split_discarded(items)
         for p in items:
             if p["vigente"]:
                 counts[p["tipo"]] += 1
-        final = next((p for p in items if p["tipo"] == "FINALISTA" and p["vigente"]), None)
         casas = {p["casa"] for p in items if p.get("casa") and p["casa"] != "desconocida"}
+        ranking = pick_ranking.rank_match(items, pick_ranking.signals_for_folder(folders.get(fid)), record,
+                                          paper_pick_rules.light_info, decision=final["decision"] if final else None)
         matches.append({**info[fid], "decision_final": final["decision"] if final else None,
                         "casa": casas.pop() if len(casas) == 1 else None,
-                        "refresh_vigente": latest_refresh.get(fid), "marcador": scores.get(fid), "picks": items})
+                        "refresh_vigente": latest_refresh.get(fid), "marcador": scores.get(fid), "picks": items,
+                        # Solo backend/auditoría: candidatos del motor o la preselección que el cierre descartó.
+                        "descartados_cierre": discarded, "veto_cierre": veto,
+                        "descartados_resumen": veto_summary([{"descartados_cierre": discarded}]),
+                        **ranking})
     matches.sort(key=lambda m: (m.get("kickoff_utc") or m.get("kickoff_madrid") or "", m["fixture_id"]))
+    # Por lote (lo ejecutable) primero; el del día se calcula aparte para quien quiera la agrupación.
+    created: dict[str, str] = {}
+    for r in shortlist:
+        if r.get("packet_id") and r.get("created_at_utc"):
+            created[r["packet_id"]] = max(created.get(r["packet_id"], ""), r["created_at_utc"])
+    import copy
+    batches = pick_ranking.rank_batches(matches, created)
+    ranking_day = pick_ranking.rank_matches(copy.deepcopy(matches))
     lane = llm_pivots.backup_report(db_path)
     return {"db": str(db_path), "matches": matches, "counts": dict(counts),
+            "descartados_resumen": veto_summary(matches),
             "types": {k: v[0] for k, v in TYPES.items()},
+            # 2026-12-13: top 1 de cada partido (`top_pick`, `otros_picks` = trazabilidad) y orden entre partidos.
+            "lotes": batches, "mejor_del_lote_actual": next((b["mejor_del_lote"] for b in batches if b["mejor_del_lote"]), None),
+            "ranking_dia": ranking_day, "mejor_del_dia": next((r for r in ranking_day if r["es_mejor_del_dia"]), None),
             # 2026-12-11: semáforo por familia y estado del carril jugable (respaldo) para la consola.
             "semaforo_familias": [{"familia": k, "color": paper_pick_rules._COLORS[paper_pick_rules.light(v)],
                                    "n": v["n"], "aciertos": v["won"], "acierto": round(v["hit"], 4),
@@ -357,6 +388,64 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             "respaldo": {"acierto": lane["hit_rate"], "exige": lane["implied_by_odds"], "liquidados": lane["settled"],
                          "clv_medio": lane["clv_mean"], "clv_n": lane["clv_n"], "por_casa": lane["by_house"],
                          "carril": lane["lane"]}}
+
+
+# Tipos que solo proponen (motor, preselección): el cierre válido decide si siguen siendo un pick.
+_CANDIDATE_TYPES = {"AUTO_MOTOR", "PREFINALISTA", "RESERVA"}
+
+
+def _split_discarded(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]],
+                                                              dict[str, Any] | None]:
+    """Saca de la pantalla lo que el cierre vigente y válido descartó (2026-12-14, decisión del usuario):
+    el candidato vetado (NO BET / exploratorio sobre su `selection_id`, con el que se fusionó la fila de la
+    decisión final), los candidatos no elegidos y, con veto global, todos los candidatos y la fila de la
+    decisión. Quedan en `descartados_cierre` para medir el motor y la preselección, nunca como pick.
+    Sin cierre válido (pendiente o formato inválido) no se descarta nada."""
+    final = next((p for p in items if p["tipo"] == "FINALISTA" and p["vigente"]), None)
+    if final is None or final.get("estado") == "FORMATO_INVALIDO":
+        return items, [], None
+    no_stake = str(final.get("decision") or "").upper() in NO_STAKE_DECISIONS
+    chosen = None if no_stake else final.get("selection_id")
+    veto = None
+    if no_stake:
+        veto = {"decision": final.get("decision"), "selection_id": final.get("selection_id"),
+                "motivos": final.get("motivo"), "refresh_id": final.get("refresh_id"),
+                "analista": final.get("analista")}
+    keep, out = [], []
+    for p in items:
+        types = {p["tipo"], *(p.get("tambien_como_tipos") or [])}
+        is_final_row = p is final
+        is_candidate = p["vigente"] and bool(types & _CANDIDATE_TYPES)
+        if is_final_row and no_stake:
+            reason = "VETADO_EN_CIERRE" if p.get("selection_id") else "VETO_GLOBAL_DEL_CIERRE"
+        elif is_candidate and not is_final_row and p.get("selection_id") != chosen:
+            reason = "VETO_GLOBAL_DEL_CIERRE" if no_stake and not final.get("selection_id") else "NO_ELEGIDO_EN_CIERRE"
+        else:
+            keep.append(p)
+            continue
+        out.append({**p, "estado_original": p.get("estado"), "estado": "DESCARTADO_EN_CIERRE",
+                    "motivo_descarte": reason, "motivo_cierre": final.get("motivo"),
+                    **_veto_outcome(p.get("liquidacion"))})
+    return keep, out, veto
+
+
+def _veto_outcome(liquidacion: Any) -> dict[str, Any]:
+    """Resultado de solo lectura de un descartado (2026-12-14): lo que habría pasado con la selección, liquidado
+    solo por `settle-paper`. `veto_acierto` = True si habría perdido (el cierre acertó al apartarlo), False si
+    habría ganado, None si está pendiente, sin liquidar o nula. Nunca es una apuesta ni entra en el acierto del lote."""
+    state = liquidacion if liquidacion in ("GANADA", "PERDIDA", "NULA") else None
+    return {"resultado_hipotetico": state or ("SIN_LIQUIDACION" if liquidacion else "PENDIENTE"),
+            "veto_acierto": {"PERDIDA": True, "GANADA": False}.get(state)}
+
+
+def veto_summary(matches: list[dict[str, Any]]) -> dict[str, Any]:
+    """Cuántos descartados por el cierre se habrían perdido (veto correcto) o ganado (veto erróneo)."""
+    rows = [d for m in matches for d in m.get("descartados_cierre") or []]
+    right = sum(1 for d in rows if d.get("veto_acierto") is True)
+    wrong = sum(1 for d in rows if d.get("veto_acierto") is False)
+    return {"total": len(rows), "vetos_correctos": right, "vetos_erroneos": wrong,
+            "sin_resultado": len(rows) - right - wrong,
+            "acierto_veto": round(right / (right + wrong), 4) if right + wrong else None}
 
 
 # Tipos que son la misma selección vista desde distintos pasos del flujo (no apuestas distintas).

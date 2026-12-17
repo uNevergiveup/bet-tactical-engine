@@ -23,8 +23,8 @@ CATALOG = [
     {"selection_id": "O25", "market_family": "GOALS_FT", "canonical_key": "over_2_5_goals", "odd": "2.10",
      "market_header_literal": "Total de goles | Tiempo reglamentario", "selection_literal": "Más de 2,5",
      "target_scope": "MATCH", "settlement_status": "VERIFIED_STANDARD", "captured_at_utc": "2026-12-08T14:06:44+00:00"},
-    {"selection_id": "HTX", "market_family": "HT_OR_FT", "canonical_key": "gd_htorft_draw", "odd": "1.55",
-     "market_header_literal": "Descanso o final del partido", "selection_literal": "X",
+    {"selection_id": "HTX", "market_family": "BTTS", "canonical_key": "btts_no", "odd": "1.55",
+     "market_header_literal": "Ambos equipos marcan | Tiempo reglamentario", "selection_literal": "No",
      "target_scope": "MATCH", "settlement_status": "VERIFIED_STANDARD", "captured_at_utc": "2026-12-08T14:06:44+00:00"},
     {"selection_id": "CAND", "market_family": "RESULT_AT_MINUTE", "canonical_key": "md_res60_home", "odd": "2.25",
      "market_header_literal": "Resultado al min. 60:00", "selection_literal": "FC Barcelona",
@@ -51,7 +51,8 @@ def _fila(sid, fam, odd, anchor, p_motor=None, ref=None, **extra):
 NUMBERS = {"filas": [
     _fila("U45", "GOALS_FT", 1.40, 0.663, p_motor=0.69, ref=0.688),
     _fila("O25", "GOALS_FT", 2.10, 0.45, p_motor=0.47),
-    _fila("HTX", "HT_OR_FT", 1.55, 0.60, p_motor=0.40),  # motor fiable muy por debajo: lo contradice
+    # Total (no reparte fuerza entre equipos): el motor fiable muy por debajo lo contradice.
+    _fila("HTX", "BTTS", 1.55, 0.60, p_motor=0.40),
     _fila("CAND", "RESULT_AT_MINUTE", 2.25, 0.416, p_motor=0.49),
     _fila("FOUL", "PLAYER_FOULS_COMMITTED", 1.50, 0.62, p_motor=0.70, requiere_titular=True),
 ]}
@@ -74,7 +75,8 @@ class BackupRulesTest(TestCase):
     def test_rules_on_engine_rows(self):
         rows = {r["selection_id"]: r for r in NUMBERS["filas"]}
         self.assertEqual(backup_pick.rejection_reasons(rows["U45"]), [])
-        self.assertTrue(any("CUOTA_FUERA" in r for r in backup_pick.rejection_reasons(rows["O25"])))
+        # Sin franja de cuota desde el 2026-12-13.
+        self.assertFalse(any("CUOTA_FUERA" in r for r in backup_pick.rejection_reasons(rows["O25"])))
         self.assertTrue(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(rows["HTX"])))
         self.assertTrue(any("PROP" in r for r in backup_pick.rejection_reasons(rows["FOUL"])))
         self.assertTrue(any("CONTEXTO_EN_CONTRA" in r
@@ -99,6 +101,70 @@ class BackupRulesTest(TestCase):
                     {"selection_id": "U45", "reason": "x", "context_factors": [{"factor": "f", "pp": 9, "evidence": "e"}]}):
             self.assertEqual(validate_cierre_llm_markdown(_md(_block(bad)), allocations=[])["status"],
                              "INVALIDO_FORMATO", bad)
+
+
+class StrengthMotorTest(TestCase):
+    """Auditoría del lote 2026-12-14: en familias de fuerza relativa el motor comprime al favorito
+    (Dinamo motor 47 % frente a 72 % del mercado) y su p no cuenta si se aleja más de 5 pp del precio."""
+
+    def _row(self, sid, fam, odd, anchor, p_motor, fair=None, source="MERCADO_SIN_MARGEN"):
+        row = _fila(sid, fam, odd, anchor, p_motor=p_motor, p_mercado_sin_margen=fair)
+        row["ancla"]["fuente"] = source
+        return row
+
+    def test_favourite_not_rejected_by_compressed_motor(self):
+        dinamo = self._row("DIN", "1X2", 1.24, 0.7152, 0.4738, fair=0.7152)
+        self.assertEqual(backup_pick.rejection_reasons(dinamo), [])
+        p, warning = backup_pick.motor_signal(dinamo)
+        self.assertIsNone(p)
+        self.assertTrue(warning.startswith("P_MOTOR_NO_FIABLE_FUERZA_RELATIVA"))
+        # Hándicap 1-2 del favorito (derivada de resultado): tampoco lo rechaza el motor.
+        ah = self._row("AH", "HANDICAP_1_2", 1.73, 0.5181, 0.2609, fair=0.5181)
+        self.assertEqual(backup_pick.rejection_reasons(ah), [])
+
+    def test_motor_within_gap_still_counts_in_strength_families(self):
+        row = self._row("DC", "DOUBLE_CHANCE", 1.40, 0.68, 0.71, fair=0.68)
+        self.assertEqual(backup_pick.motor_signal(row), (0.71, None))
+        # Por equipo, contra el precio sin margen y no contra el ancla con datos.
+        team = self._row("GT", "GOALS_TEAM", 1.66, 0.5923, 0.62, fair=0.58, source="MERCADO_SIN_MARGEN+DATOS")
+        self.assertEqual(backup_pick.motor_signal(team), (0.62, None))
+        team_far = self._row("GT2", "GOALS_TEAM", 1.66, 0.5923, 0.7331, fair=0.55, source="MERCADO_SIN_MARGEN+DATOS")
+        self.assertIsNone(backup_pick.motor_signal(team_far)[0])
+
+    def test_totals_and_cross_league_warning_unchanged(self):
+        total = self._row("U35", "GOALS_FT", 1.58, 0.60, 0.45, fair=0.58)
+        self.assertEqual(backup_pick.motor_signal(total), (0.45, None))
+        self.assertTrue(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(total)))
+        cross = {**self._row("X", "GOALS_FT", 1.58, 0.60, 0.45), "aviso_motor": "P_MOTOR_NO_FIABLE_INTERLIGA_SIN_ELO"}
+        self.assertEqual(backup_pick.motor_signal(cross), (None, "P_MOTOR_NO_FIABLE_INTERLIGA_SIN_ELO"))
+
+    def test_team_split_anchor_has_no_data_push(self):
+        from bet_engine.context.engine_numbers import anchor_for
+        # Por equipo: ancla = precio sin margen aunque haya muestra (antes 59 % con +DATOS en Dinamo U2,5).
+        self.assertEqual(anchor_for(0.7331, 0.55, None, sample_n=20, family="GOALS_TEAM"), (0.55, "MERCADO_SIN_MARGEN"))
+        self.assertEqual(anchor_for(0.80, 0.55, None, sample_n=20, family="CORNERS_HANDICAP_3W")[1], "MERCADO_SIN_MARGEN")
+        # Totales conservan el empuje.
+        p, source = anchor_for(0.65, 0.55, None, sample_n=20, family="GOALS_FT")
+        self.assertTrue(source.endswith("+DATOS") and p > 0.55)
+
+    def test_board_no_longer_ranks_underdog_handicap_first(self):
+        rows = [
+            self._row("LOK3", "EUROPEAN_HANDICAP_1X2", 1.28, 0.6267, 0.884, fair=0.6267),  # débil +3, motor +26 pp
+            self._row("DINU25", "GOALS_TEAM", 1.66, 0.5923, 0.7331, fair=0.55, source="MERCADO_SIN_MARGEN+DATOS"),
+            self._row("DIN", "1X2", 1.24, 0.7152, 0.4738, fair=0.7152),
+            self._row("U45", "GOALS_FT", 1.21, 0.7578, 0.7903, fair=0.74),  # total, motor +3 pp: cuenta
+            self._row("O15", "GOALS_FT", 1.10, 0.82, 0.80, fair=0.82),  # total, motor -2 pp
+        ]
+        board = backup_pick.board(rows)
+        order = [b["selection_id"] for b in board]
+        self.assertEqual(order[0], "U45")
+        # Silenciadas = neutras (0 pp): detrás del total con motor a favor, delante del que va en contra;
+        # entre ellas, por ancla.
+        self.assertEqual(order[1:4], ["DIN", "LOK3", "DINU25"])
+        self.assertEqual(order[4], "O15")
+        by_id = {b["selection_id"]: b for b in board}
+        self.assertIsNone(by_id["LOK3"]["p_motor"])
+        self.assertIn("comprime al favorito", "\n".join(backup_pick.board_lines(board)))
 
 
 class BackupCheckCommandTest(TestCase):
@@ -152,7 +218,7 @@ class BackupCheckCommandTest(TestCase):
         self.assertEqual(kinds, ["AJUSTE_LLM", "RESPALDO"])
 
     def test_rules_reject_out_of_band_prop_and_contradicted(self):
-        for sid, token in (("O25", "CUOTA_FUERA"), ("FOUL", "PROP"), ("HTX", "CONTRA_MOTOR")):
+        for sid, token in (("FOUL", "PROP"), ("HTX", "CONTRA_MOTOR")):
             rc, out = self._run(_block({"selection_id": sid, "reason": "x"}))
             self.assertEqual(rc, 1, (sid, out))
             self.assertIn(token, out)

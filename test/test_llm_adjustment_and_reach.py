@@ -212,11 +212,17 @@ class PreselectionNumbersTest(TestCase):
         self.assertNotIn("numeros_preseleccion", evidence["fixtures"][0]["priced_and_linked_options"][0])
         text = "\n".join(prematch_hour_batch._preselection_reach_lines([row]))
         self.assertIn("2 opciones a tiro", text)
-        self.assertIn("2 en la franja 1.40–2.30", text)
+        self.assertIn("2 entre 1.40 y 2.30", text)
         # Hueco relativo: BTTS (5,0 / 58 %) y U25 (2,6 / 43 %) a tiro antes que la cuota baja fuera de alcance.
         self.assertLess(text.index("`U25`"), text.index("`O05`"))
         self.assertLess(text.index("`BTTS`"), text.index("`O05`"))
-        self.assertIn("fuera de franja · pide más de +6.5 pp", text)
+        self.assertIn("pide más de +6.5 pp", text)
+
+    def test_impossible_odds_have_no_pick_llm(self):
+        # EV >= +3 % con cuota 1,008 pide p >= 102 %: no es "la más cercana", es imposible.
+        self.assertIsNone(engine_numbers._pp_gap(0.952, 1.008))
+        self.assertIsNone(engine_numbers._pp_needed(0.952, 1.008))
+        self.assertIsNotNone(engine_numbers._pp_gap(0.80, 1.20))
 
     def test_out_of_reach_prefinalist_is_warned_not_blocked(self):
         row = {"fixture_id": 1, "home": "A", "away": "B", "status": "REVISABLE",

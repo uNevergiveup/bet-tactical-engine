@@ -13,6 +13,9 @@ Uso:
   .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
   .venv/bin/python tools/ledger_cli.py runs [--limit 20]
   .venv/bin/python tools/ledger_cli.py pivots-report [--format table|json]
+  .venv/bin/python tools/ledger_cli.py analysts-report [--casa todas|yosports|bwin] [--format table|json]
+  .venv/bin/python tools/ledger_cli.py set-analyst --file RUTA --analista gemini_carbon|deepseek_api|claude_code
+  .venv/bin/python tools/ledger_cli.py analyst-backfill
   .venv/bin/python tools/ledger_cli.py odds-bands [--since YYYY-MM-DD] [--family F] [--min-p-model 0.70] [--split-model] [--odd-field odd_last|odd_open] [--format table|json]
 """
 
@@ -247,6 +250,43 @@ def _review_checkpoint_lines(db: Path, backup: dict[str, Any]) -> list[str]:
     return lines + [""]
 
 
+def _apct(value: Any) -> str:
+    return "—" if value is None else f"{100 * value:.0f}%"
+
+
+def _analysts_lines(report: dict[str, Any]) -> list[str]:
+    from bet_engine.analytics import analyst_mark
+
+    lines = [f"Analistas · casa {report['casa']}", "", "Preselección (prefinalistas; motor = referencia)"]
+    for key, s in report["preseleccion"].items():
+        lines.append(f"  {analyst_mark.label(key):<14} lotes {s['lotes']:>3} · candidatos {s['n']:>4} · liquidados "
+                     f"{s['liquidados']:>4} · acierto {_apct(s['acierto'])} (exige {_apct(s['exigido'])}) · "
+                     f"ROI {_apct(s['roi_plano'])} · con stake {s['con_stake_motor']}")
+    lines += ["", "Cierres"]
+    for key, s in report["cierre"].items():
+        detail = ", ".join(f"{d} {n}" for d, n in sorted(s["por_decision"].items()))
+        lines.append(f"  {analyst_mark.label(key):<14} {s['cierres']:>4} cierres · inválidos {s['invalidos']} · {detail}")
+    lines += ["", "Picks del cierre"]
+    for key, section in report["picks"].items():
+        lines.append(f"  {analyst_mark.label(key)}")
+        for kind, s in section.items():
+            if kind == "contexto":
+                if s["ajustes_liquidados"]:
+                    lines.append(f"    contexto       {s['ajustes_liquidados']} ajustes · Brier ancla {s['brier_ancla']} "
+                                 f"→ ajustado {s['brier_ajustado']}")
+                continue
+            lines.append(f"    {kind:<15}{s['liquidados']:>4}/{s['n']:<4} acierto {_apct(s['acierto'])} "
+                         f"(exige {_apct(s['exigido'])}) · ROI {_apct(s['roi_plano'])} · {s['saldo_u']:+.2f} u · "
+                         f"CLV {_apct(s['clv_medio'])}" + ("" if s["muestra_suficiente"] else " · muestra corta"))
+    lines += ["", "Lagunas (sin analista)"]
+    for table, g in report["lagunas"].items():
+        lines.append(f"  {table:<22} {g['filas']} filas en {g['archivos']} archivos")
+        lines += [f"    {path}" for path in g["ejemplos"][:5]]
+    lines += ["  Ciérralas con: tools/ledger_cli.py set-analyst --file RUTA --analista gemini_carbon|deepseek_api|claude_code",
+              "", f"Líder del respaldo: {report['lider_respaldo']}"]
+    return lines
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ledger SQLite del proyecto (Capa 1 completa)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -342,6 +382,28 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--result", choices=("ganada", "perdida", "nula"), required=True)
     sv.add_argument("--nota", default=None, help="Fuente del resultado (p. ej. acta, Opta, crónica)")
     sv.add_argument("--db", type=Path, default=None)
+
+    ar = sub.add_parser("analysts-report",
+                        help="Quién analiza mejor (Gemini Carbon, DeepSeek API, Claude Code): preselección, cierres, "
+                             "picks por tipo y lagunas sin marca")
+    ar.add_argument("--casa", choices=("todas", "yosports", "bwin"), default="todas")
+    ar.add_argument("--format", choices=("table", "json"), default="table")
+    ar.add_argument("--db", type=Path, default=None)
+
+    sa = sub.add_parser("set-analyst",
+                        help="Graba el analista en una respuesta (prefinalistas.json o resultado_cierre_llm.md) y en "
+                             "sus filas del ledger: cierra una laguna o corrige una marca")
+    sa.add_argument("--file", type=Path, required=True)
+    sa.add_argument("--analista", required=True, help="gemini_carbon | deepseek_api | claude_code")
+    sa.add_argument("--db", type=Path, default=None)
+
+    ab = sub.add_parser("analyst-backfill",
+                        help="Copia al ledger la marca de analista que ya llevan los archivos de filas sin analista")
+    ab.add_argument("--db", type=Path, default=None)
+
+    pr = sub.add_parser("picks-ranking-report",
+                        help="¿El ranking de picks (puntuación de fiabilidad) separa aciertos? Acierto y ROI por nivel y top por partido")
+    pr.add_argument("--db", type=Path, default=None)
 
     ob = sub.add_parser("odds-bands",
                         help="Acierto real vs 1/cuota y ROI plano por tramo de cuota (¿compensa lo muy probable?)")
@@ -447,6 +509,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Liquidado a mano id={row['id']}: {row.get('market_header_literal')} → {row.get('selection_literal')} "
               f"@ {row.get('odd_at_pivot')} = {args.result} ({row['profit_units']:+g} u, CLV {row.get('clv_pct')})")
         return 0
+    if args.command in ("analysts-report", "set-analyst", "analyst-backfill"):
+        from bet_engine.ledger import analyst_report
+
+        db_path = args.db or store.default_db_path(_ROOT)
+        if args.command == "set-analyst":
+            print(json.dumps(analyst_report.set_analyst(db_path, args.file, args.analista), ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "analyst-backfill":
+            print(json.dumps(analyst_report.backfill(db_path), ensure_ascii=False, indent=2))
+            return 0
+        report = analyst_report.analysts_report(db_path, casa=None if args.casa == "todas" else args.casa)
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print("\n".join(_analysts_lines(report)))
+        return 0
+    if args.command == "picks-ranking-report":
+        from bet_engine.ledger import pick_ranking
+
+        print(json.dumps(pick_ranking.backtest(args.db or store.default_db_path(_ROOT)), ensure_ascii=False, indent=2))
+        return 0
     if args.command == "pivots-report":
         casa = None if args.casa == "todas" else args.casa
         reports = {kind: llm_pivots.pivots_report(db, kind=kind, casa=casa)
@@ -479,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Brier ancla: {adj['brier_anchor']} · Brier ancla ajustada: {adj['brier_adjusted']}")
             print(f"Estado: {adj['gate']}\n")
             bk = backup
-            print("== Picks de respaldo (lo más probable tras el análisis, franja 1,30–1,80, unidad mínima con freno) ==")
+            print("== Picks de respaldo (lo más probable tras el análisis, unidad mínima con freno) ==")
             print(f"Registrados: {bk['registered']} · liquidados: {bk['settled']} · nulos: {bk['void']} · "
                   f"pendientes: {bk['pending']}")
             print(f"Acierto: {bk['hit_rate']} · exige la cuota: {bk['implied_by_odds']} · ancla media: "

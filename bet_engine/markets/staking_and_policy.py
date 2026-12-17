@@ -63,6 +63,9 @@ _CROSS_LEAGUE_KEYWORDS = (
     "caf champions",
     "super cup",
     "recopa",
+    # Final a partido único entre campeones continentales (2026-12-16: PSG–Mamelodi no se reconocía como
+    # cruce entre ligas y sus familias de resultado quedaban fuera del alcance sin aviso del motor).
+    "intercontinental",
 )
 
 # Priors Empirical Bayes por 90 minutos según familia de prop y posición API-Football (F/M/D/G)
@@ -141,6 +144,23 @@ def extract_min_acceptable_odd(candidate_item: dict[str, Any] | None) -> float |
     return None
 
 
+def _power_devig(inv: list[float]) -> list[float]:
+    """Devig potencial: p_i = inv_i ** k con k >= 1 tal que sum(p_i) = 1 (bisección).
+    Reparte el margen en proporción a la cuota: la pata larga cede más que la corta."""
+    lo, hi = 1.0, 2.0
+    while sum(x ** hi for x in inv) > 1.0 and hi < 64.0:
+        hi *= 2.0
+    for _ in range(80):
+        k = (lo + hi) / 2.0
+        if sum(x ** k for x in inv) > 1.0:
+            lo = k
+        else:
+            hi = k
+    fair = [x ** hi for x in inv]
+    total = sum(fair)
+    return [x / total for x in fair]
+
+
 def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dict[str, Any]]:
     """Calcula margen real (overround) y probabilidad implícita sin margen (devig proporcional)
     para todos los mercados completos de 2 y 3 vías presentes en `odds_map`.
@@ -154,7 +174,7 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     }
     out: dict[str, dict[str, Any]] = {}
 
-    def _register_group(keys: tuple[str, ...], probability_mass: float = 1.0) -> None:
+    def _register_group(keys: tuple[str, ...], probability_mass: float = 1.0, method: str = "proportional") -> None:
         if not all(k in clean for k in keys):
             return
         inv = [1.0 / clean[k] for k in keys]
@@ -164,13 +184,19 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
         effective_total = total_inv / probability_mass
         overround = round(effective_total - 1.0, 4)
         n_way = len(keys)
+        if method == "power" and probability_mass == 1.0 and total_inv > 1.0:
+            fair = _power_devig(inv)
+        else:
+            method = "proportional"
+            fair = [p / effective_total for p in inv]
         for idx, k in enumerate(keys):
             opp = clean[keys[1 - idx]] if n_way == 2 else None
             out[k] = {
-                "p_market_fair": round(inv[idx] / effective_total, 4),
+                "p_market_fair": round(fair[idx], 4),
                 "overround": overround,
                 "opposite_odd": round(opp, 3) if opp is not None else None,
                 "market_way": n_way,
+                "devig_method": method,
             }
 
     # Mercados fijos 3 vías y 2 vías
@@ -182,9 +208,14 @@ def compute_market_devig_map(odds_map: dict[str, float] | None) -> dict[str, dic
     _register_group(("h1_dnb_home", "h1_dnb_away"))
     _register_group(("ot_most_h", "ot_most_d", "ot_most_a"))  # "Equipo con más tiros a puerta" (Yo Sports)
     # Hándicap europeo FT y 1.ª parte: partición de 3 vías por línea (2026-12-08, empate incluido).
+    # Devig potencial (2026-12-14): YoSports/Bwin cargan un 20–26 % de margen en estas líneas, casi
+    # todo en el empate y la pata larga. El reparto proporcional castigaba el lado corto (Lokomotiva +3
+    # @ 1,28 salía al 62,7 %; «Dinamo −1» al 47,8 % frente al 51,8 % del mismo suceso en el hándicap
+    # 1-2 −1,5). Con p_i = (1/o_i)^k las dos líneas cuadran (52 %).
     for eh_pref in ("", "h1_"):
         for eh_tag in ("m1", "m2", "m3", "p1", "p2", "p3"):
-            _register_group(tuple(f"{eh_pref}eh_{eh_tag}_{side}" for side in ("home", "draw", "away")))
+            _register_group(tuple(f"{eh_pref}eh_{eh_tag}_{side}" for side in ("home", "draw", "away")),
+                            method="power")
     # P8 fase 1: mercados derivados de goles cuyas selecciones forman una partición exacta
     # (comprobada enumerando marcadores): margen del propio mercado.
     from .goal_derived import partition_groups
@@ -354,7 +385,7 @@ def evaluate_player_pair_quant(pair_evidence: dict[str, Any], *, odd: float | No
     }
 
 
-def evaluate_player_prop_quant(
+def _evaluate_player_prop_quant_core(
     player_evidence: dict[str, Any] | None,
     *,
     odd: float | None,
@@ -594,6 +625,26 @@ def evaluate_player_prop_quant(
         "blocking_reasons": blocks,
     }
 
+
+
+
+def evaluate_player_prop_quant(player_evidence: dict[str, Any] | None, **kwargs: Any) -> dict[str, Any]:
+    """Política de props de jugador + perfil de minutos (`player_minutes`, 2026-12-13): el resultado
+    añade `minutes_profile` para que el motor y el cierre sepan si el jugador completa los partidos."""
+    from bet_engine.context.player_minutes import minutes_profile
+    from bet_engine.context.player_role_zone import role_check
+
+    # Rol de hoy (XI confirmado): el refresh pasa el `grid` y la formación del jugador (2026-12-13).
+    today_grid = kwargs.pop("role_today_grid", None)
+    today_formation = kwargs.pop("role_today_formation", None)
+    result = _evaluate_player_prop_quant_core(player_evidence, **kwargs)
+    if isinstance(player_evidence, dict) and player_evidence.get("sample") is not None:
+        result["minutes_profile"] = minutes_profile(player_evidence.get("sample"))
+        result["role_check"] = role_check(
+            player_evidence.get("sample"), family=kwargs.get("market_family"),
+            threshold=player_evidence.get("threshold_at_least"), today_grid=today_grid,
+            today_formation=today_formation)
+    return result
 
 def evaluate_collective_quant_policy(
     *,

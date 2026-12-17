@@ -9,13 +9,15 @@ Revisión del ledger del 4 al 11 de diciembre (34 partidos, 154 picks liquidados
   córners que dependían de que Lustenau dominara), así que no daban cobertura, solo la multiplicaban.
 
 Reglas que valida `check-cierre-decision --cierre-json` (rechazo con INVALIDO_FORMATO):
-1. Pivote en papel y pick secundario: nada de «Menos de» en goles (`PAPEL_UNDER_GOLES`).
-2. Pivote en papel y pick secundario: cuota <= `MAX_PAPER_ODD` (`PAPEL_CUOTA_ALTA`). Los pivotes del
-   carril de valor frente a Pinnacle (`reason` que empieza por `VALOR_PINNACLE`) quedan fuera: miden precio.
-3. Pick secundario de jugador: solo goleador (`SECUNDARIO_PROP_NO_GOLEADOR`).
-4. Un pick por guion entre respaldo, pivotes y secundario (`PAPEL_MISMO_GUION`): goles, resultado,
+1. Pick secundario de jugador: solo goleador (`SECUNDARIO_PROP_NO_GOLEADOR`).
+2. Un pick por guion entre respaldo, pivotes y secundario (`PAPEL_MISMO_GUION`): goles, resultado,
    córners, tarjetas... Se queda el respaldo y se quita el resto del mismo guion.
-El respaldo sigue con sus reglas (`backup_pick.py`); un «Menos de» de goles ahí solo da aviso.
+
+Quitadas el 2026-12-13 por decisión del usuario: el bloqueo de «Menos de» de goles (`PAPEL_UNDER_GOLES`)
+y el tope de cuota 2,30 (`PAPEL_CUOTA_ALTA`). Ninguna cuota ni mercado es inviable de antemano: lo decide
+la lectura del partido (Napoli–Milan: una tesis de 1.ª parte cerrada no cabía en «Menos de 0,5 @ ~3,0», que
+las dos reglas bloqueaban, y acabó en «Más de 0,5 @ 1,30»). El historial de cada familia (incluido
+`GOALS_UNDER` y las cuotas altas) sigue en el semáforo como información, no como prohibición.
 
 Semáforo: `family_track_record` lee el ledger y `light` marca cada familia con su historial en
 respaldo, pivotes y secundario (el AJUSTE_LLM no es un pick y no cuenta).
@@ -27,7 +29,6 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterable
 
-MAX_PAPER_ODD = 2.30
 SECONDARY_PROP_FAMILIES = frozenset({"PLAYER_SCORER", "PLAYER_SCORER_H1", "PLAYER_EITHER_SCORES"})
 PINNACLE_REASON_PREFIX = "VALOR_PINNACLE"
 # Semáforo: sin esta muestra la familia queda en amarillo.
@@ -84,15 +85,10 @@ def is_pinnacle_value(pick: dict[str, Any]) -> bool:
 
 def rejection_reasons(kind: str, pick: dict[str, Any]) -> list[str]:
     """Motivos por los que un pivote o pick secundario ya resuelto contra el catálogo no se acepta."""
-    if kind not in ("PIVOT", "PICK_SECUNDARIO") or (kind == "PIVOT" and is_pinnacle_value(pick)):
+    if kind != "PICK_SECUNDARIO":
         return []
     sid = pick.get("selection_id")
     reasons = []
-    if is_goals_under(pick):
-        reasons.append(f"PAPEL_UNDER_GOLES({sid}: {pick.get('selection_literal')})")
-    odd = _num(pick.get("odd_at_pivot"))
-    if odd is not None and odd > MAX_PAPER_ODD:
-        reasons.append(f"PAPEL_CUOTA_ALTA({sid}: {odd}>{MAX_PAPER_ODD:.2f})")
     fam = str(pick.get("market_family") or "").upper()
     if kind == "PICK_SECUNDARIO" and fam.startswith("PLAYER") and fam not in SECONDARY_PROP_FAMILIES:
         reasons.append(f"SECUNDARIO_PROP_NO_GOLEADOR({sid}: {fam})")
@@ -190,8 +186,8 @@ def instruction_lines(record: dict[str, dict[str, Any]]) -> list[str]:
     lines = ["", "### Menos picks y semáforo por familia (decisión del usuario, 2026-12-11)", "",
              "El usuario juega **solo el pick de respaldo**; pivotes y secundario son papel. Para que no tenga que "
              "elegir al azar entre muchos picks, `check-cierre-decision` rechaza:",
-             "- en `paper_pivots` y `pick_secundario`, cualquier «Menos de» de goles y cuotas "
-             f"por encima de {MAX_PAPER_ODD:.2f}; los pivotes `VALOR_PINNACLE` quedan fuera;",
+             "- (sin restricción de cuota ni de mercado, 2026-12-13: una cuota de 3,00 o un «Menos de» son válidos si "
+             "la lectura del partido los sostiene; el semáforo de abajo es información, no una prohibición);",
              "- en `pick_secundario`, props de jugador que no sean goleador (faltas, entradas, tarjetas, asistencias);",
              "- **más de un pick por guion** entre respaldo, pivotes y secundario (goles, resultado, córners, "
              "tarjetas...): si tu respaldo es de córners, no pongas otro pivote de córners. Elige el mejor de cada guion.",

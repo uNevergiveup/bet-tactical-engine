@@ -487,8 +487,9 @@ class TestDiscoveryCoverageRankingFixes(unittest.TestCase):
             with patch("playwright.sync_api.sync_playwright", return_value=FakePlaywright()), \
                  patch("bwin_discovery.summarize", return_value=rev_order):
                 r = bml.verify_manual_bwin_links_online(eval_dir, [5001])
-            self.assertEqual(len(r["failed"]), 1)
-            self.assertTrue(any("TEAM_ORDER_REVERSED_CONFLICT" in x for x in r["failed"][0]["conflict_reasons"]))
+            # Localía invertida con ambos equipos coincidentes: ya no es conflicto, queda avisada.
+            self.assertEqual(len(r["failed"]), 0)
+            self.assertIn("BWIN_HOME_AWAY_INVERTED_VS_API", json.dumps(r, default=str))
 
     def test_07_discovery_for_auto_vs_manual_reconciliation(self) -> None:
         with tempfile.TemporaryDirectory() as td:

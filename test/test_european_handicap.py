@@ -66,6 +66,22 @@ class EuropeanHandicapTests(unittest.TestCase):
         self.assertLess(out["eh_m1_home"].p_model, out["eh_p2_home"].p_model)
         self.assertEqual(out["eh_m1_draw"].settlement_rule, "THREE_WAY_EUROPEAN_HANDICAP")
 
+    def test_power_devig_matches_handicap_1_2(self) -> None:
+        # Lokomotiva–Dinamo (YoSports, 2026-12-14): margen del 25 % en el hándicap europeo. El reparto
+        # proporcional daba «Dinamo −1» 47,8 % frente al 51,8 % del mismo suceso en el hándicap 1-2 (−1,5).
+        dv = compute_market_devig_map({"eh_p1_home": 2.9, "eh_p1_draw": 3.2, "eh_p1_away": 1.66,
+                                       "eh_p3_home": 1.28, "eh_p3_draw": 4.2, "eh_p3_away": 4.4})
+        self.assertAlmostEqual(dv["eh_p1_away"]["p_market_fair"], 0.521, delta=0.002)
+        self.assertAlmostEqual(dv["eh_p3_home"]["p_market_fair"], 0.718, delta=0.002)
+        for tag in ("p1", "p3"):
+            legs = [dv[f"eh_{tag}_{s}"] for s in ("home", "draw", "away")]
+            self.assertAlmostEqual(sum(x["p_market_fair"] for x in legs), 1.0, places=3)
+            self.assertEqual({x["devig_method"] for x in legs}, {"power"})
+        # El lado corto nunca pasa de su probabilidad con margen; el resto de mercados sigue proporcional.
+        self.assertLess(dv["eh_p3_home"]["p_market_fair"], 1 / 1.28)
+        one_x_two = compute_market_devig_map({"home_win": 1.24, "draw": 5.1, "away_win": 8.0})
+        self.assertEqual(one_x_two["home_win"]["devig_method"], "proportional")
+
     def test_settlement_ft(self) -> None:
         # Local -1: 2-0 gana local, 1-0 empate de hándicap, 1-1 gana visitante +1.
         self.assertTrue(settle_goal_grid_selection("EUROPEAN_HANDICAP_1X2", "eh_m1_home", hg=2, ag=0))
