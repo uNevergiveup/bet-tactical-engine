@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 from statistics import mean,pstdev
-from collections import defaultdict
+from collections import Counter, defaultdict
 from types import SimpleNamespace
 import prematch_prospective_trial as t
 from prematch_pattern_engine import source_sides
@@ -215,6 +215,31 @@ def filtered_observations(rows,fixture,side,cutoff):
     return output[:30],rejected
 
 
+ONE_SIDED_MIN_N=6
+ONE_SIDED_THIN_N=4  # por debajo, el lado escaso no se cruza (sería SMALL_SAMPLE para toda la señal)
+NEUTRAL_AGREEMENT=0.5
+
+
+def _present_series(sig):
+    """Series de la señal que cuentan: las dos, o solo la que tiene datos si la señal es de un lado."""
+    own,conceded=sig.get('own') or {},sig.get('opponent_conceded') or {}
+    if sig.get('one_sided')=='OWN_ONLY':
+        return [own]
+    if sig.get('one_sided')=='RIVAL_CONCEDED_ONLY':
+        return [conceded]
+    return [own,conceded]
+
+
+def _cross_tier_supplement(observations,side,opposite):
+    """True si los dos equipos llegan con complemento de liga doméstica de ligas distintas (copa
+    entre categorías): su producción y concesión no se comparan entre sí."""
+    def league(rows):
+        ids=Counter(r.get('league_id') for r in rows or [] if r.get('supplement_source')=='DOMESTIC_LEAGUE_SUPPLEMENT')
+        return ids.most_common(1)[0][0] if ids else None
+    a,b=league(observations.get(side)),league(observations.get(opposite))
+    return a is not None and b is not None and a!=b
+
+
 def build_signal(fixture,side,metric,observations,profiles):
     opposite='away' if side=='home' else 'home';venue='HOME' if side=='home' else 'AWAY'
     own=summarize_series(observations[side],metric,'own',venue)
@@ -222,23 +247,38 @@ def build_signal(fixture,side,metric,observations,profiles):
     source='FIXTURE_OBSERVATIONS'
     if not own['n'] and not conceded['n']:
         own=aggregate_series(fixture,side,metric,'own');conceded=aggregate_series(fixture,opposite,metric,'conceded');source='AGGREGATED_PRESELECTION'
-    n=min(own['n'],conceded['n'])
-    n_eff=min(float(own.get('weighted_effective_n') or own['n']),float(conceded.get('weighted_effective_n') or conceded['n']))
+    # Copa entre categorías (2026-12-15, Zaragoza–Barcelona): si un lado no tiene la estadística
+    # (liga sin cobertura en API-Football) la señal se construye con el lado que sí la tiene, en
+    # vez de quedarse en n = min(20, 0) = 0. Va marcada `one_sided` y nunca pasa de LIMITED.
+    one_sided=None
+    if min(own['n'],conceded['n'])<ONE_SIDED_THIN_N and max(own['n'],conceded['n'])>=ONE_SIDED_MIN_N:
+        one_sided='OWN_ONLY' if own['n']>conceded['n'] else 'RIVAL_CONCEDED_ONLY'
+    present=[own if one_sided=='OWN_ONLY' else conceded] if one_sided else [own,conceded]
+    cross_tier=_cross_tier_supplement(observations,side,opposite)
+    n=min(s['n'] for s in present)
+    n_eff=min(float(s.get('weighted_effective_n') or s['n']) for s in present)
     # Cobertura efectiva y solicitada se auditan como puerta de elegibilidad y diagnóstico,
     # nunca como bonificación para inflar muestras pequeñas (ej. 4/4 = 100%).
-    coverage=mean([(s['historical_effective_coverage_pct'] or 0)/100 for s in (own,conceded)])
-    min_effective_cov=min(((s['historical_effective_coverage_pct'] or 0)/100 for s in (own,conceded)), default=0.0)
-    min_requested_cov=min(((s['requested_data_coverage_pct'] or 0)/100 for s in (own,conceded)), default=0.0)
-    cvs=[s['cv'] for s in (own,conceded) if finite(s.get('cv'))]
-    cv=max(cvs) if len(cvs)==2 else None
-    agreement=1-abs(own['mean']-conceded['mean'])/max(own['mean'],conceded['mean'],1) if n else 0
+    coverage=mean([(s['historical_effective_coverage_pct'] or 0)/100 for s in present])
+    min_effective_cov=min(((s['historical_effective_coverage_pct'] or 0)/100 for s in present), default=0.0)
+    min_requested_cov=min(((s['requested_data_coverage_pct'] or 0)/100 for s in present), default=0.0)
+    cvs=[s['cv'] for s in present if finite(s.get('cv'))]
+    cv=max(cvs) if len(cvs)==len(present) else None
+    if one_sided:
+        agreement=NEUTRAL_AGREEMENT if n else 0
+    else:
+        agreement=1-abs(own['mean']-conceded['mean'])/max(own['mean'],conceded['mean'],1) if n else 0
+        if cross_tier and n:
+            # Ligas distintas (lo que encaja el Zaragoza en Primera RFEF no dice lo que le hará el
+            # Barça): el desacuerdo no penaliza ni es contradicción; el acuerdo real sí cuenta.
+            agreement=max(agreement,NEUTRAL_AGREEMENT)
     contradictions=[]
-    if n and agreement<.6:contradictions.append('OWN_PRODUCTION_VS_RIVAL_CONCESSION_DISAGREE')
+    if n and agreement<.6 and not (one_sided or cross_tier):contradictions.append('OWN_PRODUCTION_VS_RIVAL_CONCESSION_DISAGREE')
     a,b=own['trend_relative'],conceded['trend_relative']
-    if a is not None and b is not None and a*b<0 and min(abs(a),abs(b))>.25:
+    if not one_sided and a is not None and b is not None and a*b<0 and min(abs(a),abs(b))>.25:
         contradictions.append('OPPOSITE_RECENT_TRENDS')
-    venue_n=min(own['venue']['n'],conceded['venue']['n'])
-    for s in (own,conceded):
+    venue_n=min(s['venue']['n'] for s in present)
+    for s in present:
         min_v_n=s['venue'].get('same_competition_n',s['venue']['n']) if s.get('has_domestic_supplement') else s['venue']['n']
         if min_v_n>=3 and s['mean'] is not None and abs(s['venue']['mean']-s['mean'])/max(s['mean'],1)>.4:
             contradictions.append('VENUE_VS_GLOBAL_DISAGREE');break
@@ -251,7 +291,7 @@ def build_signal(fixture,side,metric,observations,profiles):
                and p['entity_type']!='player']
     sensitivity=[]
     window_resilience=[]
-    for s in (own,conceded):
+    for s in present:
         v=s['leave_one_out_mean_range']
         loo_s=1/(1+(v[1]-v[0])/max(s['mean'],1)) if v else 0
         rec_mean=(s.get('recent') or {}).get('mean')
@@ -270,7 +310,7 @@ def build_signal(fixture,side,metric,observations,profiles):
            'stability':round(raw_stability,4),'agreement':round(agreement,4),
            'sensitivity':round(min(sensitivity),4),'venue':min(venue_n/5,1),'profile':1 if confirmed else 0}
     score=max(0,100*sum(WEIGHTS[k]*parts[k] for k in WEIGHTS)-min(20,10*len(contradictions)))
-    min_mean=min([s['mean'] for s in (own,conceded) if s.get('mean') is not None], default=1.0)
+    min_mean=min([s['mean'] for s in present if s.get('mean') is not None], default=1.0)
     # Conteos raros (goles/tarjetas) tienen CV natural Poisson 1/sqrt(mu); no marcar <1.56 como inestable por un umbral plano 0.8
     cv_limit=min(1.65,max(0.85,1.35/math.sqrt(max(0.25,min_mean)))) if metric in ('goals','yellow') else 0.90
     if n==0:status='INSUFFICIENT_DATA'
@@ -294,7 +334,11 @@ def build_signal(fixture,side,metric,observations,profiles):
     caveats=list(LIMITATIONS)
     if any(s.get('has_domestic_supplement') for s in (own,conceded)):
         caveats.append('DOMESTIC_LEAGUE_SUPPLEMENT_WEIGHTED_BY_METRIC_TRANSFERABILITY')
-    if any(s['historical_matches_not_detailed'] for s in (own,conceded)):
+    if one_sided:
+        caveats.append('ONE_SIDED_SAMPLE_OTHER_TEAM_WITHOUT_DATA:'+one_sided)
+    if cross_tier:
+        caveats.append('CROSS_TIER_OWN_VS_CONCEDED_NOT_COMPARABLE')
+    if any(s['historical_matches_not_detailed'] for s in present):
         caveats.append('HISTORICAL_COVERAGE_PARTIAL_DETAILED_SUBSET_NOT_TREATED_AS_FULL_HISTORY')
     if source=='AGGREGATED_PRESELECTION':caveats.append('TREND_AND_LOCALITY_UNAVAILABLE')
     if n<10:caveats.append('SAMPLE_BELOW_TEN_NOT_AUTOMATIC_REJECTION')
@@ -317,8 +361,13 @@ def build_signal(fixture,side,metric,observations,profiles):
          'team_side':side,'team_id':fixture.get(side+'_id'),'status':status,'priority_score':round(score,2),
          'components':parts,'uncertainty':uncertainty,'own':own,'opponent_conceded':conceded,'source_mode':source,
          'contradictions':contradictions,'profile_claim_ids':[p['claim_id'] for p in relevant],
-         'confidence_level':'MODERATE_DESCRIPTIVE' if status=='SUPPORTED_DESCRIPTIVE_SIGNAL' and n>=10 and source=='FIXTURE_OBSERVATIONS' else 'LIMITED_DESCRIPTIVE',
-         'hypothesis':f'Investigar la distribución de {metric} de {fixture[side]} confrontando producción propia y concesión rival; mecanismo táctico no confirmado.',
+         'one_sided':one_sided,'cross_tier':cross_tier,
+         'confidence_level':'MODERATE_DESCRIPTIVE' if status=='SUPPORTED_DESCRIPTIVE_SIGNAL' and n>=10 and source=='FIXTURE_OBSERVATIONS' and not one_sided else 'LIMITED_DESCRIPTIVE',
+         'hypothesis':(f'Investigar la distribución de {metric} de {fixture[side]} con un solo lado de la muestra '
+                       f'({"su producción" if one_sided=="OWN_ONLY" else "lo que concede " + str(fixture[opposite])}): '
+                       'el rival no tiene esa estadística; la diferencia de categoría la pone el analista.')
+                      if one_sided else
+                      f'Investigar la distribución de {metric} de {fixture[side]} confrontando producción propia y concesión rival; mecanismo táctico no confirmado.',
          'limitations':caveats,'market_status':'PENDIENTE_MERCADO','markets':[]}
     return enrich_signal_diagnostics(sig,fixture)
 
@@ -491,11 +540,9 @@ def analyze_fixture(fixture,asof,observations,profiles_path=None):
         s for s in signals
         if s['metric']!='xg'
         and s['status'] in ('SUPPORTED_DESCRIPTIVE_SIGNAL','PARTIAL_EVIDENCE','CONTRADICTORY_SIGNAL','UNSTABLE_PATTERN')
-        and min(s.get('own',{}).get('n',0),s.get('opponent_conceded',{}).get('n',0))>=4
-        and min(s.get('own',{}).get('historical_effective_coverage_pct') or 0,
-                s.get('opponent_conceded',{}).get('historical_effective_coverage_pct') or 0)>=40
-        and min(s.get('own',{}).get('requested_data_coverage_pct') or 0,
-                s.get('opponent_conceded',{}).get('requested_data_coverage_pct') or 0)>=50
+        and min(x.get('n',0) for x in _present_series(s))>=4
+        and min(x.get('historical_effective_coverage_pct') or 0 for x in _present_series(s))>=40
+        and min(x.get('requested_data_coverage_pct') or 0 for x in _present_series(s))>=50
     ]
     # xG supports goal hypotheses; it is not a separate market family.
     best=sorted(supported,key=lambda s:-s['priority_score'])

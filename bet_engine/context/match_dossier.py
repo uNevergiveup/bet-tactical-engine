@@ -306,6 +306,9 @@ COMP_KINDS = {"LIGA": "liga", "COPA": "copa", "CONTINENTAL": "continental", "SEL
               "AMISTOSO": "amistoso", "OTRA": "otra"}
 
 
+_CUP_NAME_RE = re.compile(r"\b(beker|ta[cç]a|kupa|kup|cupa|puchar|pohar|pohár|bikar|cupen|taca|knockout)\b")
+
+
 def competition_kind(league: dict | None) -> str:
     from bet_engine.context.observation_store import _FRIENDLY_NAME_RE, _classify_stratum
 
@@ -315,6 +318,12 @@ def competition_kind(league: dict | None) -> str:
         return "AMISTOSO"
     stratum = _classify_stratum(league.get("name"), league.get("type"), league_id=league.get("id"),
                                 country=league.get("country"))
+    # Las filas de `fixtures` de API-Football traen la liga sin `type`, y el clasificador solo reconoce
+    # copas por palabras inglesas/latinas ("cup", "copa"...): KNVB Beker y Taça de Portugal salían LIGA
+    # (2026-12-16) y la ficha no aplicaba LIMITADA_SOLO_RESULTADOS. Se añaden aquí, sin tocar
+    # observation_store (su clasificación entra en las calibraciones).
+    if stratum == "DOMESTIC_LEAGUE" and _CUP_NAME_RE.search(name):
+        stratum = "DOMESTIC_CUP"
     if stratum == "CONTINENTAL_CLUB":
         return "CONTINENTAL"
     if stratum == "NATIONAL_TEAM" or re.search(r"\bu-?\d{2}\b|qualification|nations league", name):
@@ -500,6 +509,31 @@ def absence_prop_splits(views: list[dict], absentees: list[dict], prop_options: 
 # --------------------------------------------------------------------------- agregados
 
 
+def first_half_profile(views: list[dict]) -> dict:
+    """Partidos (no goles) con gol en la 1.ª parte, a partir del marcador al descanso. Los goles por
+    tramo cuentan goles: 14 goles en 10 partidos pueden salir de 5 partidos o de 10. Lo que decide
+    «Más de 0,5 goles en la 1.ª parte» es en cuántos partidos hubo al menos un gol (2026-12-13)."""
+    ht = [v for v in views if v.get("ht_gf") is not None and v.get("ht_ga") is not None]
+    if not ht:
+        return {"n": 0}
+    return {
+        "n": len(ht),
+        "any_goal": sum(v["ht_gf"] + v["ht_ga"] > 0 for v in ht),
+        "scored": sum(v["ht_gf"] > 0 for v in ht),
+        "conceded": sum(v["ht_ga"] > 0 for v in ht),
+        "goalless": sum(v["ht_gf"] + v["ht_ga"] == 0 for v in ht),
+        "goals_for": sum(v["ht_gf"] for v in ht), "goals_against": sum(v["ht_ga"] for v in ht),
+    }
+
+
+def fmt_first_half(fh: dict) -> str:
+    if not fh or not fh.get("n"):
+        return "n=0"
+    n = fh["n"]
+    return (f"{fh['any_goal']}/{n} partidos con gol de alguien ({fh['any_goal'] / n:.0%}) · 0-0 al descanso {fh['goalless']}/{n}"
+            f" · marca {fh['scored']}/{n} · encaja {fh['conceded']}/{n} · goles {fh['goals_for']}-{fh['goals_against']}")
+
+
 def aggregate(views: list[dict]) -> dict:
     n = len(views)
     if not n:
@@ -538,6 +572,8 @@ def aggregate(views: list[dict]) -> dict:
         "scored_first": {"n": len(first_own), "record": res(first_own)},
         "conceded_first": {"n": len(first_opp), "record": res(first_opp)},
         "goalless_matches": sum(t == 0 for t in tot),
+        "n_timeline_matches": len(with_timeline),
+        "first_half": first_half_profile(views),
         "goals_for_by_period": dict(zip([f"{a}-{b}" for a, b in PERIODS], periods_for)),
         "goals_against_by_period": dict(zip([f"{a}-{b}" for a, b in PERIODS], periods_against)),
         "red_card_matches": sum(bool(v.get("reds")) for v in views),
@@ -608,6 +644,20 @@ def _coach_regime(views: list[dict]) -> dict:
         "anomalous_coach_entries": anomalies,
         "views": regime,
     }
+
+
+def _domestic_rank_map(domestic: dict | None) -> dict[int, tuple[int, int]]:
+    """{equipo: (puesto, equipos de su grupo)} de la tabla de liga de un lado (copa y continental,
+    2026-12-15): la competición de hoy no tiene tabla, pero la liga de cada equipo sí dice si sus
+    rivales de liga eran de arriba o de abajo."""
+    out: dict[int, tuple[int, int]] = {}
+    for group in (domestic or {}).get("groups") or []:
+        entries = [e for e in (group if isinstance(group, list) else [group]) if isinstance(e, dict)]
+        for entry in entries:
+            team = (entry.get("team") or {}).get("id")
+            if team and entry.get("rank"):
+                out[team] = (entry["rank"], len(entries))
+    return out
 
 
 def _strength_bucket(rank: int | None, n_teams: int | None) -> str | None:
@@ -709,13 +759,26 @@ def _similar_opponent_matches(views: list[dict], rival_profile: dict) -> list[di
 # --------------------------------------------------------------------------- suficiencia
 
 
-def sufficiency(home_views: list[dict], away_views: list[dict]) -> dict:
+def _official_results(views: list[dict]) -> int:
+    """Partidos oficiales (sin amistosos) con resultado final y al descanso: base de goles, 1X2,
+    hándicap y mitades aunque la liga no tenga alineaciones ni estadísticas en API-Football."""
+    return sum(1 for v in views if v.get("comp_kind") != "AMISTOSO"
+               and isinstance(v.get("gf"), int) and isinstance(v.get("ht_gf"), int))
+
+
+def sufficiency(home_views: list[dict], away_views: list[dict], *, cup: bool = False) -> dict:
+    """`cup` (copa o torneo continental, 2026-12-15, Zaragoza–Barcelona): un equipo de una liga
+    sin cobertura de alineaciones/estadísticas no tumba el partido si el rival tiene la ficha
+    completa y él tiene >= LIMITED_DETAIL_PER_TEAM partidos oficiales con resultado y descanso:
+    queda LIMITADA_SOLO_RESULTADOS (goles, resultado y mitades de su lado; córners, remates,
+    tarjetas y props suyos sin muestra)."""
     reasons = []
     counts = {}
     for side, views in (("home", home_views), ("away", away_views)):
         detail = sum(1 for v in views if v.get("has_events") and v.get("has_lineup"))
         stats = sum(1 for v in views if v.get("has_stats"))
-        counts[side] = {"matches": len(views), "with_events_and_lineups": detail, "with_stats": stats}
+        counts[side] = {"matches": len(views), "with_events_and_lineups": detail, "with_stats": stats,
+                        "official_with_results": _official_results(views)}
         if detail < LIMITED_DETAIL_PER_TEAM:
             reasons.append(f"{side.upper()}: solo {detail} partidos con eventos y alineaciones (<{LIMITED_DETAIL_PER_TEAM})")
         elif detail < SUFFICIENT_DETAIL_PER_TEAM:
@@ -724,15 +787,28 @@ def sufficiency(home_views: list[dict], away_views: list[dict]) -> dict:
             reasons.append(f"{side.upper()}: {stats} partidos con estadísticas (xG, tiros, córners) (<{SUFFICIENT_STATS_PER_TEAM})")
     worst = min(c["with_events_and_lineups"] for c in counts.values())
     worst_stats = min(c["with_stats"] for c in counts.values())
+    results_only: list[str] = []
     if worst >= SUFFICIENT_DETAIL_PER_TEAM and worst_stats >= SUFFICIENT_STATS_PER_TEAM:
         status = "SUFICIENTE"
     elif worst >= LIMITED_DETAIL_PER_TEAM:
         status = "LIMITADA"
     else:
         status = "INSUFICIENTE"
-    return {"status": status, "counts": counts, "reasons": reasons,
+        thin = [side for side, c in counts.items() if c["with_events_and_lineups"] < LIMITED_DETAIL_PER_TEAM]
+        if (cup and len(thin) == 1
+                and counts[thin[0]]["official_with_results"] >= LIMITED_DETAIL_PER_TEAM):
+            status = "LIMITADA_SOLO_RESULTADOS"
+            results_only = thin
+            reasons.append(
+                f"{thin[0].upper()}: copa contra un rival con ficha completa; {counts[thin[0]]['official_with_results']} "
+                "partidos oficiales con resultado y descanso (su liga no da alineaciones ni estadísticas en "
+                "API-Football): goles, resultado y mitades sí; córners, remates, tarjetas y props de ese equipo "
+                "sin muestra propia.")
+    return {"status": status, "counts": counts, "reasons": reasons, "results_only_sides": results_only,
             "rule": (f"SUFICIENTE: >= {SUFFICIENT_DETAIL_PER_TEAM} partidos por equipo con eventos y alineaciones y "
                      f">= {SUFFICIENT_STATS_PER_TEAM} con estadísticas; LIMITADA: >= {LIMITED_DETAIL_PER_TEAM}; "
+                     f"LIMITADA_SOLO_RESULTADOS (copa): un equipo con ficha completa y el otro con >= "
+                     f"{LIMITED_DETAIL_PER_TEAM} partidos oficiales con resultado y descanso; "
                      "INSUFICIENTE: menos (el partido no admite prefinalistas).")}
 
 
@@ -982,15 +1058,28 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
     if ranks:
         n_teams = len(ranks)
     sides = {}
+    strength_source: dict[str, str] = {}
+    domestic_rank_now: dict[str, int] = {}
     for side in ("home", "away"):
         team_id = int(target[f"{side}_id"])
+        # Sin tabla de la competición de hoy (copa): puesto del rival en la liga de este equipo.
+        dom = {} if ranks else _domestic_rank_map((domestic_standings or {}).get(side))
+        if dom:
+            strength_source[side] = f"LIGA_DOMESTICA: {(domestic_standings or {}).get(side, {}).get('league')}"
+            if team_id in dom:
+                domestic_rank_now[side] = dom[team_id][0]
         views = []
         for fid in history_ids.get(side, []):
             row = rows_by_id.get(fid)
             view = match_view(row, team_id, ranks) if row else None
             if view and (kickoff is None or (_dt(view["kickoff_utc"]) or kickoff) < kickoff):
                 view["league_id_target"] = target.get("league_id")
-                view["opponent_strength"] = _strength_bucket(view.get("opponent_rank_now"), n_teams)
+                if dom:
+                    rank, size = dom.get(view.get("opponent_id"), (None, None))
+                    view["opponent_rank_now"] = rank
+                    view["opponent_strength"] = _strength_bucket(rank, size)
+                else:
+                    view["opponent_strength"] = _strength_bucket(view.get("opponent_rank_now"), n_teams)
                 views.append(view)
         views.sort(key=lambda v: v.get("kickoff_utc") or "", reverse=True)
         views = views[:history_cap]
@@ -1011,7 +1100,8 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
         home_altitudes = [v["altitude_m"] for v in views if v["venue"] == "H" and v.get("altitude_m")]
         out_sides[side] = {
             "team_id": data["team_id"], "team": data["team"],
-            "rank_now": ranks.get(data["team_id"]),
+            "rank_now": ranks.get(data["team_id"]) or domestic_rank_now.get(side),
+            "strength_source": ("COMPETICION_DE_HOY" if ranks else strength_source.get(side) or "SIN_TABLA"),
             "profile": team_profile(views),
             "coach_regime": {k: v for k, v in regime.items() if k != "views"},
             "windows": {"last_5": aggregate(views[:5]), "last_10": aggregate(views[:10]),
@@ -1136,6 +1226,14 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
         context_flags.append("CRUCES_SEGUIDOS_EN_EL_MISMO_MES: posible eliminatoria o fase final; verificar formato y global")
 
     home_v, away_v = sides["home"]["views"], sides["away"]["views"]
+    suff = sufficiency(home_v, away_v, cup=competition_kind(
+        (target_row or {}).get("league") or {"id": target.get("league_id"), "name": target.get("league")})
+        in ("COPA", "CONTINENTAL"))
+    for side in suff.get("results_only_sides") or []:
+        context_flags = [*context_flags,
+                         f"{side.upper()}_SOLO_RESULTADOS: su liga no tiene alineaciones ni estadísticas en API-Football; "
+                         "usa sus goles, descansos y minutos de gol, y para córners, remates, tarjetas y props tira del "
+                         "rival y de la diferencia de categoría (no de una media suya que no existe)."]
     return {
         "schema_version": SCHEMA,
         "generated_at_utc": now_utc or datetime.now(timezone.utc).isoformat(),
@@ -1144,9 +1242,12 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
         "kickoff_utc": target.get("kickoff_utc"),
         "competition": target.get("league"), "league_id": target.get("league_id"),
         "venue_city_today": venue_city, "altitude_today_m": altitude_today,
-        "standings_note": "Puesto del rival = clasificación ACTUAL, no la del día de cada partido." if ranks else
-                          "Sin clasificación: no hay ajuste por fuerza del rival.",
-        "sufficiency": sufficiency(home_v, away_v),
+        "standings_note": ("Puesto del rival = clasificación ACTUAL, no la del día de cada partido." if ranks else
+                           "Copa: puesto del rival = clasificación ACTUAL de la liga de cada equipo (TOP/MEDIO/BAJO "
+                           "dentro de su liga, no comparable entre categorías; rivales de copa o de otra liga sin "
+                           "puesto)." if strength_source else
+                           "Sin clasificación: no hay ajuste por fuerza del rival."),
+        "sufficiency": suff,
         "context_flags": context_flags,
         "competition_today": competition_today(
             target, target_row, standings, h2h_rows, rows_by_id, domestic_standings),
@@ -1188,6 +1289,16 @@ def _fmt_agg(a: dict) -> str:
             f" · sin marcar {a['failed_to_score']}{xg}")
 
 
+def _fmt_counts(a: dict) -> str:
+    """Remates y córners a favor-en contra de un agregado, si hay datos (reparto por rival)."""
+    parts = []
+    if a.get("shots_for") is not None:
+        parts.append(f"remates {a['shots_for']}-{a.get('shots_against')}")
+    if a.get("corners_for") is not None:
+        parts.append(f"córners {a['corners_for']}-{a.get('corners_against')}")
+    return (" · " + " · ".join(parts)) if parts else ""
+
+
 def _fmt_split(x: dict) -> str:
     if not x or not x.get("n"):
         return "n=0"
@@ -1223,6 +1334,21 @@ def _render_absence_splits(t: dict) -> list[str]:
     if t.get("absence_prop_splits") and not props:
         lines.append("  - Props del equipo: no hay 2+ partidos con y sin el ausente en sus muestras; no se puede medir el reparto.")
     return lines
+
+
+def h2h_flags(d: dict, m: dict) -> str:
+    """Marcas de un cruce directo: sede neutral y partido anterior al entrenador actual de alguno de los dos."""
+    flags = []
+    # Solo torneos que se juegan en sede neutra: comparar ciudades daba falsos positivos (Napoli/Naples).
+    comp = _norm(m.get("competition"))
+    if m.get("venue") == "H" and any(t in comp for t in ("super cup", "supercopa", "supercoppa", "community shield")):
+        flags.append("SEDE_NEUTRAL")
+    date = str(m.get("date") or "")
+    for side in ("home", "away"):
+        since = ((d.get("sides") or {}).get(side) or {}).get("coach_regime", {}).get("since")
+        if date and since and date < str(since):
+            flags.append(f"ANTERIOR_AL_ENTRENADOR_ACTUAL_{'LOCAL' if side == 'home' else 'VISITANTE'}")
+    return (" · " + ", ".join(flags)) if flags else ""
 
 
 def render_markdown(d: dict) -> str:
@@ -1275,18 +1401,36 @@ def render_markdown(d: dict) -> str:
             f"- Amistosos (aparte, fuera de las medias: rotaciones y ritmo de pretemporada; útiles para ver sistema y "
             f"jugadores nuevos): {_fmt_agg(t.get('friendlies') or {})}",
             f"- Solo entrenador actual: {_fmt_agg(t['current_coach_only'])}",
-            "- Contra rivales por puesto actual: " + (" | ".join(
-                f"{k}: {_fmt_agg(v)}" for k, v in t["vs_opponent_strength_now"].items() if v.get("n"))
+            "- Contra rivales por puesto actual"
+            + (f" en su liga ({t['strength_source'].split(': ', 1)[-1]})" if str(t.get("strength_source", "")).startswith("LIGA_DOMESTICA") else "")
+            + ": " + (" | ".join(
+                f"{k}: {_fmt_agg(v)}{_fmt_counts(v)}" for k, v in t["vs_opponent_strength_now"].items() if v.get("n"))
                 or "sin clasificación disponible"),
             f"- Contra rivales de perfil parecido al de hoy {t['vs_similar_opponents']['criterion']}: "
             f"{_fmt_agg(t['vs_similar_opponents']['aggregate'])}",
         ]
+        vs = t["vs_opponent_strength_now"]
+        sv = t["same_venue_as_today"]
+        lines.append("- **1.ª parte, en PARTIDOS con gol** (marcador al descanso; un gol de cualquiera de los dos cuenta; "
+                     "lo que decide «Más/Menos de 0,5 goles 1.ª parte»): "
+                     f"últimos 5: {fmt_first_half(t['windows']['last_5'].get('first_half'))} · "
+                     f"últimos 10: {fmt_first_half(t['windows']['last_10'].get('first_half'))} · "
+                     f"muestra completa: {fmt_first_half(next(iter(v for k, v in t['windows'].items() if k not in ('last_5', 'last_10'))).get('first_half'))} · "
+                     f"misma sede que hoy: {fmt_first_half(sv.get('first_half'))}")
+        rival_bits = [f"{k} {fmt_first_half(v.get('first_half'))}" for k, v in vs.items() if v.get("n")]
+        if rival_bits:
+            lines.append("- **1.ª parte según el rival** (puesto actual: TOP/MEDIO/BAJO; no es lo mismo marcarle al "
+                         "colista que a un rival de arriba, y los rivales europeos sin puesto no entran; esta ficha no pondera por rival: léelo tú): "
+                         + " | ".join(rival_bits))
         agg = t["windows"]["last_10"]
         if agg.get("n_timeline"):
             lines += [
                 f"- Estado del marcador (últimos 10): marca primero {agg['scored_first']['n']} veces → {agg['scored_first']['record']}; "
                 f"encaja primero {agg['conceded_first']['n']} → {agg['conceded_first']['record']}.",
-                f"- Goles a favor por tramo: {agg['goals_for_by_period']} · en contra: {agg['goals_against_by_period']}",
+                f"- Goles (no partidos) a favor por tramo, últimos 10 partidos de todas las competiciones "
+                f"(n={agg['n_timeline_matches']}): {agg['goals_for_by_period']} · en contra: {agg['goals_against_by_period']}. "
+                "Son goles sumados: varios goles de un mismo partido (p. ej. tres en los primeros 15') inflan el tramo; "
+                "para «hubo gol en la 1.ª parte» usa la línea de partidos con gol.",
                 f"- Guiones (últimos 10): {agg['tags'] or 'sin etiquetas'}",
             ]
         regs = t["regulars"]
@@ -1318,7 +1462,10 @@ def render_markdown(d: dict) -> str:
         lines += ["## Cruces directos (desde el local)",
                   *(f"- {m['date']} {m.get('competition') or ''} · {m['venue']} {m.get('city') or ''}"
                     f"{' ' + str(m['altitude_m']) + 'm' if m.get('altitude_m') else ''} · {m['gf']}-{m['ga']} · {_fmt_timeline(m)}"
-                    f" · {', '.join(m.get('tags') or [])}" for m in d["h2h"]), ""]
+                    f" · {', '.join(m.get('tags') or [])}{h2h_flags(d, m)}" for m in d["h2h"]),
+                  "Los cruces anteriores a la fecha en que cada entrenador actual empezó la muestra se jugaron con "
+                  "otro banquillo (o con una plantilla distinta): son contexto, no evidencia de lo que hará hoy este "
+                  "equipo. `SEDE_NEUTRAL` = Supercopa u otro torneo en sede neutra: la «H» no cuenta como ventaja de casa.", ""]
     lines += ["Leyenda: en goles/rojas, `+` gol propio, `-` gol rival, `R` expulsión. 60' = marcador al minuto 60.",
               "Guiones = reglas simples (ver bet_engine/context/match_dossier.py::_script_tags), no juicios del modelo."]
     return "\n".join(lines) + "\n"

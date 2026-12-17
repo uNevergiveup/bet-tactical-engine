@@ -51,6 +51,14 @@ class EarlyScoutError(RuntimeError):
 
 
 RESEARCH_PROVIDERS = ("gemini",)
+
+
+def _declared_research_source(raw_text: str) -> str | None:
+    from bet_engine.analytics.research_text import declared_source
+
+    return declared_source(raw_text)
+
+
 RESEARCH_PLACEHOLDER = "<!-- PREMATCH: INFORME PENDIENTE -->"
 RESEARCH_WINDOWS = {"deep": (240, 360)}
 
@@ -503,6 +511,9 @@ def evaluate_external_reports(
         )
         accepted.append({
             "source": source_name,
+            # Fuente real declarada en la cabecera (`fuente_real:`, la escribe `llm-import`); `source` sigue
+            # siendo el hueco del paquete que leen el refresh y el ledger. None = informe anterior a 2026-12-13.
+            "source_real": _declared_research_source(raw_text),
             "path": str(path) if path else None,
             "sha256": digest or _sha256_text(raw_text),
             "identity_binding": "EXACT_ID" if (fix_found or ev_found) else "PROBABLE_NAME_MATCH",

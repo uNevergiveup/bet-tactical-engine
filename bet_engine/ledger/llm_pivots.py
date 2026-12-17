@@ -94,7 +94,9 @@ def ensure_table(db_path: Path | str) -> None:
         # 2026-12-09: `settlement_source` = AUTO (settle-paper) o MANUAL (`ledger_cli.py settle-pivot`),
         # para mercados raros que API-Football no cubre (de cabeza, desde fuera del área, penaltis...).
         for col, sql_type in (("p_anchor", "REAL"), ("anchor_source", "TEXT"), ("context_pp", "REAL"),
-                              ("settlement_source", "TEXT"), ("settlement_note", "TEXT")):
+                              ("settlement_source", "TEXT"), ("settlement_note", "TEXT"),
+                              # 2026-12-14: quién escribió el cierre del que sale el pick (`analyst_mark`).
+                              ("analyst", "TEXT"), ("analyst_origin", "TEXT")):
             if col not in cols:
                 conn.execute(f"ALTER TABLE llm_pivots ADD COLUMN {col} {sql_type}")
         conn.commit()
@@ -153,6 +155,11 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
     ensure_table(db_path)
     counters = {"inserted": 0, "updated": 0}
     group = _KIND_GROUPS.get(kind, (kind,))
+    from bet_engine.analytics import analyst_mark
+
+    analyst, analyst_origin = analyst_mark.markdown_file_mark(response_path)
+    analyst = analyst or analyst_mark.UNDECLARED
+    analyst_origin = analyst_origin or analyst_mark.ORIGIN_UNDECLARED
     keep_ids = {p["selection_id"] for p in pivots}
     with closing(store._connect(db_path)) as conn:
         for p in pivots:
@@ -160,8 +167,9 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                 "SELECT id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? AND selection_id = ?",
                 (int(fixture_id), str(refresh_id), p["selection_id"])).fetchone()
             if existing:
-                conn.execute("UPDATE llm_pivots SET reason = ?, llm_decision = ?, response_path = ? WHERE id = ?",
-                             (p["reason"], llm_decision, response_path, existing["id"]))
+                conn.execute("UPDATE llm_pivots SET reason = ?, llm_decision = ?, response_path = ?, analyst = ?, "
+                             "analyst_origin = ? WHERE id = ?",
+                             (p["reason"], llm_decision, response_path, analyst, analyst_origin, existing["id"]))
                 # Sin liquidar, la cuota y el modelo son los de la última respuesta (p. ej. tras salir el XI).
                 conn.execute(
                     "UPDATE llm_pivots SET odd_at_pivot = ?, captured_at_utc = ?, p_model = ?, fair_odd_model = ?, "
@@ -175,12 +183,18 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                                  "kind = ? WHERE id = ?",
                                  (p.get("p_llm"), p.get("p_anchor"), p.get("anchor_source"), p["context_pp"], kind,
                                   existing["id"]))
+                elif p.get("p_anchor") is not None:
+                    # Pivotes y secundarios: sin ajuste de contexto, pero con ancla del paquete.
+                    conn.execute("UPDATE llm_pivots SET p_anchor = ?, anchor_source = ? WHERE id = ? "
+                                 "AND settlement_status IS NULL",
+                                 (p.get("p_anchor"), p.get("anchor_source"), existing["id"]))
                 counters["updated"] += 1
                 continue
             row = {"fixture_id": int(fixture_id), "refresh_id": str(refresh_id),
                    "vetoed_selection_id": vetoed_selection_id, "llm_decision": llm_decision,
                    "kickoff_utc": kickoff_utc, "registered_at_utc": _now(), "response_path": response_path,
-                   "kind": kind, "p_llm": p.get("p_llm"), "p_anchor": p.get("p_anchor"),
+                   "kind": kind, "analyst": analyst, "analyst_origin": analyst_origin,
+                   "p_llm": p.get("p_llm"), "p_anchor": p.get("p_anchor"),
                    "anchor_source": p.get("anchor_source"), "context_pp": p.get("context_pp"),
                    **{k: p.get(k) for k in ("selection_id", "reason", "market_family", "canonical_key",
                                              "market_header_literal", "selection_literal",

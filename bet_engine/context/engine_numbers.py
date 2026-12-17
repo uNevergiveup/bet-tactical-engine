@@ -61,6 +61,17 @@ RESULT_FAMILIES = frozenset({
     "ANY_COMEBACK", "RESULT_AT_MINUTE", "MATCH_FLOW", "FIRST_TO_SCORE", "FIRST_TO_SCORE_H1", "FIRST_TO_SCORE_H2", "LEADS_AT_ANY_TIME",
 })
 
+# Familias por equipo sin empuje de datos (auditoría del 2026-12-14, decisión del usuario): reparten la
+# fuerza entre los dos equipos y el motor, sin ajuste por rival, comprime al favorito (+8 a +12 pp al
+# débil con favorito < 1,60). En el ledger (8.787 liquidadas) el empuje empeora el Brier (precio 0,1804,
+# ancla +DATOS 0,1817); en totales es neutro. Informe: docs/AUDITORIA_MOTOR_FUERZA_RELATIVA_2026-12-14.md.
+TEAM_SPLIT_FAMILIES = frozenset({
+    "GOALS_TEAM", "GOALS_TEAM_H1", "GOALS_TEAM_H2", "TEAM_TO_SCORE", "CORNERS_TEAM", "CORNERS_TEAM_H1",
+    "CORNERS_TEAM_H2", "CORNERS_RANGE_TEAM", "CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2",
+    "CORNERS_HANDICAP_3W",
+})
+NO_DATA_PUSH_FAMILIES = RESULT_FAMILIES | TEAM_SPLIT_FAMILIES
+
 # Límites del ajuste de contexto (CLAUDE.md §2, PICK_LLM). Un factor es un hecho de entrenador
 # (baja, sistema, incentivo, descanso, clima, árbitro) que el precio puede no recoger.
 MAX_FACTORS = 5
@@ -118,8 +129,8 @@ def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_l
         base, source = float(price_p), price_source
     else:
         return None, None
-    if str(family or "").upper() in RESULT_FAMILIES:
-        sample_n = None  # familia de resultado: sin empuje de datos (ver RESULT_FAMILIES)
+    if str(family or "").upper() in NO_DATA_PUSH_FAMILIES:
+        sample_n = None  # resultado o por equipo: sin empuje de datos (ver NO_DATA_PUSH_FAMILIES)
     p, weight = blend_with_data(base, p_model, sample_n)
     return p, (source + ANCHOR_BLEND_SUFFIX if weight > 0 else source)
 
@@ -287,7 +298,7 @@ def build_engine_numbers(
             f"Familia calibrada ({'/'.join(sorted(CALIBRATED_LEVELS))}): ancla = p con la que decide el motor "
             "(ya acercada al mercado). Sin calibrar: precio sin margen (mercado de dos vías; si no hay apuesta "
             "contraria, la cuota menos el mayor margen de dos vías del partido) movido hacia los datos de "
-            "API-Football (salvo familias de resultado: 1X2, DNB, doble oportunidad y derivadas, donde el ancla "
+            "API-Football (salvo familias de resultado —1X2, DNB, doble oportunidad y derivadas— y por equipo —goles y córners por equipo—, donde el ancla "
             f"es el precio sin margen) con peso {DATA_MAX_WEIGHT:.0%} x min(1, n/{DATA_FULL_WEIGHT_N}) (0 si n < {DATA_MIN_N}) "
             f"y empuje máximo ±{DATA_MAX_SHIFT * 100:g} pp; la fuente acaba en '{ANCHOR_BLEND_SUFFIX}' cuando "
             "los datos pesan. Props: PICK_LLM solo con titular confirmado (solo se listan candidatos o "
@@ -342,7 +353,12 @@ def _pp_gap(anchor: float | None, odd: float) -> float | None:
     """Puntos que separan el ancla de EV >= PICK_LLM_MIN_EV (negativo si el ancla ya llega)."""
     if anchor is None or anchor < MIN_ANCHOR_FOR_PICK_LLM:
         return None
-    return round(((1.0 + PICK_LLM_MIN_EV) / odd - anchor) * 100.0, 1)
+    target = (1.0 + PICK_LLM_MIN_EV) / odd
+    if target >= 1.0:
+        # Cuota <= 1,03: EV >= +3 % exigiría una probabilidad >= 100 %. Imposible: sin PICK_LLM posible
+        # (antes "Menos de 2,5 @ 1,008" salía como la opción más cercana del encargo).
+        return None
+    return round((target - anchor) * 100.0, 1)
 
 
 def _pp_needed(anchor: float | None, odd: float) -> float | None:
@@ -390,6 +406,9 @@ def _prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decis
             "motivos_bloqueo": list(qd.get("blocking_reasons") or [])[:3],
             "puede_tener_stake_motor": False,
             "requiere_titular": True,
+            "perfil_minutos": qd.get("minutes_profile"),
+            "perfil_rol": qd.get("role_check"),
+            "marca_directa": qd.get("role_markers"),
             "ancla": {"p": anchor, "fuente": source},
             "ev_ancla": round(anchor * odd - 1.0, 4) if anchor is not None else None,
             "pp_para_pick_llm": _pp_needed(anchor, odd),
@@ -466,6 +485,22 @@ def secondary_pick_board(catalog_entries, max_margin, candidate_decisions, prop_
     return out
 
 
+def _minutes_line(profile: dict[str, Any] | None) -> str:
+    """Perfil de minutos del jugador del prop, para el encargo (regla del 2026-12-13)."""
+    if not profile:
+        return ""
+    mark = "" if profile.get("fiable") else "⚠ "
+    return (f"**{mark}minutos: {profile['clase']}** ({profile['titularidades']}/{profile['apariciones']} titular, "
+            f"media {profile['minutos_medios_titular']:g}' y {profile['salidas_antes_75']} salida(s) antes del 75') · ")
+
+
+def _role_line(check: dict[str, Any] | None, markers: dict[str, Any] | None) -> str:
+    """Rol del jugador (zona del campo) y su marca directa, para el encargo (regla del 2026-12-13)."""
+    from bet_engine.context.player_role_zone import role_line
+
+    return role_line(check, markers)
+
+
 def candidate_summary_lines(numbers: dict[str, Any]) -> list[str]:
     """Líneas Markdown con los números de los candidatos, para incrustar en el encargo."""
     out = []
@@ -484,6 +519,8 @@ def candidate_summary_lines(numbers: dict[str, Any]) -> list[str]:
             f"motor {_pct(r['p_motor'])} (banda {_pct(banda[0])}–{_pct(banda[1])}, n={r.get('muestra_n')}, "
             f"calibración {r['calibracion']}) · estado {r.get('estado_motor')} · "
             + (f"**⚠ {r['aviso_motor']}** · " if r.get("aviso_motor") else "")
+            + (_minutes_line(r.get("perfil_minutos")))
+            + _role_line(r.get("perfil_rol"), r.get("marca_directa"))
             + f"**ancla {_pct(anchor['p'])} ({anchor['fuente']})** · "
             + (f"para PICK_LLM hacen falta {_pp(r['pp_para_pick_llm'])} de contexto"
                if r.get("pp_para_pick_llm") is not None

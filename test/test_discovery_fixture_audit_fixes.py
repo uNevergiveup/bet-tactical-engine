@@ -88,7 +88,8 @@ class TestGeneralizedAliasesWithoutRelaxation(unittest.TestCase):
     def test_not_found_on_partial_catalog_stays_search_incomplete_never_absent(self):
         fixture = {
             "fixture_id": 1647127, "home": "Nacional", "away": "La Fama",
-            "country": "Aruba", "league": "Division di Honor", "league_id": 421,
+            # Aruba (421) fue descartada en el mantenimiento de ligas 2026-12-16: el test usa una liga activa.
+            "country": "Peru", "league": "Primera División", "league_id": 281,
             "gender": "M", "kickoff_madrid": "2026-11-17T01:30:00+01:00",
             "category_level": "SENIOR", "category_evidence_status": "CORROBORATED",
         }

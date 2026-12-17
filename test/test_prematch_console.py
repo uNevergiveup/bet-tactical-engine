@@ -137,6 +137,15 @@ class JsonContractTests(ConsoleTestBase):
             self.assertEqual(ps.main(["batch-list", "--root", str(self.root), "--eval-dir", str(self.root / "x")]), 2)
         self.assertIn("ERROR [batch-list]", err.getvalue())
 
+    def test_hour_batch_all_historico_pendiente_is_not_prepared(self) -> None:
+        text = "\n".join(f"[hour-batch-prepare] {fid} HISTORICO_PENDIENTE" for fid in (1001, 1002))
+        doc = pc.build_payload("hour-batch-prepare", 0, None, text, [])
+        self.assertEqual((doc["ok"], doc["exit_code"], doc["status"]), (False, 2, "NEEDS_MANUAL"))
+        self.assertEqual(doc["reason"], "HISTORICO_PENDIENTE")
+        self.assertIn("--confirm-external", doc["next_action"]["command"])
+        mixed = "[hour-batch-prepare] 1 HISTORICO_PENDIENTE\n[hour-batch-prepare] 2 REVISABLE"
+        self.assertTrue(pc.build_payload("hour-batch-prepare", 0, None, mixed, [])["ok"])
+
     def test_hour_batch_output_is_parsed(self) -> None:
         text = "\n".join([
             "[hour-batch-prepare] 1001 REVISABLE | ficha OK",
@@ -351,6 +360,45 @@ class BatchAndLlmTests(ConsoleTestBase):
         self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
         self.assertTrue((self.packet / "events/1003/research/responses/gemini_701003_focused.md").is_file())
 
+    def test_llm_research_import_strips_images_and_records_source(self) -> None:
+        requests = self.packet / "events/1003/research/requests"
+        requests.mkdir(parents=True)
+        (requests / "encargo_gemini_701003_focused.md").write_text("# Investigación\n", encoding="utf-8")
+        responses = self.packet / "events/1003/research/responses"
+        responses.mkdir(parents=True)
+        dest = responses / "gemini_701003_focused.md"
+        header = "fixture_id: 1003\nevent_id: 701003\nprovider: gemini\nresearch_mode: focused"
+        dest.write_text(header + "\n\n<!-- PREMATCH: INFORME PENDIENTE -->\n", encoding="utf-8")
+        b64 = "A" * 5000
+        report = self.root / "informe.md"
+        report.write_text(
+            "fuente: DeepSeek\n\n# Informe\nTexto útil.\n\n![][image1]\n![grafico](data:image/png;base64," + b64 + ")\n"
+            "Más texto.\n\n[image1]: <data:image/png;base64," + b64 + ">\n", encoding="utf-8")
+        code, doc, _ = run_json(self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003",
+                                            "--file", str(report)))
+        self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
+        text = dest.read_text(encoding="utf-8")
+        self.assertNotIn("base64", text)
+        self.assertNotIn("![", text)
+        self.assertIn("Texto útil.", text)
+        self.assertIn("Más texto.", text)
+        self.assertEqual(text.count("fixture_id: 1003"), 1)  # se antepuso la cabecera del encargo
+        self.assertIn("fuente_real: deepseek", text)         # la declarada en el propio informe
+        self.assertEqual(doc["data"]["fuente_real"], "deepseek")
+        self.assertGreaterEqual(doc["data"]["imagenes_quitadas"], 2)
+        # --source manda sobre lo que declare el informe.
+        code, doc, _ = run_json(self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003",
+                                            "--file", str(report), "--source", "Perplexity"))
+        self.assertEqual(doc["data"]["fuente_real"], "perplexity")
+        self.assertIn("fuente_real: perplexity", dest.read_text(encoding="utf-8"))
+        self.assertEqual(dest.read_text(encoding="utf-8").count("fuente_real:"), 1)
+        # El estado del lote expone la fuente real por partido y cuenta el informe como guardado.
+        code, doc, _ = run_json(self.common("batch-list"))
+        filled = [b for b in doc["data"]["batches"] if b.get("research_sources")]
+        self.assertEqual(len(filled), 1)
+        self.assertEqual(filled[0]["research_sources"], {"1003": "perplexity"})
+        self.assertEqual((filled[0]["research_responses"], filled[0]["research_pending"]), (1, 0))
+
     def test_llm_research_import_keeps_header(self) -> None:
         requests = self.packet / "events/1003/research/requests"
         requests.mkdir(parents=True)
@@ -366,7 +414,8 @@ class BatchAndLlmTests(ConsoleTestBase):
         code, doc, _ = run_json(args)
         self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
         text = dest.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith(header + "\n\n# Informe pegado"))
+        # La cabecera del encargo se conserva y se le añade la fuente real (aquí, no declarada).
+        self.assertTrue(text.startswith(header + "\nfuente_real: no_declarada\n\n# Informe pegado"))
         # Un segundo pegado (la cabecera ya está) no la duplica.
         report.write_text("# Otro informe", encoding="utf-8")
         run_json(args)

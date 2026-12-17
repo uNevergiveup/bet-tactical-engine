@@ -256,6 +256,8 @@ _BWIN_COMPETITION_LABELS = (
     r"(?:primera\s+(?:a|b|nacional))",
     r"(?:copa\s+(?:del\s+rey|libertadores|sudamericana|america|argentina|do\s+brasil))",
     r"(?:world\s+cup|club\s+world\s+cup|euro|africa\s+cup\s+of\s+nations)",
+    r"(?:knvb\s+beker|copa\s+knvb|copa\s+de\s+(?:holanda|pa[ií]ses\s+bajos)|ta[cç]a\s+de\s+portugal|"
+    r"fa\s+cup|efl\s+cup|dfb[\s-]*pokal|coppa\s+italia|coupe\s+de\s+france)",
 )
 BWIN_TRAILING_COMPETITION = re.compile(
     r"\s+(?:" + "|".join(_BWIN_COMPETITION_LABELS) +

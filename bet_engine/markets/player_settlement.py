@@ -22,6 +22,11 @@ import re
 import unicodedata
 from typing import Any
 
+# Goleador suplente (reglamento de YoSports, sección C punto 14, 2026-12-13): "Jugador marca un número
+# de goles" exige titular en prepartido y se anula si no lo es. Bwin (reglas 17c y 49) lo daba por
+# válido si salía al campo: poner True solo para reproducir esa regla (histórico de Bwin).
+SUBSTITUTE_SCORER_COUNTS = False
+
 NOT_SUPPORTED = "NOT_SUPPORTED"
 PUSH = "PUSH"
 PAIR_FAMILIES = frozenset({"PLAYER_H2H_ON_TARGET", "PLAYER_H2H_GOALS", "PLAYER_EITHER_SCORES"})
@@ -172,9 +177,10 @@ def settle(market_family: str | None, canonical_key: str | None, literal: Any,
     hits = [pid for pid, name in summary.get("starters") or [] if same_player(literal, name)]
     if len(hits) > 1:
         return NOT_SUPPORTED
-    if not hits and kind in ("scorer", "scorer_h1") and summary.get("played") is not None:
+    if (SUBSTITUTE_SCORER_COUNTS and not hits and kind in ("scorer", "scorer_h1")
+            and summary.get("played") is not None):
         # Goleador (reglas 17c y 49 de Bwin): vale si el jugador sale al campo, aunque sea suplente;
-        # solo se anula si no llega a jugar.
+        # solo se anula si no llega a jugar. En YoSports (por defecto) el suplente anula como el resto.
         sub_hits = [pid for pid, name in summary.get("played") or [] if same_player(literal, name)]
         if len(sub_hits) > 1:
             return NOT_SUPPORTED

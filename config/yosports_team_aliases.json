@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0-yosports-team-alias-registry",
+  "policy": "MANUAL_LINK_NAME_MATCH_ONLY_HORA_Y_ORDEN_SE_EXIGEN_IGUAL",
+  "groups": [
+    {"names": ["Masr", "ZED FC"], "evidence": "ZED FC cambió de nombre a Masr (Egipto); API-Football y Yo Sports no lo actualizan a la vez (enlace rechazado 2026-12-09)"},
+    {"names": ["Hassania Agadir", "HUSA Agadir", "Hassania Union Sport Agadir"], "evidence": "HUSA = Hassania Union Sport d'Agadir (Marruecos)"},
+    {"names": ["CR Khemis Zemamra", "Renaissance Zemamra", "RC Zemamra"], "evidence": "club de Khemis Zemamra (Marruecos) con nombres distintos según fuente"}
+  ]
+}

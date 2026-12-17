@@ -14,7 +14,7 @@
     "totals"
   ],
   "monthly_credit_cap": 450,
-  "daily_credit_cap": 15,
+  "daily_credit_cap": 30,
   "value_ev_threshold": 0.02,
   "max_pair_gap_hours": 3.0,
   "match_kickoff_tolerance_hours": 3.0,

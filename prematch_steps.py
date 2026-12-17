@@ -1668,6 +1668,16 @@ def cmd_registry_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bwin_alias(args: argparse.Namespace) -> int:
+    """Registra un nombre de Bwin confirmado a mano para un equipo (bwin_discovery.register_manual_alias)."""
+    import bwin_discovery as bd
+
+    row = bd.register_manual_alias(args.team, args.bwin, args.evidence.strip().strip("“”\"'"))
+    print(f"[bwin-alias] {args.team} ← Bwin «{args.bwin}» registrado ({row['status']}). "
+          "Vuelve a comprobar el enlace con bwin-verify.")
+    return 0
+
+
 def cmd_phase1_list(args: argparse.Namespace) -> int:
     now = _now_utc(args.asof)
     if args.eval_dir:
@@ -2470,12 +2480,21 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     falla cerrado (exit 1) si el bloque falta, está mal formado o cita un selection_id que no
     estaba en el paquete de este fixture.
     """
+    from bet_engine.analytics import analyst_mark
     from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
 
     response_path = args.response.expanduser().resolve()
     if not response_path.is_file():
         print(f"RESPONSE_FILE_NOT_FOUND:{response_path}")
         return 1
+    # Marca de analista (2026-12-14) antes de registrar nada: la decisión y cada pick la heredan.
+    analyst, analyst_origin = analyst_mark.stamp_file(
+        response_path, chosen=getattr(args, "analyst", None),
+        use_environment=not getattr(args, "analyst_sin_entorno", False))
+    analyst_note = f" analista={analyst}({analyst_origin})"
+    if analyst == analyst_mark.UNDECLARED:
+        analyst_note += (" · AVISO laguna: la respuesta no declara analista; repite con --analyst "
+                         "gemini_carbon|deepseek_api|claude_code")
     offered_ids = None
     allocations = None
     if args.cierre_json:
@@ -2499,7 +2518,8 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     if args.cierre_json and fallback_note:
         decision_note = fallback_note + decision_note
     if verdict["status"] != "OK":
-        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}{decision_note}")
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={verdict['reason']} response={response_path}"
+              f"{analyst_note}{decision_note}")
         return 1
     block = verdict["decision_block"]
     pivots = block.get("paper_pivots") or []
@@ -2555,14 +2575,14 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     print(
         f"OK fixture={args.fixture_id} decision={block['decision']} selection_id={block['selection_id']} "
         f"stake_pct={block['stake_pct']} veto_reasons={block['veto_reasons']} "
-        f"ratifies_quant_decision={block['ratifies_quant_decision']}{pivot_note}"
+        f"ratifies_quant_decision={block['ratifies_quant_decision']}{analyst_note}{pivot_note}"
     )
     return 0
 
 
 def _paper_pick_rules_check(args: argparse.Namespace, row: dict, block: dict) -> tuple[list[str], str]:
-    """Reglas de `paper_pick_rules.py` (decisión del usuario, 2026-12-11): sin «Menos de» de goles ni
-    cuotas > 2,30 en papel, secundario de jugador solo goleador y un pick por guion. Devuelve los motivos
+    """Reglas de `paper_pick_rules.py`: secundario de jugador solo goleador y un pick por guion (sin tope
+    de cuota ni bloqueo de «Menos de» desde el 2026-12-13). Devuelve los motivos
     de rechazo y una nota con el semáforo por familia de cada pick. Las selecciones que no están en el
     catálogo las rechaza después su propio registro."""
     from bet_engine.context import paper_pick_rules
@@ -2587,8 +2607,6 @@ def _paper_pick_rules_check(args: argparse.Namespace, row: dict, block: dict) ->
     lines = [f"{kind} {p['selection_literal']} @ {p['odd_at_pivot']}: {paper_pick_rules.light_label(p, record)}"
              for kind, p in ordered]
     note = "\nSEMÁFORO " + " · ".join(lines)
-    if backup and any(kind == "RESPALDO" and paper_pick_rules.is_goals_under(p) for kind, p in ordered):
-        note += "\nAVISO respaldo en «Menos de» de goles: es la familia que más falla en papel; justifícalo bien"
     return reasons, note
 
 
@@ -2743,8 +2761,23 @@ def _register_llm_pick(args: argparse.Namespace, row: dict, block: dict, respons
         return 1, ""
     if str(entry.get("target_scope") or "").upper() == "PLAYER" or str(pick.get("market_family") or "").startswith("PLAYER"):
         role = _prop_starter_status(row, entry.get("target_entity") or pick.get("selection_literal"))
-        if role != "TITULAR":
+        # 2026-12-13: sin XI publicado el prop se decide con el titular probable (la casa lo anula si no sale).
+        if role not in {"TITULAR", "SIN_XI_CONFIRMADO"}:
             print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_PROP_JUGADOR_NO_TITULAR({role})")
+            return 1, ""
+        # 2026-12-13: un prop solo vale si el jugador completa los partidos (caso Prass, cambiado en el 50').
+        minutes = numbers.get("perfil_minutos") or {}
+        if minutes and not minutes.get("fiable"):
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_PROP_MINUTOS_NO_FIABLES("
+                  f"{minutes.get('clase')}: titular {minutes.get('titularidades')}/{minutes.get('apariciones')}, "
+                  f"media {minutes.get('minutos_medios_titular')}', {minutes.get('salidas_antes_75')} salida(s) antes del 75')")
+            return 1, ""
+        # 2026-12-13: titular y minutos no bastan; el rol de hoy (zona del campo) puede desmontar el mecanismo.
+        from bet_engine.context.player_role_zone import vetoes_pick
+
+        role_veto = vetoes_pick(numbers.get("perfil_rol"))
+        if role_veto:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_PROP_{role_veto}")
             return 1, ""
     pick.update({"p_llm": p_adjusted, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
                  "context_pp": block["context_pp_total"]})
@@ -2938,6 +2971,12 @@ def _register_paper_pivots(args: argparse.Namespace, row: dict, block: dict, res
     if errors:
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(errors)}")
         return 1, ""
+    # Ancla del motor en el momento del pivote (2026-12-14: las 70 filas PIVOT tenían p_anchor nulo y
+    # no se podía comparar el pivote con el ancla del paquete). Sin fila en numeros_motor.json queda nula.
+    for pick in resolved:
+        anchor = (_engine_numbers_row(args, row, pick["selection_id"]) or {}).get("ancla") or {}
+        if anchor.get("p") is not None:
+            pick.update({"p_anchor": anchor["p"], "anchor_source": anchor.get("fuente")})
     db_path = args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(Path(__file__).resolve().parent)
     counts = llm_pivots.record_pivots(
         db_path, fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),
@@ -2987,6 +3026,12 @@ def build_parser() -> argparse.ArgumentParser:
                             "(admitido, aparte); descartar = competición que no se quiere (se excluye en todas las temporadas)")
     p_reg.add_argument("--evidence", required=True)
     p_reg.set_defaults(func=cmd_registry_add)
+
+    p_alias = sub.add_parser("bwin-alias", parents=[common], help="Registrar un nombre de Bwin confirmado a mano para un equipo")
+    p_alias.add_argument("--team", required=True, help="Nombre del equipo tal como lo da API-Football")
+    p_alias.add_argument("--bwin", required=True, help="Nombre con el que Bwin muestra ese equipo")
+    p_alias.add_argument("--evidence", required=True)
+    p_alias.set_defaults(func=cmd_bwin_alias)
 
     p_second = sub.add_parser("phase1-list", help="Siguientes elecciones desde la corrida original, sin red")
     run_source = p_second.add_mutually_exclusive_group(required=True)
@@ -3239,6 +3284,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ccd.add_argument("--fixture-id", required=True, type=int)
     p_ccd.add_argument("--db", type=Path, default=None,
                        help="Ledger donde registrar los paper_pivots (por defecto outputs/ledger/ledger.sqlite)")
+    p_ccd.add_argument("--analyst", default=None,
+                       help="Quién escribió el cierre (gemini_carbon, deepseek_api, claude_code). Si falta, manda "
+                            "la marca ya grabada o la que declare la respuesta; dentro de Claude Code, claude_code.")
+    p_ccd.add_argument("--analyst-sin-entorno", action="store_true",
+                       help="No deducir el analista del entorno (lo usa llm-import: la respuesta viene pegada)")
     p_ccd.set_defaults(func=cmd_check_cierre_decision)
 
     p_es = sub.add_parser("early-scout", parents=[common], help="EARLY_TACTICAL_SCOUT independiente sin cuotas (EXPERIMENTAL_SHADOW)")

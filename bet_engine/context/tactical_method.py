@@ -33,6 +33,15 @@ TIER_ELITE = "ELITE"
 TIER_MEDIA = "MEDIA"
 
 
+def _role_instruction() -> str:
+    from bet_engine.context.player_role_zone import INSTRUCTION
+
+    return INSTRUCTION
+
+
+_ROLE_INSTRUCTION = _role_instruction()
+
+
 def competition_tier(competition: Any) -> str:
     name = str(competition or "").lower()
     # API-Football llama "Serie A" también a la brasileña: queda como élite, y tiene cobertura táctica
@@ -141,6 +150,15 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "fíes del `grid`: un extremo de oficio puesto de 9 sin un 9 natural suele caer a banda (Diao contra "
         "Ruibal, Betis–Como 2026-12-09), y un heredero o un extremo reconvertido en lateral sufre en el uno contra "
         "uno. Un duelo así apoya las faltas o la tarjeta del defensor y puede ser tu `pick_secundario`.",
+        "   - **Minutos del jugador antes de cualquier prop (obligatorio, 2026-12-13; Hoffenheim–Bayern: Prass, "
+        "titular habitual, fue el primer cambio en el 50' y su «faltas 1+» no pudo completarse).** Antes de "
+        "proponer un prop de jugador, responde con el «perfil de minutos» del encargo: ¿juega los 90' casi siempre "
+        "(`TITULAR_SOLIDO`), lo cambian a menudo (`TITULAR_CON_RELEVOS`), entra y sale del once (`ROTATIVO`) o es "
+        "suplente? Un prop de un jugador que no sea `TITULAR_SOLIDO` no es candidato a `PICK_LLM` (el validador lo "
+        "rechaza). Añade lo que el perfil no ve: capitán o pieza intocable (más fiable), regreso de lesión o "
+        "minutos limitados, partido con congestión o con el marcador que invita a descargar al jugador, y si el "
+        "mecanismo del prop depende de un duelo que solo existe si se queda hasta el final.",
+        "   - **Rol y marca del jugador antes de cualquier prop (2026-12-13).** " + _ROLE_INSTRUCTION + "",
         "4. **Claves de cada entrenador:** 3–5 claves concretas que cada uno necesita para ganar y si tiene los "
         "perfiles para ejecutarlas (p. ej. medios que corren y cierran frente a medios de control).",
         "5. **Guiones:** quién tendrá la pelota y quién correrá; qué pasa con 0-0 al descanso, con gol temprano de "
@@ -161,6 +179,16 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "exprese la misma idea (tarjetas de su equipo, total de tarjetas, «Más tarjetas»). Un factor que tú mismo "
         "marcas «en contra» de un pick debe hacerte cambiar de mercado o explicar por qué la idea lo supera; no lo "
         "dejes como una nota.",
+        "   - **Tesis de dominio → hándicap del favorito (decisión del usuario, 2026-12-13; Málaga–Barça 6-0: el "
+        "cierre escribió «Barça claramente superior» y eligió ambos marcan, mientras el hándicap −2 @1.78 y el "
+        "−2,5 @1.79 ganaban).** Si tu plan concluye que el favorito arrasa (rival colista o en crisis, defensa "
+        "rota, entrenador nuevo o interino, goleada reciente encajada), enumera el **hándicap 1X2 y el hándicap "
+        "1-2 del favorito** entre los mercados que expresan esa idea y di por qué eliges o descartas cada uno. "
+        "No lleves una tesis de dominio a un mercado del rival (ambos marcan, gol del rival) sin justificar por "
+        "qué el rival marca pese a esa lectura. Los «Menos» de tiros a puerta o remates del favorito contradicen "
+        "una tesis de dominio: no los uses como candidato ni como respaldo sin explicarlo. El hándicap va como "
+        "`paper_pivots` (nunca dinero) mientras el ledger no tenga muestra: con favorito ≤ 1,30 son pocos casos "
+        "(`pivots-report` lo mide).",
         "   - **Inferencia, no solo datos:** lo que los datos no dicen (estilo del jugador, tipo de duelo, cómo "
         "pita el árbitro este tipo de partido, a qué juega un equipo que solo necesita empatar) se razona y se "
         "escribe marcado INFERIDO. Cada inferencia termina en el mercado que la expresa o en un veto, nunca en el "
@@ -177,6 +205,27 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "razona y se escribe**, marcada INFERIDO: pesa poco (hasta ±2 pp), nunca es la única base de un `PICK_LLM` "
         "y puede inclinar un veto, un `pick_secundario` o el pick de respaldo. Decir que no hay factor humano "
         "relevante también es una conclusión; razónala en una línea.",
+        "8. **Disciplina de cifras (obligatorio, decisión del usuario 2026-12-13; Napoli–Milan: el respaldo «Más de 0,5 "
+        "goles 1.ª parte» se apoyó en «14 goles en 14 jornadas», que eran 14 goles en 10 partidos de todas las "
+        "competiciones, y el plan decía a la vez «0-0 al descanso frecuente»).** Antes de citar un número:",
+        "   - **Partidos, no goles.** Para «hubo gol», «marca», «0-0 al descanso» cita **partidos** (la ficha trae la "
+        "línea «1.ª parte, en PARTIDOS con gol»). Los goles por tramo son goles sumados: tres goles de un mismo "
+        "partido inflan un tramo.",
+        "   - **Ventana, competición y rival.** Di de qué ventana sale (últimos 5, 10, temporada), si incluye copas y "
+        "continentales, la sede, y **contra quién**: marcarle al colista o a un rival europeo sin puesto no es "
+        "marcarle a un TOP. Usa «1.ª parte según el rival» y las líneas por puesto de la ficha; si la racha sale de "
+        "rivales BAJO, di que no se extrapola a un TOP.",
+        "   - **Cruces directos con otro banquillo.** Un H2H marcado `ANTERIOR_AL_ENTRENADOR_ACTUAL_*` o "
+        "`SEDE_NEUTRAL` es contexto, no evidencia: no lo uses para decir que un equipo «domina» a otro ni como "
+        "ventaja de casa.",
+        "   - **Ruido de las medias ajustadas.** Un «EMPEORA» de goles sobre 6 partidos con remates y tiros a puerta "
+        "ESTABLES no es una crisis ofensiva: es varianza del gol. No lo uses como argumento de «no creará juego».",
+        "   - **No inventes respaldos externos.** «Pinnacle no lo contradice» solo si el encargo trae `referencia_externa` "
+        "de ese mercado; «el motor no lo contradice» solo si hay `p_motor` fiable. Sin dato, escribe «sin referencia "
+        "de Pinnacle» o «sin respaldo del motor».",
+        "   - **Coherencia.** Releído el plan, ¿el mercado elegido sigue el guion que declaraste más probable? Si tu "
+        "propio apartado de guiones dice 0-0 al descanso frecuente, un «Más de 0,5 en la 1.ª parte» necesita una "
+        "razón explícita de por qué el plan se equivoca, no basta una racha del Milan.",
         depth,
         "Cada afirmación con su apoyo: fila de la ficha, rasgo del scouting del research con su etiqueta o dato del "
         "brief. Un rasgo sin apoyo no cuenta como argumento.",

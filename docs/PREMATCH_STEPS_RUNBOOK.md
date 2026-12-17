@@ -1010,6 +1010,32 @@ decisión del usuario del 2026-12-09) y valida: en cierre ejecuta **`check-cierr
 refresh (y `--db` si se indica; registra PICK_LLM/AJUSTE_LLM/pivotes como siempre); en preselección
 comprueba que es JSON con `candidates`. Si no valida → `NEEDS_MANUAL` + `INVALIDO_FORMATO` (exit 2).
 
+**Marca de analista (2026-12-14, `bet_engine/analytics/analyst_mark.py`).** Cada `prefinalistas.json` y cada
+`resultado_cierre_llm.md` llevan quién los escribió: `gemini_carbon`, `deepseek_api` o `claude_code`.
+
+| Canal | Cómo se marca | Origen grabado |
+|---|---|---|
+| Consola (`llm-import --analyst X`) | El selector de la pantalla manda sobre todo lo demás | `selector` |
+| Respuesta que se firma (`"analista"` en la raíz del JSON o en el bloque JSON final del cierre) | `llm-import` sin `--analyst`, o `check-cierre-decision` | `declarado` |
+| Claude Code escribe el archivo | Hook `PostToolUse` de `.claude/settings.json` → `tools/stamp_analyst.py --hook` (no toca una marca `selector`) | `entorno` |
+| Nada de lo anterior | Queda `no_declarado`: aviso «laguna» en `llm-import` y `check-cierre-decision` | `no_declarado` |
+
+La marca va en el archivo (raíz del JSON: `analista`, `analista_origen`, `analista_modelo?`,
+`analista_marcado_utc`; en el Markdown, un comentario `<!-- analista: X · origen: Y -->` en la primera línea) y el
+ledger la copia en `shortlist_candidates`, `llm_decisions` y `llm_pivots` (`analyst`, `analyst_origin`; el
+shortlist del motor sale como `motor`).
+
+```bash
+"$PY" tools/ledger_cli.py analysts-report [--casa yosports] [--format json]   # quién acierta más, por etapa y tipo de pick
+"$PY" tools/ledger_cli.py set-analyst --file RUTA --analista deepseek_api      # cerrar una laguna o corregir una marca
+"$PY" tools/ledger_cli.py analyst-backfill                                     # copiar al ledger marcas de archivos antiguos
+```
+
+`analysts-report` da por analista: preselección (acierto de los prefinalistas frente a 1/cuota y ROI plano, con
+el motor como referencia), cierres por decisión e inválidos, picks del cierre por tipo (RESPALDO, PICK_LLM, PIVOT,
+PICK_SECUNDARIO: acierto, exigido, ROI, CLV) con el Brier del ancla frente al ajustado, y las **lagunas** (filas
+sin analista con sus archivos). No nombra líder del respaldo hasta 30 liquidados en dos analistas.
+
 
 ## Calibración de más familias (2026-12-07)
 
@@ -1192,7 +1218,7 @@ análisis completo (ficha, research, motor, Pinnacle) elige mejor que la cuota. 
 
 | Pieza | Dónde | Qué hace |
 |---|---|---|
-| Reglas y tabla | `bet_engine/context/backup_pick.py` | Cuota 1,30–1,80, ancla >= 50 %, familia liquidable sin props, contexto >= 0, sin Pinnacle (−3 pp) ni motor fiable (−10 pp) en contra. `board()` alimenta la tabla "Candidatos a pick de respaldo" del encargo de cierre. |
+| Reglas y tabla | `bet_engine/context/backup_pick.py` | Sin franja de cuota (2026-12-13), ancla >= 50 %, familia liquidable sin props, contexto >= 0, sin Pinnacle (−3 pp) ni motor fiable (−10 pp) en contra. `board()` alimenta la tabla "Candidatos a pick de respaldo" del encargo de cierre. |
 | Bloque de cierre | `cierre_decision_schema.py` | `"pick_respaldo": {"selection_id", "reason", "context_factors"?}` o `null`. |
 | Registro | `prematch_steps.py check-cierre-decision --cierre-json` (también `llm-import` de la consola) | Valida las reglas con `numeros_motor.json` y registra en `llm_pivots` (`kind = RESPALDO`, `refresh_id` `<refresh>#RESPALDO`, para poder coincidir con el candidato). Sin respaldo, solo avisa. |
 | Liquidación | `settle-paper` (`llm_pivots.settle_pivots`) | Igual que los pivotes, con CLV. |
@@ -1257,7 +1283,8 @@ etapa early, Champions): 18 partidos, 2 créditos, Pinnacle con 1X2 y totales en
 
 El usuario compartió el reglamento de fútbol de Bwin. Correcciones aplicadas:
 
-- **Goleador (reglas 17c y 49)**: vale si el jugador sale al campo, aunque sea suplente; solo se anula si
+- **Goleador (YoSports, 2026-12-13)**: su reglamento (sección C, punto 14) exige titular en prepartido: el suplente que entra y marca **anula** (`SUBSTITUTE_SCORER_COUNTS = False` en `player_settlement.py`). Lo siguiente es la regla de Bwin, solo histórica.
+- **Goleador (reglas 17c y 49 de Bwin)**: vale si el jugador sale al campo, aunque sea suplente; solo se anula si
   no juega. `player_settlement.player_summary` guarda `played` (jugadores con minutos) y `settle` liquida el
   goleador del suplente que entró. El resto de props de jugador se sigue anulando si no es titular.
 - **Entradas (regla 56)**: interceptar un pase no es entrada. Motor y liquidación cuentan solo

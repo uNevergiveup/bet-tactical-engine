@@ -86,11 +86,12 @@ YOSPORTS_NOTE = (
     "> **Casa activa: YoSports.** Las cuotas, el catálogo y los `selection_id` de este encargo son de YoSports "
     "(plataforma Kambi), aunque algunos archivos y claves conserven el nombre histórico `bwin` "
     "(`bwin_event_id`, `cuotas_bwin_<id>.txt`, `ev_bwin_vs_ref`). Habla de YoSports, no de Bwin, en tu "
-    "respuesta. **Liquidación sin verificar en YoSports:** las reglas que usa el sistema (goleador suplente que "
-    "entra cuenta; resto de props anulados si el jugador no es titular; faltas solo cometidas salvo «a favor»; "
-    "entradas sin intercepciones; roja = 2 tarjetas; fuente Opta/StatsBomb) vienen del reglamento de Bwin y no "
-    "se han contrastado con el de YoSports. En props de jugador y conteos (tarjetas, faltas, remates) trata la "
-    "liquidación como no verificada y dilo si tu pick depende de ella.")
+    "respuesta. **Reglas de YoSports confirmadas en su reglamento (sección C, punto 14):** los props de jugador "
+    "prepartido (goleador «marca N goles», tarjeta, faltas, duelos H2H) exigen que el jugador sea **titular** y se "
+    "anulan si no lo es (el suplente que entra y marca **no** cuenta); tarjetas: amarilla 1, roja 2, amarilla + roja 3; "
+    "solo cuentan las mostradas a jugadores en el campo. **Sin verificar en YoSports:** faltas solo cometidas "
+    "salvo «a favor», entradas sin intercepciones y la fuente Opta/StatsBomb de los conteos (vienen de Bwin). "
+    "En conteos (faltas, remates, entradas) trata la liquidación como no verificada y dilo si tu pick depende de ella.")
 
 _BWIN_WORD = None
 

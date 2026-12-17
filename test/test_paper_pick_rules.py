@@ -35,11 +35,11 @@ def _pick(sid, fam, lit, odd, reason="x"):
 
 
 class RulesTest(TestCase):
-    def test_under_goals_high_odds_and_props_in_paper(self):
-        self.assertTrue(any("UNDER_GOLES" in r for r in
-                            rules.rejection_reasons("PIVOT", _pick("a", "GOALS_TEAM", "Menos de 1,5", 1.9))))
-        self.assertTrue(any("CUOTA_ALTA" in r for r in
-                            rules.rejection_reasons("PICK_SECUNDARIO", _pick("b", "1X2", "Local", 2.6))))
+    def test_no_odds_or_under_restriction_but_props_still_limited(self):
+        # 2026-12-13: sin bloqueo de «Menos de» de goles ni tope de cuota en papel.
+        self.assertEqual(rules.rejection_reasons("PIVOT", _pick("a", "GOALS_TEAM", "Menos de 1,5", 1.9)), [])
+        self.assertEqual(rules.rejection_reasons("PICK_SECUNDARIO", _pick("b", "1X2", "Local", 2.6)), [])
+        self.assertEqual(rules.rejection_reasons("PICK_SECUNDARIO", _pick("b2", "GOALS_FT", "Menos de 0,5", 3.4)), [])
         self.assertTrue(any("NO_GOLEADOR" in r for r in
                             rules.rejection_reasons("PICK_SECUNDARIO", _pick("c", "PLAYER_FOULS_COMMITTED", "X", 1.7))))
         self.assertEqual(rules.rejection_reasons("PICK_SECUNDARIO", _pick("d", "PLAYER_SCORER", "X", 2.2)), [])
@@ -89,11 +89,11 @@ class CheckCommandTest(BackupCheckCommandTest):
     def _go(self, block):
         return self._run(block, catalog_entries=CATALOG + EXTRA, numbers=NUMBERS_EXTRA)
 
-    def test_rejects_paper_under_and_same_script(self):
+    def test_rejects_same_script_but_not_paper_under(self):
         rc, out = self._go(_block({"selection_id": "U45", "reason": "r"},
                                   paper_pivots=[{"selection_id": "U25", "reason": "cerrado"}]))
         self.assertEqual(rc, 1, out)
-        self.assertIn("PAPEL_UNDER_GOLES", out)
+        self.assertNotIn("PAPEL_UNDER_GOLES", out)
         self.assertIn("PAPEL_MISMO_GUION", out)
         rc, out = self._go(_block({"selection_id": "CT", "reason": "r"},
                                   pick_secundario=[{"selection_id": "CM", "reason": "domina"}]))
@@ -107,9 +107,20 @@ class CheckCommandTest(BackupCheckCommandTest):
                                   pick_secundario=[{"selection_id": "SCO", "reason": "penaltis"}]))
         self.assertEqual(rc, 0, out)
         self.assertIn("SEMÁFORO", out)
-        self.assertIn("AVISO respaldo en «Menos de» de goles", out)
+        self.assertNotIn("AVISO respaldo en «Menos de» de goles", out)
         kinds = sorted(r["kind"] for r in llm_pivots.pivots(self.db))
         self.assertEqual(kinds, ["AJUSTE_LLM", "PICK_SECUNDARIO", "PIVOT", "RESPALDO"])
+
+    def test_paper_pivot_records_engine_anchor(self):
+        # 2026-12-14: los PIVOT se registraban con p_anchor nulo aunque numeros_motor.json tuviera ancla.
+        numbers = {"filas": NUMBERS_EXTRA["filas"] + [_fila("CM", "CORNERS_MOST", 1.90, 0.47, p_motor=0.55)]}
+        rc, out = self._run(_block({"selection_id": "U45", "reason": "r"},
+                                   paper_pivots=[{"selection_id": "CM", "reason": "domina las bandas"}]),
+                            catalog_entries=CATALOG + EXTRA, numbers=numbers)
+        self.assertEqual(rc, 0, out)
+        pivot = next(r for r in llm_pivots.pivots(self.db) if r["kind"] == "PIVOT")
+        self.assertEqual((pivot["p_anchor"], pivot["anchor_source"]), (0.47, "MERCADO_SIN_MARGEN"))
+        self.assertIsNone(pivot["p_llm"])
 
 
 del BackupCheckCommandTest  # que no se ejecute dos veces

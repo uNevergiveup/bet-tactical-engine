@@ -146,6 +146,27 @@ def run_json(argv: list[str], dispatch: Callable[[list[str]], int], *, out: Any 
     return payload["exit_code"]
 
 
+_UNPREPARED = {
+    "HISTORICO_PENDIENTE": (
+        "day-run --confirm-external [--allow-bwin-pending]  →  repetir hour-batch-prepare",
+        "Falta el histórico estadístico (stats-fetch y patterns de la Fase 1): ejecuta la Fase 1 con "
+        "confirmación externa y vuelve a preparar el lote."),
+    "CAPTURA_PENDIENTE": (
+        "hour-batch-prepare --confirm-external",
+        "No hay captura de cuotas utilizable de estos partidos: vuelve a preparar con confirmación externa."),
+}
+
+
+def _unprepared_reason(fixtures: dict[str, dict[str, Any]]) -> tuple[str, str, str] | None:
+    """(motivo, comando, pista) si TODOS los partidos del lote quedaron en un estado de espera."""
+    statuses = {item["status"] for item in fixtures.values()}
+    if len(statuses) == 1:
+        only = next(iter(statuses))
+        if only in _UNPREPARED:
+            return (only, *_UNPREPARED[only])
+    return None
+
+
 def build_payload(command: str | None, rc: int, error: str | None, output: str,
                   records: list[dict[str, Any]]) -> dict[str, Any]:
     parsed = _parse_output(output)
@@ -194,6 +215,15 @@ def build_payload(command: str | None, rc: int, error: str | None, output: str,
             "command": "bwin-bind --eval-dir RUN --fixture-id FID --event-id EID  →  bwin-verify --confirm-external",
             "hint": f"Hay {_bwin_pending(counts)} partidos sin vínculo Bwin verificado: vincúlalos o déjalos fuera.",
         }
+
+    # Un lote en el que ningún partido llega a analizarse no está «preparado» aunque el comando
+    # termine sin error (2026-12-16: 7 de 7 en HISTORICO_PENDIENTE salieron con check verde porque
+    # stats-fetch/patterns no se habían ejecutado).
+    if exit_code == EXIT_OK and command == "hour-batch-prepare":
+        stuck = _unprepared_reason(parsed["fixtures"])
+        if stuck:
+            status, reason, exit_code = NEEDS_MANUAL, stuck[0], EXIT_MANUAL
+            next_action = {"command": stuck[1], "hint": stuck[2]}
 
     return {
         "schema_version": CONTRACT_VERSION,
@@ -505,7 +535,8 @@ def _prefinalist_ids(packet: Path) -> list[int]:
 def _batch_state(folder: Path) -> dict[str, Any]:
     packet, lote = _latest_packet(folder)
     info: dict[str, Any] = {"state": "SIN_PREPARAR", "packet_dir": None, "prefinalistas": False,
-                            "research_requests": 0, "research_responses": 0, "refresh_dir": None,
+                            "research_requests": 0, "research_responses": 0, "research_pending": 0, "research_sources": {},
+                            "refresh_dir": None,
                             "cierres_llm": 0, "cierres_total": 0}
     if packet is None:
         return info
@@ -515,7 +546,22 @@ def _batch_state(folder: Path) -> dict[str, Any]:
                        for f in (lote.get("fixtures") or []) if f.get("fixture_id") is not None})
     info["prefinalist_ids"] = _prefinalist_ids(packet)
     info["research_requests"] = len(list(packet.glob("events/*/research/requests/encargo_*.md")))
-    info["research_responses"] = len(list(packet.glob("events/*/research/responses/*.md")))
+    # Un archivo de respuesta que solo trae la plantilla («INFORME PENDIENTE») no es un informe:
+    # se cuenta aparte para que la consola no lo muestre como guardado (2026-12-13).
+    from bet_engine.analytics.early_tactical_scout import RESEARCH_PLACEHOLDER
+    responses = list(packet.glob("events/*/research/responses/*.md"))
+    pending = [f for f in responses if RESEARCH_PLACEHOLDER in f.read_text(encoding="utf-8", errors="replace")]
+    info["research_responses"] = len(responses) - len(pending)
+    info["research_pending"] = len(pending)
+    # Fuente real de cada informe ya pegado (fixture_id -> gemini/perplexity/deepseek/no_declarada).
+    from bet_engine.analytics.research_text import SOURCE_UNDECLARED, declared_source
+    sources: dict[str, str] = {}
+    for f in responses:
+        if f in pending:
+            continue
+        head = f.read_text(encoding="utf-8", errors="replace")[:4000]
+        sources[f.parent.parent.parent.name] = declared_source(head) or SOURCE_UNDECLARED
+    info["research_sources"] = sources
     if info["research_requests"]:
         info["state"] = "RESEARCH"
     refresh = _latest_refresh(packet)
@@ -559,13 +605,37 @@ def list_batches(steps, run: Path, now: datetime) -> list[dict[str, Any]]:
                 **_batch_state(folder),
             })
         slot += timedelta(hours=1)
+    _mark_hidden(batches, now)
     return batches
+
+
+def _mark_hidden(batches: list[dict[str, Any]], now: datetime) -> None:
+    """Marca los lotes SIN_PREPARAR que ya no tiene sentido mostrar (solo visualización).
+
+    - HORA_PASADA: su hora de inicio ya terminó (a las 3:01 el lote de las 3 sale).
+    - CUBIERTO_POR_LOTE: su hora de inicio cae dentro del tramo de un lote anterior ya preparado
+      (preparar el de las 20:00 cubre 20:00–22:00, así que el de las 21:00 sobra).
+    Un lote ya preparado nunca se oculta: aún puede tener research o cierre pendiente.
+    """
+    prepared = [(datetime.fromisoformat(b["from_madrid"]), datetime.fromisoformat(b["to_madrid"]))
+                for b in batches if b["state"] != "SIN_PREPARAR"]
+    for b in batches:
+        b["hidden"], b["hidden_reason"] = False, None
+        if b["state"] != "SIN_PREPARAR":
+            continue
+        start = datetime.fromisoformat(b["from_madrid"])
+        if start + timedelta(hours=1) <= now:
+            b["hidden"], b["hidden_reason"] = True, "HORA_PASADA"
+        elif any(ps < start < pe for ps, pe in prepared):
+            b["hidden"], b["hidden_reason"] = True, "CUBIERTO_POR_LOTE"
 
 
 def cmd_batch_list(args: argparse.Namespace, steps) -> int:
     now = _now(steps, args)
     run = args.eval_dir.expanduser().resolve()
-    batches = list_batches(steps, run, now)
+    all_batches = list_batches(steps, run, now)
+    batches = [b for b in all_batches if not b["hidden"]]
+    hidden = [b for b in all_batches if b["hidden"]]
     _human([f"Lotes de {run}", "", "| Hora | Tramo | Partidos | Verificados | Estado |", "|---|---|---:|---:|---|"])
     for b in batches:
         tramo = f"{b['from_madrid'][11:16]}–{b['to_madrid'][11:16]}"
@@ -576,7 +646,9 @@ def cmd_batch_list(args: argparse.Namespace, steps) -> int:
            {"batches": len(batches), "open_with_verified": len(open_)}, {"eval_dir": run},
            next_action=({"command": f"hour-batch-prepare --eval-dir {run} --hour {open_[0]['hour']} --confirm-external",
                          "hint": "Primer lote abierto con partidos verificados."} if open_ else None),
-           data={"eval_dir": str(run), "casa": __import__("bookmakers").run_bookmaker(run), "batches": batches})
+           data={"eval_dir": str(run), "casa": __import__("bookmakers").run_bookmaker(run), "batches": batches,
+                 "hidden_batches": [{"hour": b["hour"], "date": b["date"], "hidden_reason": b["hidden_reason"]}
+                                    for b in hidden]})
     return 0
 
 
@@ -611,6 +683,47 @@ def cmd_picks_list(args: argparse.Namespace, steps) -> int:
            {"matches": len(doc["matches"]), **doc["counts"]}, {"db": db},
            data={"date_from": str(date_from) if date_from else None, "date_to": str(date_to) if date_to else None,
                  **doc})
+    return 0
+
+
+# ─────────────────────────────── mantenimiento de competiciones ───────────────────────────────
+
+def cmd_league_maintenance(args: argparse.Namespace, steps) -> int:
+    """Competiciones del registro con su cobertura medida en la casa y una sugerencia (solo lectura)."""
+    from bet_engine.context import league_maintenance as lm
+
+    root = args.root.expanduser().resolve()
+    doc = lm.build_overview(root)
+    rows = doc["competiciones"]
+    if args.estado != "todas":
+        if args.estado == "sugeridas":
+            rows = [r for r in rows if r["sugerencia"] in ("SUGERIR_DESCARTE", "REVISAR")]
+        else:
+            rows = [r for r in rows if r["estado"] == {"activas": "ACTIVA", "descartadas": "DESCARTADA"}[args.estado]]
+    t = doc["totales"]
+    _human([f"Competiciones del registro: {t['competiciones']} ({t['activas']} activas, {t['descartadas']} descartadas) · "
+            f"{doc['corridas_analizadas']} corridas analizadas", ""])
+    for r in rows:
+        if args.estado == "todas" and r["sugerencia"] in ("OK", "CONSERVADA", "DESCARTADA", "SIN_DATOS") and not args.verbose:
+            continue
+        _human([f"- [{r['sugerencia']}] {r['pais']} · {r['nombre']} (id {r['league_id']}) — {r['motivo_sugerencia']}"])
+    record("league-maintenance", "COMPLETED", "LEAGUES_LISTED", {k: v for k, v in t.items()},
+           {"registry": root / lm.REGISTRY_RELATIVE}, data=doc)
+    return 0
+
+
+def cmd_league_maintenance_apply(args: argparse.Namespace, steps) -> int:
+    """Descarta, reactiva o marca como «conservar» una o varias competiciones del registro."""
+    from bet_engine.context import league_maintenance as lm
+
+    root = args.root.expanduser().resolve()
+    results = lm.apply_action(root / lm.REGISTRY_RELATIVE, args.league_id, args.action,
+                              evidence=args.evidence or "", tier=args.tier, season=args.season)
+    for r in results:
+        _human([f"[league-maintenance-apply] {r['accion']}: {r['competicion']} (league_id={r['league_id']})"])
+    record("league-maintenance-apply", "COMPLETED", f"LEAGUES_{args.action.upper()}",
+           {"competiciones": len(results)}, {"registry": root / lm.REGISTRY_RELATIVE},
+           data={"accion": args.action, "resultados": results})
     return 0
 
 
@@ -792,7 +905,8 @@ def _leading_header(text: str) -> str:
 
 
 def _has_research_header(path: Path) -> bool:
-    return bool(_leading_header(path.read_text(encoding="utf-8-sig")))
+    """El informe trae la cabecera del encargo (con `fixture_id`); una línea suelta como `fuente: DeepSeek` no cuenta."""
+    return "fixture_id" in re.findall(r"^([a-z_]+):", _leading_header(path.read_text(encoding="utf-8-sig")), re.M)
 
 
 def _research_header(dest: Path) -> str:
@@ -840,35 +954,54 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
                    data={"stage": stage, "validation": "MISSING_CANDIDATES_LIST"})
             return 0
         _install_file(source, dest)
-        print(f"[llm-import] prefinalistas guardados en {dest} ({len(doc['candidates'])} candidatos)")
-        record("llm-import", "COMPLETED", "PREFINALISTAS_IMPORTED", {"candidates": len(doc["candidates"])},
+        from bet_engine.analytics import analyst_mark
+
+        # Lo importado por la consola es una respuesta pegada: el entorno del proceso no dice quién la escribió.
+        analyst, analyst_origin = analyst_mark.stamp_file(dest, chosen=getattr(args, "analyst", None),
+                                                          use_environment=False)
+        print(f"[llm-import] prefinalistas guardados en {dest} ({len(doc['candidates'])} candidatos) · "
+              f"analista: {analyst} ({analyst_origin})")
+        if analyst == analyst_mark.UNDECLARED:
+            print("[llm-import] AVISO laguna: sin analista; vuelve a importar con --analyst "
+                  "gemini_carbon|deepseek_api|claude_code")
+        record("llm-import", "COMPLETED", "PREFINALISTAS_IMPORTED",
+               {"candidates": len(doc["candidates"]), "analista": analyst},
                paths,
                next_action={"command": f"hour-batch-research --eval-dir {target['eval_dir']} --hour {args.hour:%H:%M} "
                                        f"--shortlist {dest}",
                             "hint": "Prepara la investigación o pasa directamente a hour-batch-schedule/refresh."},
-               data={"stage": stage})
+               data={"stage": stage, "analista": analyst, "analista_origen": analyst_origin})
         return 0
 
     if stage == "research":
+        from bet_engine.analytics import research_text
+
         header = _research_header(dest)
+        body = source.read_text(encoding="utf-8")
         if header and not _has_research_header(source):
             # El informe pegado no trae la cabecera del encargo: se antepone la del archivo que sustituye.
-            merged = source.with_name(source.name + ".merged")
-            merged.write_text(header + "\n\n" + source.read_text(encoding="utf-8").lstrip("\n"), encoding="utf-8")
-            try:
-                _install_file(merged, dest)
-            finally:
-                merged.unlink(missing_ok=True)
-        else:
-            _install_file(source, dest)
-        print(f"[llm-import] informe de research guardado en {dest}")
-        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {}, paths,
-               data={"stage": stage})
+            body = header + "\n\n" + body.lstrip("\n")
+        # Solo texto: fuera las imágenes (Gemini las incrusta en base64 y pueden ser el 90 % del archivo).
+        body, removed = research_text.strip_images(body)
+        # Fuente real: la que indique el usuario/la consola; si no, la que declare el propio informe.
+        declared = research_text.declared_source(body)
+        chosen = getattr(args, "source", None)
+        real_source = research_text.normalize_source(chosen) if chosen else (declared or research_text.SOURCE_UNDECLARED)
+        body = research_text.set_source_header(body, real_source)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(body, encoding="utf-8")
+        print(f"[llm-import] informe de research guardado en {dest} · fuente: {real_source}"
+              + (f" · {removed['imagenes']} imágenes quitadas ({removed['caracteres']} caracteres)" if removed["imagenes"] else ""))
+        record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {"fuente_real": real_source, **removed}, paths,
+               data={"stage": stage, "fuente_real": real_source, "imagenes_quitadas": removed["imagenes"]})
         return 0
 
     # cierre: copiar y validar con la comprobación existente (check-cierre-decision).
     _install_file(source, dest)
-    check_argv = ["check-cierre-decision", "--response", str(dest), "--fixture-id", str(args.fixture_id)]
+    check_argv = ["check-cierre-decision", "--response", str(dest), "--fixture-id", str(args.fixture_id),
+                  "--analyst-sin-entorno"]
+    if getattr(args, "analyst", None):
+        check_argv += ["--analyst", str(args.analyst)]
     if getattr(args, "db", None):
         check_argv += ["--db", str(args.db)]
     cierre_json = target.get("cierre_json")
@@ -882,16 +1015,21 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
         rc = int(check_args.func(check_args) or 0)
     verdict = buffer.getvalue().strip()
     print(verdict)
+    from bet_engine.analytics import analyst_mark
+
+    analyst, analyst_origin = analyst_mark.markdown_file_mark(dest)
+    analyst, analyst_origin = analyst or analyst_mark.UNDECLARED, analyst_origin or analyst_mark.ORIGIN_UNDECLARED
     if rc != 0:
         record("llm-import", NEEDS_MANUAL, verdict.split(" ")[0] if verdict else "INVALIDO_FORMATO", {}, paths,
                next_action={"command": "llm-import … --file RESPUESTA_CORREGIDA",
                             "hint": "La respuesta se guardó pero no valida: corrige el bloque JSON final y vuelve a importarla."},
-               data={"stage": stage, "check_exit_code": rc, "check_output": verdict})
+               data={"stage": stage, "check_exit_code": rc, "check_output": verdict,
+                     "analista": analyst, "analista_origen": analyst_origin})
         return 0
     m = re.search(r"decision=(\S+)", verdict)
-    record("llm-import", "COMPLETED", "CIERRE_VALIDADO", {}, paths,
+    record("llm-import", "COMPLETED", "CIERRE_VALIDADO", {"analista": analyst}, paths,
            data={"stage": stage, "check_exit_code": rc, "check_output": verdict,
-                 "decision": m.group(1) if m else None})
+                 "decision": m.group(1) if m else None, "analista": analyst, "analista_origen": analyst_origin})
     return 0
 
 
@@ -921,6 +1059,24 @@ def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
     p_bl.add_argument("--eval-dir", required=True, type=Path)
     p_bl.add_argument("--asof", help="Hora de referencia ISO-8601 con offset (pruebas/replay)")
     p_bl.set_defaults(func=lambda a: cmd_batch_list(a, steps), start=None, end=None, window=None, date=None)
+
+    p_lm = sub.add_parser("league-maintenance",
+                          help="Mantenimiento del registro: cada competición con su cobertura en la casa (sin red)")
+    p_lm.add_argument("--root", type=Path, default=root_default)
+    p_lm.add_argument("--estado", choices=("todas", "activas", "descartadas", "sugeridas"), default="todas")
+    p_lm.add_argument("--verbose", action="store_true", help="Listar también las que están bien")
+    p_lm.set_defaults(func=lambda a: cmd_league_maintenance(a, steps), start=None, end=None, window=None)
+
+    p_la = sub.add_parser("league-maintenance-apply",
+                          help="Descartar, reactivar o conservar competiciones del registro")
+    p_la.add_argument("--root", type=Path, default=root_default)
+    p_la.add_argument("--action", choices=("descartar", "reactivar", "conservar"), required=True)
+    p_la.add_argument("--league-id", type=int, nargs="+", required=True)
+    p_la.add_argument("--evidence", default="", help="Motivo (obligatorio al descartar; nota al conservar)")
+    p_la.add_argument("--tier", choices=("1", "2", "cup", "amistoso"), default=None,
+                      help="Solo al reactivar una descartada que no guardó sus entradas originales")
+    p_la.add_argument("--season", type=int, default=None)
+    p_la.set_defaults(func=lambda a: cmd_league_maintenance_apply(a, steps), start=None, end=None, window=None)
 
     p_pk = sub.add_parser("picks-list", help="Picks del ledger por partido y tipo (solo lectura)")
     p_pk.add_argument("--root", type=Path, default=root_default)
@@ -959,6 +1115,13 @@ def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
             p.set_defaults(func=lambda a: cmd_llm_export(a, steps))
         else:
             p.add_argument("--file", required=True, type=Path, help="Archivo con la respuesta del LLM")
+            p.add_argument("--source", default=None,
+                           help="Fuente real del informe de research (gemini, perplexity, deepseek...). "
+                                "Si falta, se lee `fuente:` de la cabecera del informe; si tampoco está, `no_declarada`.")
+            p.add_argument("--analyst", default=None,
+                           help="Quién analizó la preselección o el cierre: gemini_carbon, deepseek_api o claude_code "
+                                "(selector de la consola). Si falta, manda lo que declare la respuesta (`analista`); "
+                                "si tampoco, queda `no_declarado` y se avisa.")
             p.add_argument("--db", type=Path, default=None,
                            help="Ledger para check-cierre-decision (por defecto outputs/ledger/ledger.sqlite)")
             p.set_defaults(func=lambda a: cmd_llm_import(a, steps))

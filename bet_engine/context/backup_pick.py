@@ -12,11 +12,26 @@ perder: estos picks acertarán mucho y aun así pueden perder dinero. El informe
 ancla sin margen; habilitar stake es una decisión humana posterior, nunca automática.
 
 Reglas (las valida `check-cierre-decision --cierre-json`):
-- cuota en `ODD_BAND` y ancla del motor >= `MIN_ANCHOR`;
+- ancla >= `MIN_ANCHOR` (sin franja de cuota desde el 2026-12-13: la cuota la decide la lectura, no una banda);
 - mercado que `settle-paper` sabe liquidar y que no es prop de jugador (Bwin anula si no es titular);
 - el ajuste de contexto del analista no va contra su propio respaldo (suma de `context_factors` >= 0);
 - ni Pinnacle ni el motor lo contradicen claramente (`MAX_PINNACLE_GAP`, `MAX_MOTOR_GAP`); la p del
-  motor no cuenta si trae `aviso_motor` (cruce entre ligas sin Elo).
+  motor no cuenta si trae `aviso_motor` (cruce entre ligas sin Elo) ni, en familias que reparten la
+  fuerza entre los dos equipos (`STRENGTH_FAMILIES`), si se aleja del mercado más de
+  `STRENGTH_MOTOR_MAX_GAP` (`motor_signal`).
+
+Motor de fuerza relativa (auditoría del lote 2026-12-14, Lokomotiva–Dinamo y Gaziantep–Beşiktaş). El
+motor sale de medias de API-Football que no ajustan por el rival, así que comprime al favorito hacia el
+50 %: en el ledger (314 partidos 1X2, 303 liquidados) da al favorito 10 pp menos que el precio sin
+margen (mediana), 25 pp con favorito < 1,30, 18 pp en 1,30–1,50, 14 pp en 1,50–1,80 y nada por encima
+de 2,20; igual de local que de visitante. El favorito ganó el 55 % (precio 54 %, motor 43 %) y el Brier
+del motor es peor en todos los tramos (0,253 frente a 0,213). Lo mismo en DNB, doble oportunidad,
+hándicaps, goles y córners por equipo y «más córners». En esas familias, cuando el motor ve una
+selección por encima del mercado en 5 pp o más, acierta MENOS que el mercado (36–38 % frente a
+39–40 % en resultado; 46–53 % frente a 48–55 % por equipo): su `motor − ancla` era una antiseñal que
+ordenaba primero hándicaps positivos del débil y «Menos» del favorito, y `RESPALDO_CONTRA_MOTOR`
+rechazaba al favorito (1X2 de Dinamo @1,24). Por debajo de 5 pp el motor empata con el precio. Informe:
+`docs/AUDITORIA_MOTOR_FUERZA_RELATIVA_2026-12-14.md`.
 """
 
 from __future__ import annotations
@@ -24,13 +39,18 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 KIND_BACKUP = "RESPALDO"
-ODD_BAND = (1.30, 1.80)
 MIN_ANCHOR = 0.50
 # Pinnacle por debajo del ancla en más de esto: el mercado afilado ve ese lado más débil que Bwin.
 MAX_PINNACLE_GAP = 0.03
 # Motor por debajo del ancla en más de esto (si su p es fiable): el modelo lo contradice.
 MAX_MOTOR_GAP = 0.10
 BOARD_SIZE = 10
+
+# Más lejos que esto del mercado, la p del motor en esas familias no cuenta: hasta 5 pp empata con el
+# precio (Brier +0,0004 en resultado, +0,0010 por equipo); desde 5 pp es peor y antiseñal.
+STRENGTH_MOTOR_MAX_GAP = 0.05
+MOTOR_WARNING_STRENGTH = ("P_MOTOR_NO_FIABLE_FUERZA_RELATIVA: el motor no ajusta por el rival y comprime al "
+                          "favorito; a más de {gap:g} pp del mercado su p no es señal")
 
 
 def _num(value: Any) -> float | None:
@@ -45,10 +65,44 @@ def settleable_family(family: Any) -> bool:
     """Familias que `settle-paper` liquida solas, sin props de jugador."""
     from bet_engine.markets import goal_grid_settlement, player_settlement, stats_settlement
 
+    from bet_engine.markets.calibration_accreditation import canonical_family
+
     fam = str(family or "").upper()
     if not fam or fam.startswith("PLAYER") or fam in player_settlement.FAMILIES:
         return False
-    return fam in goal_grid_settlement.SUPPORTED_FAMILIES or fam in stats_settlement.SUPPORTED_FAMILIES
+    # El catálogo emite "1X2"/"DNB" en crudo; settle-paper los compara ya canónicos
+    # ("MATCH_RESULT_1X2"/"DRAW_NO_BET"). Sin esto un respaldo 1X2 salía NO_LIQUIDABLE (1548579).
+    return any(f in goal_grid_settlement.SUPPORTED_FAMILIES or f in stats_settlement.SUPPORTED_FAMILIES
+               for f in {fam, canonical_family(fam)})
+
+
+def strength_family(family: Any) -> bool:
+    """True si la familia reparte la fuerza entre los dos equipos (resultado, por equipo)."""
+    from bet_engine.context.engine_numbers import RESULT_FAMILIES, TEAM_SPLIT_FAMILIES
+    from bet_engine.markets.calibration_accreditation import canonical_family
+
+    fam = str(family or "").upper()
+    names = {fam, str(canonical_family(fam) or "").upper()}
+    return bool(names & (RESULT_FAMILIES | TEAM_SPLIT_FAMILIES | {"MATCH_RESULT_1X2", "DRAW_NO_BET"}))
+
+
+def motor_signal(row: dict[str, Any]) -> tuple[float | None, str | None]:
+    """La p del motor que cuenta para el respaldo y, si no cuenta, el aviso.
+
+    No cuenta con `aviso_motor` (cruce entre ligas sin Elo) ni, en familias de fuerza relativa, si se
+    aleja del precio sin margen (o del ancla, si no hay partición) más de `STRENGTH_MOTOR_MAX_GAP`."""
+    p_motor = _num(row.get("p_motor"))
+    if p_motor is None:
+        return None, None
+    if row.get("aviso_motor"):
+        return None, str(row["aviso_motor"])
+    if strength_family(row.get("familia")):
+        ref = _num(row.get("p_mercado_sin_margen"))
+        if ref is None:
+            ref = _num((row.get("ancla") or {}).get("p"))
+        if ref is not None and abs(p_motor - ref) > STRENGTH_MOTOR_MAX_GAP + 1e-9:
+            return None, MOTOR_WARNING_STRENGTH.format(gap=STRENGTH_MOTOR_MAX_GAP * 100)
+    return p_motor, None
 
 
 def rejection_reasons(row: dict[str, Any], *, context_pp: float = 0.0) -> list[str]:
@@ -60,8 +114,8 @@ def rejection_reasons(row: dict[str, Any], *, context_pp: float = 0.0) -> list[s
         reasons.append("RESPALDO_PROP_DE_JUGADOR")
     elif not settleable_family(row.get("familia")):
         reasons.append(f"RESPALDO_NO_LIQUIDABLE({row.get('familia')})")
-    if odd is None or not ODD_BAND[0] <= odd <= ODD_BAND[1]:
-        reasons.append(f"RESPALDO_CUOTA_FUERA_DE_FRANJA({odd}∉{ODD_BAND[0]:.2f}–{ODD_BAND[1]:.2f})")
+    if odd is None:
+        reasons.append("RESPALDO_SIN_CUOTA")
     if anchor is None or anchor < MIN_ANCHOR:
         reasons.append(f"RESPALDO_ANCLA_BAJA({anchor}<{MIN_ANCHOR})")
     if context_pp < 0:
@@ -70,51 +124,62 @@ def rejection_reasons(row: dict[str, Any], *, context_pp: float = 0.0) -> list[s
     p_ref = _num(ref.get("p_justa"))
     if anchor is not None and p_ref is not None and p_ref < anchor - MAX_PINNACLE_GAP:
         reasons.append(f"RESPALDO_CONTRA_PINNACLE(justa={p_ref:.3f}<ancla={anchor:.3f}-{MAX_PINNACLE_GAP})")
-    p_motor = _num(row.get("p_motor"))
-    if anchor is not None and p_motor is not None and not row.get("aviso_motor") and p_motor < anchor - MAX_MOTOR_GAP:
+    p_motor, _ = motor_signal(row)
+    if anchor is not None and p_motor is not None and p_motor < anchor - MAX_MOTOR_GAP:
         reasons.append(f"RESPALDO_CONTRA_MOTOR(motor={p_motor:.3f}<ancla={anchor:.3f}-{MAX_MOTOR_GAP})")
     return reasons
 
 
 def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[str, Any]]:
     """Selecciones que cumplen las reglas, para el encargo. Orden: primero las que Pinnacle respalda
-    (su justa >= ancla), luego las que el motor fiable ve por encima del ancla, y por ancla."""
+    (su justa >= ancla), luego las que el motor fiable ve por encima del ancla, y por ancla. La p del
+    motor silenciada por `motor_signal` en familias de fuerza relativa ordena como neutra (0 pp)."""
     out = []
     for r in rows or []:
         if rejection_reasons(r):
             continue
         anchor = float(r["ancla"]["p"])
         p_ref = _num((r.get("referencia_externa") or {}).get("p_justa"))
-        p_motor = None if r.get("aviso_motor") else _num(r.get("p_motor"))
+        p_motor, warning = motor_signal(r)
         out.append({
             "selection_id": r["selection_id"], "mercado": r.get("mercado"), "seleccion": r.get("seleccion"),
             "familia": r.get("familia"), "cuota": r.get("cuota"), "ancla": round(anchor, 4),
             "fuente_ancla": (r.get("ancla") or {}).get("fuente"), "p_motor": p_motor,
             "motor_vs_ancla_pp": round((p_motor - anchor) * 100, 1) if p_motor is not None else None,
+            "aviso_motor": warning,
             "pinnacle_justa": p_ref,
             "pinnacle_vs_ancla_pp": round((p_ref - anchor) * 100, 1) if p_ref is not None else None,
             "muestra_n": r.get("muestra_n"),
         })
+    def motor_key(b: dict[str, Any]) -> float:
+        if b["motor_vs_ancla_pp"] is not None:
+            return b["motor_vs_ancla_pp"]
+        # Motor silenciado por fuerza relativa: neutro (0), ni premio ni castigo; sin modelo, al final.
+        return 0.0 if str(b.get("aviso_motor") or "").startswith("P_MOTOR_NO_FIABLE_FUERZA_RELATIVA") else -99.0
+
     out.sort(key=lambda b: (
         not (b["pinnacle_vs_ancla_pp"] is not None and b["pinnacle_vs_ancla_pp"] >= 0),
-        -(b["motor_vs_ancla_pp"] if b["motor_vs_ancla_pp"] is not None else -99.0),
+        -motor_key(b),
         -b["ancla"]))
     return out[:limit]
 
 
 def board_lines(items: list[dict[str, Any]]) -> list[str]:
     """Tabla del encargo de cierre."""
-    lo, hi = ODD_BAND
-    lines = ["", "### Candidatos a pick de respaldo (franja probable, sin stake)", "",
-             f"Selecciones liquidables, sin props, con cuota {lo:.2f}–{hi:.2f} y ancla >= {MIN_ANCHOR:.0%} que ni "
+    lines = ["", "### Candidatos a pick de respaldo (sin stake)", "",
+             f"Selecciones liquidables, sin props, con ancla >= {MIN_ANCHOR:.0%} (cualquier cuota) que ni "
              "Pinnacle ni el motor contradicen. Es solo un punto de partida: el respaldo puede ser cualquier "
              "selección del catálogo que cumpla las reglas.", ""]
     if not items:
         lines.append("- Ninguna selección de este partido cumple las reglas: el respaldo puede quedar vacío.")
         return lines
     for b in items:
-        motor = (f"motor {b['p_motor']:.0%} ({b['motor_vs_ancla_pp']:+.1f} pp)" if b["p_motor"] is not None
-                 else "motor sin p fiable")
+        if b["p_motor"] is not None:
+            motor = f"motor {b['p_motor']:.0%} ({b['motor_vs_ancla_pp']:+.1f} pp)"
+        elif str(b.get("aviso_motor") or "").startswith("P_MOTOR_NO_FIABLE_FUERZA_RELATIVA"):
+            motor = "motor sin p fiable (comprime al favorito)"
+        else:
+            motor = "motor sin p fiable"
         pin = (f"Pinnacle {b['pinnacle_justa']:.0%} ({b['pinnacle_vs_ancla_pp']:+.1f} pp)"
                if b["pinnacle_justa"] is not None else "sin Pinnacle")
         lines.append(f"- `{b['selection_id']}` {b['mercado']} → {b['seleccion']} @ {b['cuota']} · ancla "
@@ -126,15 +191,23 @@ INSTRUCTION = (
     "**Pick de respaldo (obligatorio en cada partido, también con NO_BET; decisión del usuario, 2026-12-08).** "
     "Además de la decisión, señala la selección **más sólida del partido** según todo lo que has leído: la "
     "lectura de entrenador, la ficha, el research, el motor y Pinnacle deben apuntar al mismo lado. No busca "
-    "precio sino acierto: cuota entre {lo:.2f} y {hi:.2f}, ancla del motor >= {anchor:.0%}, un mercado que se "
+    "precio sino acierto: ancla del motor >= {anchor:.0%} (sin franja de cuota), un mercado que se "
     "liquide solo (goles, resultado, doble oportunidad, córners, tarjetas, mitades; **nunca props**) y que "
     "Pinnacle o el motor no contradigan. Escríbelo en el bloque como "
     '`"pick_respaldo": {{"selection_id": "<de catalogo_cierre.json>", "reason": "...", "context_factors": [...]}}` '
     "(los `context_factors` son opcionales, con el mismo formato que arriba, y su suma no puede ser negativa: "
     "si el contexto va en contra, no es tu respaldo). En `reason` di por qué es lo más probable con hechos "
-    "concretos (filas de la ficha, research) y qué lo rompería. Puede ser el mismo candidato. **Es la apuesta "
+    "concretos (filas de la ficha, research) y qué lo rompería. **Coherencia con tu propio plan (2026-12-13; "
+    "Napoli–Milan: el plan decía «0-0 al descanso frecuente en ambos» y el respaldo fue «Más de 0,5 goles 1.ª parte»):** "
+    "el respaldo no puede ir contra el guion que tú mismo marcaste como más probable; si tu plan dice partido "
+    "cerrado, el respaldo expresa eso (u otro mercado) o explica por qué el plan se equivoca. **Cifras:** cita "
+    "PARTIDOS (con gol, ganados, 0-0 al descanso), nunca goles sumados como si fueran partidos (14 goles en 10 "
+    "partidos no es «marca casi siempre»), di la ventana y la competición de la que sale y contra qué rivales (el "
+    "puesto del rival cuenta: marcarle al colista no es marcarle a un TOP). **No escribas «el motor no lo "
+    "contradice» si la fila dice «motor sin p fiable»:** sin modelo el motor no opina; di «sin respaldo del motor». "
+    "Puede ser el mismo candidato. **Es la apuesta "
     "que el usuario juega** (decisión del usuario, 2026-12-10): 1 unidad fija, sin stake del motor y con freno de "
     "pérdidas; elígelo para acertar, no por cubrir el expediente. El ledger mide si acierta más de lo que exige la "
     "cuota. Si de verdad ninguna "
     "selección cumple, pon `\"pick_respaldo\": null` y explica por qué en el documento."
-).format(lo=ODD_BAND[0], hi=ODD_BAND[1], anchor=MIN_ANCHOR)
+).format(anchor=MIN_ANCHOR)

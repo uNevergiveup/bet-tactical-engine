@@ -303,7 +303,9 @@ def _slug_team_check(
     a_sim = bd.team_similarity(away, evidence, national_context=nat)
     order = bd.team_order_status(home, away, evidence, national_context=nat)
     if order.endswith("_CONFLICT") and min(h_sim, a_sim) >= 0.70:
-        return "CONFLICT", f"URL_SLUG_TEAM_ORDER_REVERSED:{order}"
+        # Ambos equipos coinciden; solo difiere la localía (Bwin vs API-Football). El enlace
+        # lo aporta el usuario: se acepta con aviso y queda marcado como invertido.
+        return "OK", f"BWIN_HOME_AWAY_INVERTED_VS_API:{order}"
     if min(h_sim, a_sim) >= 0.70:
         return "OK", None
     if all_fixtures and max(h_sim, a_sim) < 0.35:
@@ -520,6 +522,8 @@ def register_manual_bwin_urls(
                 "resolution": "REQUIRES_LIVE_VERIFICATION_OF_MANUAL_URL",
             }
 
+        if slug_state == "OK" and slug_reason:
+            warnings.append(slug_reason)
         if slug_state == "CONFLICT" and slug_reason:
             conflict_reasons.append(slug_reason)
         elif slug_state == "UNVERIFIED" and slug_reason:
@@ -671,7 +675,10 @@ def evaluate_observed_manual_identity(
     elif obs.get("team_order_status"):
         observed_order = str(obs.get("team_order_status"))
 
-    if observed_order.endswith("_CONFLICT"):
+    if observed_order.endswith("_CONFLICT") and teams_ok:
+        order_ok = True
+        pending.append(f"BWIN_HOME_AWAY_INVERTED_VS_API:{observed_order}")
+    elif observed_order.endswith("_CONFLICT"):
         conflicts.append(f"TEAM_ORDER_REVERSED_CONFLICT:{observed_order}")
     elif observed_order in {"HOME_AWAY", "HOME_AWAY_TOKEN", "HOME_AWAY_ALIAS"}:
         order_ok = True
@@ -703,8 +710,12 @@ def evaluate_observed_manual_identity(
     sup_checks = obs.get("supporting_identity_checks") or {}
     comp_compat_flag = sup_checks.get("competition_compatible")
     comp_ok = False
+    unhydrated = not title_hydrated and not (isinstance(comp_score, (int, float)) and float(comp_score) > 0)
     if fixture.get("league"):
-        if comp_compat_flag is False:
+        if unhydrated and comp_compat_flag is not True:
+            # Página sin hidratar: sin texto no hay evidencia, ni a favor ni en contra.
+            pending.append("COMPETITION_NOT_VERIFIABLE_PAGE_NOT_HYDRATED")
+        elif comp_compat_flag is False:
             conflicts.append("COMPETITION_INCOMPATIBLE")
         elif isinstance(comp_score, (int, float)) and not isinstance(comp_score, bool):
             if float(comp_score) < 0.82:

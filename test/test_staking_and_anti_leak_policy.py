@@ -96,6 +96,8 @@ class TestStakingAndAntiLeakPolicy(unittest.TestCase):
 
         # Fuga 3: 1X2 / DNB en torneo inter-liga UEFA sin ajuste Elo (caso Olympiakos vs Milan / Viking)
         self.assertTrue(is_cross_league_club_competition("UEFA Europa League", "World"))
+        self.assertTrue(is_cross_league_club_competition("FIFA Intercontinental Cup", "World"))
+        self.assertFalse(is_cross_league_club_competition("Copa del Rey", "Spain"))
         dnb_uefa = evaluate_collective_quant_policy(
             market_family="DRAW_NO_BET",
             direction=None,

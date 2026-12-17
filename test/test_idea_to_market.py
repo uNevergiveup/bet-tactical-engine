@@ -19,6 +19,12 @@ class IdeaToMarketTest(TestCase):
         self.assertIn("no se ofrecen", text)
         self.assertIn("Inferencia, no solo datos", text)
 
+    def test_closing_method_maps_dominance_thesis_to_favourite_handicap(self):
+        text = "\n".join(closing_method_lines("Málaga", "FC Barcelona", "LaLiga"))
+        self.assertIn("Tesis de dominio", text)
+        self.assertIn("hándicap 1X2 y el hándicap 1-2 del favorito", text)
+        self.assertIn("paper_pivots", text)
+
     def test_referee_reading_translates_profile_to_markets(self):
         self.assertIn("faltas", referee_market_reading(KARLSEN))
         self.assertIn("Lectura para el mercado", "\n".join(referee_lines(KARLSEN)))
@@ -73,3 +79,11 @@ class RecommendationsLanesTest(TestCase):
         self.assertIn("`A`", text)
         self.assertNotIn("`B`", text)
         self.assertEqual(_external_value_lines({"filas": []}), [])
+
+
+class FigureDisciplineTest(TestCase):
+    def test_closing_method_demands_matches_rivals_and_coherence(self):
+        text = "\n".join(closing_method_lines("Napoli", "Milan", "Serie A"))
+        for token in ("Disciplina de cifras", "Partidos, no goles", "ANTERIOR_AL_ENTRENADOR_ACTUAL", "sin respaldo del motor",
+                      "Coherencia"):
+            self.assertIn(token, text)

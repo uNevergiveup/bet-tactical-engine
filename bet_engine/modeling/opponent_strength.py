@@ -225,6 +225,8 @@ def adjusted_form_lines(form: dict[str, Any], team: str) -> list[str]:
     head = f"- **{team}** (últimos {form['window']} vs temporada, {form['season_n']} partidos de liga/temporada"
     head += (f"; calendario reciente {cal['lectura']}: rivales {cal['puntos_por_partido_rivales']} pts/partido "
              f"vs media {cal['media_liga']})" if cal else ")")
+    if form.get("tabla"):
+        head += f" · fuerza medida en su liga ({form['tabla'].split(': ', 1)[-1]}), no comparable con la del rival de hoy"
     lines = [head]
     for name, m in form["metrics"].items():
         lines.append(f"  - {name.replace('_', ' ')}: temporada {m['temporada_ajustado']} → recientes "

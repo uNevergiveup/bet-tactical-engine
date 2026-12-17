@@ -171,6 +171,12 @@ SENIOR_COMPETITION_IDENTITIES = {
 # local/visitante ni categoría.
 VERIFIED_COMPETITION_LABEL_ALIASES = {
     (344, "bolivia"): ("division profesional", "división profesional"),
+    # Bwin titula el evento "<local> - <visitante> <competición> Fútbol"; estas etiquetas
+    # son las que aparecen ahí para copas/continentales con nombre distinto al de API-Football.
+    (848, "world"): ("uefa conference league", "uefa europa conference league", "europa conference league",
+                     "conference league"),
+    (330, "kuwait"): ("liga de kuwait", "kuwait premier league", "premier league kuwait"),
+    (90, "netherlands"): ("knvb beker", "copa knvb", "copa de holanda", "copa de paises bajos", "knvb cup"),
 }
 
 
@@ -191,11 +197,48 @@ def verified_candidate_aliases() -> tuple[tuple[str, tuple[str, ...]], ...]:
     output = []
     for row in document.get("aliases", []):
         variants = row.get("variants")
-        if (row.get("status") not in {"VERIFIED_NOMINAL", "VERIFIED_REPOSITORY"} or
+        if (row.get("status") not in {"VERIFIED_NOMINAL", "VERIFIED_REPOSITORY", MANUAL_ALIAS_STATUS} or
                 not row.get("canonical") or not row.get("evidence") or not isinstance(variants, list)):
             continue
         output.append((str(row["canonical"]), tuple(str(value) for value in variants if value)))
     return tuple(output)
+
+
+# Nombre que Bwin usa y que el usuario ha comprobado a mano en la página del partido.
+MANUAL_ALIAS_STATUS = "VERIFIED_MANUAL_USER"
+_REGISTRY_PATH = Path(__file__).resolve().parent / "config" / "bwin_team_aliases.json"
+
+
+def register_manual_alias(canonical: str, variant: str, evidence: str, path: Path | None = None) -> dict:
+    """Añade al registro el nombre de Bwin (`variant`) de un equipo de API-Football (`canonical`).
+
+    Solo amplía la búsqueda de candidatos: el orden local/visitante, la competición, la categoría y la hora siguen
+    siendo puertas independientes. Cada alta queda con su evidencia para poder auditarla o quitarla después."""
+    canonical = " ".join(str(canonical or "").split())
+    variant = " ".join(str(variant or "").split())
+    evidence = " ".join(str(evidence or "").split())
+    if not canonical or not variant or not evidence:
+        raise ValueError("ALIAS_FIELDS_REQUIRED")
+    if norm(canonical) == norm(variant):
+        raise ValueError("ALIAS_SAME_NAME")
+    path = path or _REGISTRY_PATH
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if (document.get("schema_version") != "1.0-bwin-team-alias-registry" or
+            document.get("policy") != "CANDIDATE_RETRIEVAL_ONLY_NEVER_IDENTITY_CONFIRMATION"):
+        raise ValueError("ALIAS_REGISTRY_INVALID")
+    rows = document.setdefault("aliases", [])
+    row = next((r for r in rows if norm(str(r.get("canonical", ""))) == norm(canonical)), None)
+    if row is None:
+        row = {"canonical": canonical, "variants": [], "scope": "CLUB", "status": MANUAL_ALIAS_STATUS,
+               "evidence": evidence}
+        rows.append(row)
+    row.setdefault("variants", [])
+    if norm(variant) not in {norm(v) for v in row["variants"]} and norm(variant) != norm(canonical):
+        row["variants"].append(variant)
+    row.setdefault("manual_evidence", []).append({
+        "variant": variant, "evidence": evidence, "registered_at_utc": datetime.now(timezone.utc).isoformat()})
+    path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return row
 
 
 VERIFIED_CANDIDATE_ALIASES = verified_candidate_aliases()
@@ -579,6 +622,9 @@ def competition_similarity(competition: str, evidence: str, *, league_id=None,
     if not expected or not observed:
         return 0.0
     aliases = VERIFIED_COMPETITION_LABEL_ALIASES.get((league_id, norm(country)))
+    if not aliases and league_id in (848, 90):
+        # El país de la liga varía entre fuentes (World/Europe/Mundo); el id basta.
+        aliases = next((v for (lid, _c), v in VERIFIED_COMPETITION_LABEL_ALIASES.items() if lid == league_id), None)
     if aliases and any(re.search(rf'(?<![a-z0-9]){re.escape(norm(alias))}(?![a-z0-9])', observed)
                        for alias in aliases):
         return 1.0
@@ -1455,11 +1501,20 @@ def inspect_event(browser, result: dict, fixture: dict, navigation_timeout: int,
         observation["status"] = "OPENED"
         # The event shell may finish navigation before the real title is hydrated.
         # Wait only for a generic shell; a different team title still fails identity.
-        for _ in range(12):
-            title = page.title()
-            if norm(title) not in ('', 'bwin'):
+        for attempt in range(2):
+            for _ in range(24 if attempt == 0 else 30):
+                title = page.title()
+                if norm(title) not in ('', 'bwin'):
+                    break
+                page.wait_for_timeout(500)
+            if norm(page.title()) not in ('', 'bwin'):
                 break
-            page.wait_for_timeout(500)
+            if attempt == 0:
+                # Páginas pesadas (Conference League con promos) a veces no hidratan: un reintento.
+                try:
+                    page.reload(wait_until="domcontentloaded", timeout=timeout)
+                except Exception:
+                    break
         # Wait briefly for Angular scoreboard header (.event-time) or JSON-LD to hydrate
         header = page.locator('ms-event-details-main ms-prematch-scoreboard .event-time')
         for _ in range(8):

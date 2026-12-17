@@ -138,15 +138,50 @@ class PickLlmCheckCommandTest(TestCase):
         self.assertIn("PICK_LLM_SIN_ANCLA_DEL_MOTOR", out)
 
     def test_prop_pick_llm_requires_confirmed_starter(self):
+        # 2026-12-13: sin XI publicado pasa (la casa anula el prop si no sale de titular); el T-75 veta.
         rc, out = self._run(_pick("SHOTS", (5.0,)))
-        self.assertEqual(rc, 1)
-        self.assertIn("PICK_LLM_PROP_JUGADOR_NO_TITULAR(SIN_XI_CONFIRMADO)", out)
+        self.assertEqual(rc, 0, out)
         bench = {"confirmed_complete_22": True, "api_roster": [{"name": "Ricardo Horta", "role": "SUPLENTE"}]}
         rc, out = self._run(_pick("SHOTS", (5.0,)), lineup=bench)
         self.assertIn("NO_TITULAR(SUPLENTE)", out)
         starter = {"confirmed_complete_22": True, "api_roster": [{"name": "R. Horta", "role": "TITULAR"}]}
         rc, out = self._run(_pick("SHOTS", (5.0,)), lineup=starter)
         self.assertEqual(rc, 0, out)
+
+    def test_prop_pick_llm_rejects_player_who_does_not_complete_matches(self):
+        # 2026-12-13 (caso Prass, cambiado en el 50'): solo un TITULAR_SOLIDO puede ser PICK_LLM de prop.
+        starter = {"confirmed_complete_22": True, "api_roster": [{"name": "R. Horta", "role": "TITULAR"}]}
+        for clase, ok in (("ROTATIVO", False), ("TITULAR_CON_RELEVOS", False), ("TITULAR_SOLIDO", True)):
+            numbers = {"filas": [{"selection_id": "SHOTS", "ancla": {"p": 0.50, "fuente": "MERCADO_SIN_MARGEN"},
+                                  "perfil_minutos": {"clase": clase, "fiable": clase == "TITULAR_SOLIDO",
+                                                     "titularidades": 4, "apariciones": 6,
+                                                     "minutos_medios_titular": 71, "salidas_antes_75": 2}}]}
+            (self.refresh / "1575555" / "numeros_motor.json").write_text(json.dumps(numbers), encoding="utf-8")
+            rc, out = self._run(_pick("SHOTS", (5.0,)), lineup=starter)
+            self.assertEqual(rc, 0 if ok else 1, out)
+            if not ok:
+                self.assertIn("PICK_LLM_PROP_MINUTOS_NO_FIABLES", out)
+
+    def test_prop_pick_llm_rejects_adverse_or_unstable_role(self):
+        # 2026-12-13 (caso Højbjerg): titular y minutos no bastan; el rol de hoy o su inestabilidad veta.
+        starter = {"confirmed_complete_22": True, "api_roster": [{"name": "R. Horta", "role": "TITULAR"}]}
+        minutes = {"clase": "TITULAR_SOLIDO", "fiable": True, "titularidades": 8, "apariciones": 8,
+                   "minutos_medios_titular": 90, "salidas_antes_75": 0}
+        cases = (
+            ({"efecto": "ADVERSO", "direccion": "MAS_ATRASADO", "hoy": {"clase": "MEDIO_DEFENSIVO", "grid": "3:1"},
+              "habitual": {"clase_habitual": "MEDIO_OFENSIVO", "nivel": "ESTABLE"}}, "PICK_LLM_PROP_ROL_ADVERSO"),
+            ({"efecto": "SIN_XI", "habitual": {"nivel": "INESTABLE", "nota": "3 de 8 como mediapunta"}},
+             "PICK_LLM_PROP_ROL_INESTABLE"),
+            ({"efecto": "FAVORABLE", "habitual": {"nivel": "ESTABLE"}}, None),
+        )
+        for check, token in cases:
+            numbers = {"filas": [{"selection_id": "SHOTS", "ancla": {"p": 0.50, "fuente": "MERCADO_SIN_MARGEN"},
+                                  "perfil_minutos": minutes, "perfil_rol": check}]}
+            (self.refresh / "1575555" / "numeros_motor.json").write_text(json.dumps(numbers), encoding="utf-8")
+            rc, out = self._run(_pick("SHOTS", (5.0,)), lineup=starter)
+            self.assertEqual(rc, 1 if token else 0, out)
+            if token:
+                self.assertIn(token, out)
 
 
 class XiManualHelperTest(TestCase):
@@ -278,8 +313,11 @@ class EngineNumbersTest(TestCase):
                          (0.177, "MERCADO_SIN_MARGEN"))
         self.assertEqual(anchor_for(0.33, None, "NO_ACREDITADA", price_p=0.25, sample_n=20, family="HT_OR_FT"),
                          (0.25, "PRECIO_SIN_MARGEN_MAX_2VIAS"))
-        self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40, family="GOALS_TEAM"),
+        self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40, family="GOALS_FT"),
                          (0.46, "MERCADO_SIN_MARGEN+DATOS"))
+        # Por equipo tampoco (auditoría del 2026-12-14: el motor comprime al favorito).
+        self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40, family="GOALS_TEAM"),
+                         (0.4, "MERCADO_SIN_MARGEN"))
         # Calibrada: la p con la que decide la política (acercada al mercado), no la cruda.
         self.assertEqual(anchor_for(0.587, 0.497, "LIMITADA", p_engine=0.542), (0.542, "MODELO"))
         self.assertEqual(anchor_for(0.47, 0.389, "LIMITADA"), (0.47, "MODELO"))
@@ -321,11 +359,11 @@ class EngineNumbersTest(TestCase):
             candidate_ids={"OV15"},
             candidate_decisions={"OV15": {"status": "SOLO_EXPLORATORIO_CALIBRACION_NO_ACREDITADA"}})
         row = numbers["filas"][0]
-        # Columbus más de 1,5: n=16 da peso 0,4 a los datos -> 0,3892 + 0,4 x (0,4705 - 0,3892).
-        self.assertEqual(row["ancla"], {"p": 0.4217, "fuente": "MERCADO_SIN_MARGEN+DATOS"})
+        # Columbus más de 1,5 (por equipo): sin empuje de datos desde el 2026-12-14 (antes 0,4217 +DATOS).
+        self.assertEqual(row["ancla"], {"p": 0.3892, "fuente": "MERCADO_SIN_MARGEN"})
         self.assertFalse(row["puede_tener_stake_motor"])
-        self.assertEqual(row["pp_hasta_ev_minimo"], 1.3)  # 1,03 / 2,37 = 0,4346 -> +1,3 pp sobre 0,4217
-        self.assertEqual(row["pp_para_pick_llm"], 2.0)  # pero un PICK_LLM pide al menos +2 pp de contexto
+        self.assertEqual(row["pp_hasta_ev_minimo"], 4.5)  # 1,03 / 2,37 = 0,4346 -> +4,5 pp sobre 0,3892
+        self.assertEqual(row["pp_para_pick_llm"], 4.5)  # por encima del mínimo de +2 pp de contexto
         self.assertIn("stake del motor posible: NO", candidate_summary_lines(numbers)[0])
 
     def test_player_prop_gets_conservative_price_anchor_and_engine_reference(self):

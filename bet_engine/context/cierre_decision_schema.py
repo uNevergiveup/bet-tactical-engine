@@ -43,7 +43,9 @@ REQUIRED_KEYS = frozenset({"decision", "selection_id", "stake_pct", "veto_reason
 # Clave opcional (2026-12-05): mercados alternativos que el cierre prefiere, solo en papel. Nunca
 # llevan stake ni cuentan para la regla de monotonía; se registran en `llm_pivots` para medir si
 # los pivotes del LLM ganan dinero y baten a la cuota de cierre (bet_engine/ledger/llm_pivots.py).
-OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors", "pick_secundario", "pick_respaldo"})
+OPTIONAL_KEYS = frozenset({"paper_pivots", "p_llm", "context_factors", "pick_secundario", "pick_respaldo",
+                           # 2026-12-14: firma de quién escribe el cierre (`bet_engine/analytics/analyst_mark.py`).
+                           "analista", "analista_modelo"})
 MAX_PAPER_PIVOTS = 3
 # Pick secundario (decisión del usuario, 2026-12-07): un prop de jugador "arriesgado" (goleador,
 # tarjeta, tiros...) además de la decisión principal. Sin stake, a unidad fija, no cuenta para la

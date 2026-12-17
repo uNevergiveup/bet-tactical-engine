@@ -77,19 +77,65 @@ class PicksViewTest(unittest.TestCase):
         self.assertEqual(match["decision_final"], "NO_BET")
         self.assertEqual(match["refresh_vigente"], R2)
         current = [(p["tipo"], p["selection_id"]) for p in match["picks"] if p["vigente"]]
-        self.assertEqual(current, [("FINALISTA", "CAND"), ("RESPALDO", "O25"), ("SECUNDARIO", "GORDON"),
-                                   ("PIVOTE", "PIV_NEW"), ("AUTO_MOTOR", "AUTO")])
+        self.assertEqual(current, [("RESPALDO", "O25"), ("SECUNDARIO", "GORDON"), ("PIVOTE", "PIV_NEW")])
+        # 2026-12-14: el candidato vetado (NO BET sobre CAND) y el del motor no elegido salen de la pantalla.
+        gone = {(p["tipo"], p["selection_id"]): p for p in match["descartados_cierre"]}
+        self.assertEqual(set(gone), {("FINALISTA", "CAND"), ("AUTO_MOTOR", "AUTO")})
+        self.assertEqual(gone[("FINALISTA", "CAND")]["motivo_descarte"], "VETADO_EN_CIERRE")
+        self.assertEqual(gone[("AUTO_MOTOR", "AUTO")]["motivo_descarte"], "NO_ELEGIDO_EN_CIERRE")
+        self.assertTrue(all(p["estado"] == "DESCARTADO_EN_CIERRE" for p in gone.values()))
+        self.assertEqual(match["veto_cierre"]["selection_id"], "CAND")
+        # Resultado hipotético de solo lectura: sin liquidar aquí, ni acierto ni error de veto.
+        self.assertTrue(all("resultado_hipotetico" in p and p["veto_acierto"] is None for p in gone.values()))
+        self.assertEqual(match["descartados_resumen"]["total"], 2)
         # Prefinalista y ajuste de contexto repiten la selección de la decisión final: una sola fila.
-        self.assertEqual(match["picks"][0]["tambien_como"], ["Prefinalista", "Ajuste de contexto"])
-        self.assertEqual(match["picks"][0]["tambien_como_tipos"], ["PREFINALISTA", "AJUSTE_LLM"])
+        self.assertEqual(gone[("FINALISTA", "CAND")]["tambien_como"], ["Prefinalista", "Ajuste de contexto"])
+        self.assertEqual(gone[("FINALISTA", "CAND")]["tambien_como_tipos"], ["PREFINALISTA", "AJUSTE_LLM"])
         history = [(p["tipo"], p["selection_id"], p["refresh_id"]) for p in match["picks"] if not p["vigente"]]
         self.assertEqual(sorted(history), [("FINALISTA", "CAND", R1), ("PIVOTE", "PIV_OLD", R1)])
         by_sid = {(p["tipo"], p["selection_id"]): p for p in match["picks"] if p["vigente"]}
-        self.assertEqual(by_sid[("FINALISTA", "CAND")]["estado"], "SIN_APUESTA")
-        self.assertEqual(by_sid[("FINALISTA", "CAND")]["mercado"], "Resultado al min. 60:00")
+        self.assertEqual(gone[("FINALISTA", "CAND")]["estado_original"], "SIN_APUESTA")
+        self.assertEqual(gone[("FINALISTA", "CAND")]["mercado"], "Resultado al min. 60:00")
         self.assertEqual(by_sid[("PIVOTE", "PIV_NEW")]["estado"], "GANADA")
         self.assertEqual(by_sid[("RESPALDO", "O25")]["refresh_id"], R2)
         self.assertNotIn("PREFINALISTA", doc["counts"])
+        # 2026-12-13: ranking por partido (top + trazabilidad) y entre partidos.
+        self.assertIn("ranking_dia", doc)
+        ranked = [p for p in match["picks"] if p.get("ranking")]
+        self.assertEqual(sum(1 for p in ranked if p["ranking"]["es_top"]), 1)
+        self.assertEqual(match["top_pick"]["selection_id"], next(p["selection_id"] for p in ranked if p["ranking"]["es_top"]))
+        self.assertEqual(sorted(match["otros_picks"]), sorted(p["selection_id"] for p in ranked if not p["ranking"]["es_top"]))
+        self.assertTrue(all(p["ranking"]["seccion"] == "TRAZABILIDAD" for p in ranked if not p["ranking"]["es_top"]))
+
+    def test_veto_outcome(self) -> None:
+        self.assertEqual(picks_view._veto_outcome("PERDIDA"), {"resultado_hipotetico": "PERDIDA", "veto_acierto": True})
+        self.assertEqual(picks_view._veto_outcome("GANADA")["veto_acierto"], False)
+        self.assertIsNone(picks_view._veto_outcome("NULA")["veto_acierto"])
+        self.assertEqual(picks_view._veto_outcome(None)["resultado_hipotetico"], "PENDIENTE")
+        res = picks_view.veto_summary([{"descartados_cierre": [{"veto_acierto": True}, {"veto_acierto": True},
+                                                                {"veto_acierto": False}, {"veto_acierto": None}]}])
+        self.assertEqual((res["vetos_correctos"], res["vetos_erroneos"], res["sin_resultado"]), (2, 1, 1))
+        self.assertAlmostEqual(res["acierto_veto"], 0.6667, places=4)
+
+    def test_discarded_only_with_valid_close(self) -> None:
+        # Sin cierre, el candidato sigue en pantalla.
+        other = self._match(picks_view.list_picks(self.db), OTHER)
+        self.assertEqual([p["selection_id"] for p in other["picks"]], ["OTRO"])
+        self.assertEqual(other["descartados_cierre"], [])
+        self.assertIsNone(other["veto_cierre"])
+        # Cierre con formato inválido: no descarta nada.
+        with sqlite3.connect(self.db) as conn:
+            _decision(conn, OTHER, R2, decision="INVALIDO_FORMATO", sid=None, status="INVALIDO_FORMATO")
+        other = self._match(picks_view.list_picks(self.db), OTHER)
+        self.assertIn("OTRO", [p["selection_id"] for p in other["picks"]])
+        self.assertEqual(other["descartados_cierre"], [])
+        # NO BET global (sin selección): el candidato y la fila de la decisión salen de la pantalla.
+        with sqlite3.connect(self.db) as conn:
+            _decision(conn, OTHER, "2026-12-09_20-00-00_auto", decision="NO_BET", sid=None)
+        other = self._match(picks_view.list_picks(self.db), OTHER)
+        self.assertEqual([p for p in other["picks"] if p["vigente"]], [])
+        self.assertEqual({p["motivo_descarte"] for p in other["descartados_cierre"]}, {"VETO_GLOBAL_DEL_CIERRE"})
+        self.assertEqual(other["decision_final"], "NO_BET")
 
     def test_invalid_later_decision_does_not_replace_valid_one(self) -> None:
         with sqlite3.connect(self.db) as conn:
@@ -120,7 +166,8 @@ class PicksViewTest(unittest.TestCase):
         match = self._match(picks_view.list_picks(self.db, outputs_root=outputs))
         self.assertEqual(match["marcador"], {"ft": [1, 1], "ht": [0, 1], "status": "FT", "corners": [7, 3],
                                              "amarillas": [2, 4], "rojas": [0, 1]})
-        by_sid = {(p["tipo"], p["selection_id"]): p for p in match["picks"] if p["vigente"]}
+        by_sid = {(p["tipo"], p["selection_id"]): p for p in [*match["picks"], *match["descartados_cierre"]]
+                  if p["vigente"]}
         self.assertEqual(by_sid[("FINALISTA", "CAND")]["liquidacion"], "PERDIDA")
         self.assertEqual(by_sid[("FINALISTA", "CAND")]["familia"], "RESULT_AT_MINUTE")
         self.assertEqual(by_sid[("AUTO_MOTOR", "AUTO")]["liquidacion"], "SIN_LIQUIDACION")

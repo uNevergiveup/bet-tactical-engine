@@ -694,13 +694,27 @@ def _late_dossier(event_dir):
             "context_flags": doc.get("context_flags") or [], "late": True}
 
 
-def _adjusted_form(pre):
-    """Forma reciente vs temporada ajustada por la fuerza de los rivales (para la ficha)."""
-    from bet_engine.modeling.opponent_strength import team_adjusted_form
+def _adjusted_form(pre, domestic=None):
+    """Forma reciente vs temporada ajustada por la fuerza de los rivales (para la ficha). En copa
+    (sin tabla de la competición de hoy) usa la tabla de liga de cada equipo (`domestic`, de
+    `collect_inputs`, 2026-12-15). Solo la ficha: la tabla del motor (`pre["opponent_strength"]`) no cambia."""
+    from bet_engine.modeling.opponent_strength import league_strength_table, team_adjusted_form
 
     table = pre.get("opponent_strength")
     obs = pre.get("statistical_observations") or {}
-    return {side: team_adjusted_form(obs.get(side) or [], table) for side in ("home", "away")}
+    out = {}
+    for side in ("home", "away"):
+        side_table, source = table, None
+        dom = (domestic or {}).get(side) or {}
+        if not side_table and dom.get("groups"):
+            side_table = league_strength_table([{"league": {"standings": dom["groups"]}}],
+                                               dom.get("league_id"), dom.get("season"))
+            source = f"LIGA_DOMESTICA: {dom.get('league')}" if side_table else None
+        form = team_adjusted_form(obs.get(side) or [], side_table)
+        if source:
+            form["tabla"] = source
+        out[side] = form
+    return out
 
 
 def _match_dossier(steps, args, event_dir, target, pre, now, options=None):
@@ -739,7 +753,7 @@ def _match_dossier(steps, args, event_dir, target, pre, now, options=None):
                                 h2h_rows=inputs["h2h_rows"], target_row=inputs["target_row"],
                                 history_cap=getattr(args, "dossier_history", 20), now_utc=now.isoformat(),
                                 prop_options=options)
-        dossier["forma_ajustada_por_rival"] = _adjusted_form(pre)
+        dossier["forma_ajustada_por_rival"] = _adjusted_form(pre, inputs.get("domestic_standings"))
     except Exception as exc:  # noqa: BLE001 - regla 9: nunca aborta prepare
         print(f"  [WARN] ficha del partido {target['fixture_id']} no generada: {exc}")
         return {"status": "NO_DISPONIBLE", "reason": f"ERROR: {type(exc).__name__}: {exc}"}
@@ -787,7 +801,7 @@ def _analysis_interest(row):
     (altitud, cambio de técnico, bajas de habituales, descanso), margen bajo de la casa y que el
     motor ya vea alguna opción autorizada. Transparente y aditivo; nunca autoriza nada."""
     dossier = row.get("match_dossier") or {}
-    suff = {"SUFICIENTE": 3.0, "LIMITADA": 1.5}.get(dossier.get("sufficiency"), 0.0)
+    suff = {"SUFICIENTE": 3.0, "LIMITADA": 1.5, "LIMITADA_SOLO_RESULTADOS": 1.0}.get(dossier.get("sufficiency"), 0.0)
     flags = dossier.get("context_flags") or []
     info = min(3, sum(1 for f in flags if any(k in f for k in (
         "ALTITUD", "CAMBIO_DE_ENTRENADOR", "BAJAS_DE_HABITUALES", "DESCANSO_CORTO", "CONGESTION", "CRUCES_SEGUIDOS"))))
@@ -872,7 +886,10 @@ def _market_review_rules():
         "confirmar; explica el XI probable y sus variantes en lineup_condition. Desde 2026-12-08 el flag ya no aparta "
         "a un mercado colectivo del cierre sin XI: el cierre decide con el XI probable (picks tempranos, antes de que "
         "la cuota se ajuste) y el refresh de T-75 solo puede vetar si el XI real rompe la tesis. Los props de jugador "
-        "sí esperan al XI.",
+        "tampoco esperan al XI desde 2026-12-13 (si el jugador no es titular la casa anula la apuesta): se deciden con el titular probable. "
+        "**Antes de elegir un prop mira su rol: el motor no sabe si hoy juega más atrás o más adelante que su historial (Højbjerg, pivote, con «2+ tiros»); el cierre lo comprobará con el XI y vetará un rol adverso.** "
+        "**Antes de elegir un prop mira su `perfil_minutos` (numeros_preseleccion): solo un `TITULAR_SOLIDO` (titular fijo que suele completar el partido) es candidato; "
+        "ROTATIVO, SUPLENTE, TITULAR_CON_RELEVOS o MUESTRA_CORTA no, y explica en case_for si es capitán o pieza intocable.**",
         "Compara el precio con una estimación acreditada para el mismo contrato. Usa 1/cuota como umbral bruto en contratos binarios sin devolución.",
         "Revisa `quant_policy` en cada opción: prioriza contratos con `bet_authorized = true` o `CANDIDATO_PROP_PENDIENTE_XI` (`GOALS_FT` con n>=12 y EV>=+5%, "
         "y `PLAYER_PROPS` de tiros/faltas con muestra titular). Descarta opciones con `leak_guard_blocked = true` (Córners UNDER con n<14, 1ª parte con muestra corta), "
@@ -971,9 +988,9 @@ def _preselection_reach_lines(results, per_fixture=5):
         "Regla: un prefinalista sin stake autorizado por el motor debe pedir como mucho `pp_max_preseleccion`: el "
         f"{PRESELECTION_MAX_PP_REL:.0%} del ancla, entre {PRESELECTION_MAX_PP:+.1f} y {PRESELECTION_MAX_PP_CAP:+.1f} pp "
         "(una cuota baja pide más pp absolutos por el margen, pero el mismo salto relativo). "
-        f"**Franja preferida de cuotas: {lo:.2f}–{hi:.2f}** (`en_franja_preferida`). Elige primero dentro de ella; "
-        "una cuota fuera de la franja solo si es claramente el mejor ángulo del partido, y entonces "
-        "`exploratory_reason` debe decir por qué compensa el riesgo de esa cuota. "
+        f"Referencia de cuotas {lo:.2f}–{hi:.2f} (`en_franja_preferida`): es solo informativa, **no hay restricción de "
+        "cuota** (decisión del usuario, 2026-12-13): una cuota de 3,00 es válida si los datos y el análisis la "
+        "sostienen. "
         "En `exploratory_reason` di cuántos pp pide y qué hecho concreto, todavía no recogido por la cuota (baja "
         "reciente, rol nuevo, incentivo, descanso, clima, árbitro), podría cubrirlos. Si ningún mercado del partido "
         "queda a tiro, no lo elijas: un NO_BET seguro no merece research ni cierre. `hour-batch-research` y "
@@ -1018,7 +1035,7 @@ def _preselection_reach_lines(results, per_fixture=5):
             rel = pp / max(float(nums.get("ancla") or 0.0), 0.01)
             # Carril de valor frente a Pinnacle (2026-12-10): primero, aunque la cuota sea alta o no llegue a PICK_LLM.
             ranked.append(((not external_value, not nums.get("stake_motor_autorizado"), preselection_reach(nums) is not None,
-                            not nums.get("en_franja_preferida"), rel),
+                            rel),
                            pp, option, nums))
         ranked.sort(key=lambda t: t[0])
         if not ranked:
@@ -1029,10 +1046,9 @@ def _preselection_reach_lines(results, per_fixture=5):
         in_band = sum(1 for _, _, _, nums in ranked if preselection_reach(nums) is None and nums.get("en_franja_preferida"))
         lines.append(f"- {row['fixture_id']} {row['home']} – {row['away']}: {within} opciones a tiro con ancla "
                      f">= {PRESELECTION_LIST_MIN_ANCHOR:.0%} (<= `pp_max_preseleccion` o con stake del motor), "
-                     f"{in_band} en la franja {lo:.2f}–{hi:.2f}. Las más cercanas:")
+                     f"{in_band} entre {lo:.2f} y {hi:.2f}. Las más cercanas:")
         for _, pp, option, nums in ranked[:per_fixture]:
             stake = " · stake del motor AUTORIZADO" if nums.get("stake_motor_autorizado") else ""
-            stake += "" if nums.get("en_franja_preferida") else " · fuera de franja"
             if nums.get("pp_max_preseleccion") is not None and preselection_reach(nums) is not None:
                 stake += f" · pide más de {nums['pp_max_preseleccion']:+.1f} pp"
             if pp <= 0 and str(nums.get("fuente") or "").endswith(ANCHOR_BLEND_SUFFIX):
@@ -1155,7 +1171,7 @@ def _export_gemini(steps, output, packet, response):
         *_market_review_rules(),
         "Devuelve primero un inventario resumido por familia y después un bloque JSON separado con los prefinalistas.",
         "Incluye en cada candidato fixture_id, selection_id, role (prefinalist o reserve), case_for, lineup_condition, requires_confirmed_xi y watch_players (opcional).",
-        f'Formato raíz {json.dumps({"packet_id": packet["packet_id"], "candidates": []})}',
+        f'Formato raíz {json.dumps({"packet_id": packet["packet_id"], "candidates": [], "analista": "gemini_carbon"})}',
     ])
     print(f"  inventario_gemini: {inventory}")
     print(f"  prompt_gemini: {prompt}")
@@ -1574,7 +1590,10 @@ def prepare(args, steps):
         "jugadores tal como salen en la ficha o en el catálogo, p. ej. \"Ricardo Horta\", nunca roles genéricos como "
         "\"Portero titular de X\" o \"Centrales de X\"**, que el refresh no puede comprobar contra el XI). Opcionales: min_odd (número), "
         "exploratory (booleano) y exploratory_reason (texto). No añadas ninguna otra clave: el validador rechaza el archivo entero.",
-        f'Formato raíz {json.dumps({"packet_id": packet_id, "candidates": []})}',
+        f'Formato raíz {json.dumps({"packet_id": packet_id, "candidates": [], "analista": "<tu identificador>"})}',
+        "**Firma tu análisis** en la raíz con `\"analista\"`: `gemini_carbon`, `deepseek_api` o `claude_code` "
+        "(opcional `\"analista_modelo\"` con el modelo exacto). Se mide quién elige mejores prefinalistas; si lo "
+        "escribe Claude Code o se importa desde la consola con el selector, la marca se pone sola.",
         "", "Los mercados ampliados y el inventario completo de cada captura quedan en el catálogo por evento.",
     ]
     for row in results:
@@ -1673,7 +1692,11 @@ def _read_shortlist(steps, run, slot, folder, path):
             "(--shortlist debe apuntar al archivo prefinalistas.json, no al directorio del paquete)"
         )
     response = json.loads(raw.decode("utf-8-sig"))
-    if not isinstance(response, dict) or set(response) != {"packet_id", "candidates"}:
+    # Además de packet_id y candidates, solo la marca de analista (2026-12-14, `analyst_mark`).
+    from bet_engine.analytics.analyst_mark import SHORTLIST_KEYS
+
+    if (not isinstance(response, dict) or not {"packet_id", "candidates"} <= set(response)
+            or set(response) - {"packet_id", "candidates", *SHORTLIST_KEYS}):
         raise ValueError("INVALID_HOUR_SHORTLIST_SCHEMA")
     packet_id = response["packet_id"]
     if not isinstance(packet_id, str) or len(packet_id) != 32 or any(c not in "0123456789abcdef" for c in packet_id):
@@ -1980,8 +2003,8 @@ def _print_refresh_schedule(selections, rows, packet_root=None):
     for item, _row, option in selections:
         fid = item["fixture_id"]
         # 2026-12-08: solo los props esperan al XI; los colectivos se deciden sin XI aunque sean sensibles a él.
-        needs_xi = seen.get(fid, False) or _waits_for_confirmed_xi(option)
-        seen[fid] = needs_xi
+        # 2026-12-13: tampoco los props esperan al XI (el prop de un no titular se anula).
+        seen[fid] = seen.get(fid, False)
     for fid, needs_xi in sorted(seen.items(), key=lambda kv: rows[kv[0]]["kickoff_utc"]):
         row = rows[fid]
         plan = refresh_schedule(row["kickoff_utc"], needs_xi)
@@ -2168,6 +2191,10 @@ def research(args, steps):
             "Conserva al inicio del informe las líneas de metadatos (`fixture_id`, `event_id`, `analysis_cutoff_utc`, `generated_at_utc`) "
             "tal como están. No escribas otra cabecera de metadatos ni inventes horas: la hora válida del informe es la de su "
             "recepción, y una hora de generación posterior se marca como inventada.",
+            "Justo debajo de esas líneas añade una sola línea `fuente: <herramienta que generó el informe>` "
+            "(por ejemplo `fuente: Gemini Deep Research`, `fuente: Perplexity` o `fuente: DeepSeek`) para saber de dónde viene.",
+            "**Entrega solo texto Markdown: cero imágenes.** No generes ni incluyas imágenes, gráficos, diagramas, capturas, "
+            "iconos ni enlaces de imagen (`![...](...)`); si necesitas una tabla, que sea una tabla Markdown de texto.",
             "Empieza el informe con el **scouting táctico** de cada equipo y el cruce (sección de arriba); después, "
             "redacta un informe claro y estructurado con: hechos confirmados/probables, fuentes enlazadas con medio y fecha de publicación, "
             "contradicciones detectadas, impacto concreto en cada candidato evaluado, faltantes críticos y una conclusión cualitativa. "
@@ -3149,14 +3176,31 @@ def _refresh_player_layer(steps, args, root, run, target, record, event_output, 
         offers = [entry for entry in catalog.get("entries") or [] if _usable_offer(entry)]
         linked, coverage, _ = link_player_props(offers, history, pre, now, duel_factors=defender_factors(duels))
         roster = {(p.get("side"), p.get("player_id")): p.get("role") for p in lineup.get("api_roster") or []}
+        roster_entry = {(p.get("side"), p.get("player_id")): p for p in lineup.get("api_roster") or []}
+        formations_today = lineup.get("formations") or {}
+        profiles_today = {}
+        if lineup.get("confirmed_complete_22"):
+            from bet_engine.context.hour_batch_players import player_profiles as _profiles
+
+            profiles_today = _profiles(history, pre, now, params=params)
         by_sid = {entry["selection_id"]: entry for entry in offers}
         for sid, evidence in linked.items():
             entry = by_sid.get(sid) or {}
             odd = float(entry["odd"]) if entry.get("odd") is not None else None
             role = roster.get((evidence.get("side"), evidence.get("player_id")))
+            me = roster_entry.get((evidence.get("side"), evidence.get("player_id"))) or {}
+            confirmed_xi = bool(lineup.get("confirmed_complete_22")) and role == "TITULAR"
             policy = evaluate_player_prop_quant(
                 evidence, odd=odd, market_family=entry.get("market_family"),
-                lineup_role=role, lineup_confirmed=bool(lineup.get("confirmed_complete_22")))
+                lineup_role=role, lineup_confirmed=bool(lineup.get("confirmed_complete_22")),
+                role_today_grid=me.get("grid") if confirmed_xi else None,
+                role_today_formation=formations_today.get(evidence.get("side")) if confirmed_xi else None)
+            if confirmed_xi:
+                from bet_engine.context.player_role_zone import direct_markers
+
+                policy["role_markers"] = direct_markers(
+                    me, lineup.get("api_roster") or [], formations_today, profiles_today,
+                    family=entry.get("market_family"), opponent_factor=evidence.get("opponent_factor"))
             for key in ("duel_factor", "duel_attacker"):
                 if evidence.get(key) is not None:
                     policy[key] = evidence[key]
@@ -3222,13 +3266,15 @@ def refresh(args, steps):
         for item, row, option in previous:
             reason = None
             if effective_mode == "sin-xi":
-                if _waits_for_confirmed_xi(option):
-                    reason = "MARKET_SCOPE_REQUIRES_CONFIRMED_XI"
-                elif item.get("requires_confirmed_xi", True) is not False:
-                    # 2026-12-08: ya no se aparta; se decide con el XI probable y T-75 puede vetar.
+                # 2026-12-08: los colectivos sensibles al XI ya no se apartan. 2026-12-13: tampoco los props
+                # de jugador: si el jugador no es titular Bwin/YoSports anula la apuesta (no hay riesgo), así
+                # que se decide con el XI probable y el refresh de T-75 (solo-veto) vuelve a comprobar al titular.
+                is_prop = _waits_for_confirmed_xi(option)
+                if is_prop or item.get("requires_confirmed_xi", True) is not False:
                     xi_sensitive.append({"selection_id": item.get("selection_id"),
                                          "lineup_condition": item.get("lineup_condition"),
-                                         "watch_players": item.get("watch_players") or []})
+                                         "watch_players": item.get("watch_players") or [],
+                                         "player_prop": bool(is_prop)})
             if reason:
                 pending.append({**item, "reason": reason})
             else:
@@ -3409,8 +3455,9 @@ def refresh(args, steps):
             "confirmadas y el patrón de rotación del entrenador. Escribe qué XI das por hecho y qué variante plausible "
             "rompería la tesis. Si una variante con probabilidad real la rompe, recógelo como `context_factor` negativo "
             "(o veta si es la más probable), no como falta de datos. Los `xi_sensitive_candidates` se deciden igual, con "
-            "ese XI probable; el refresh de T-75 (modo solo-veto) los contrastará con el XI real. Solo los "
-            "`pending_lineup_candidates` (props de jugador) quedan fuera de la decisión financiera hasta el XI. "
+            "ese XI probable; el refresh de T-75 (modo solo-veto) los contrastará con el XI real. Los props de jugador "
+            "también llegan en `xi_sensitive_candidates` (`player_prop: true`): si el jugador no es titular la casa anula "
+            "la apuesta, así que no es riesgo; razona su rol probable y vétalo si el XI probable lo deja fuera. "
             "En xi-confirmado, comprueba las condiciones de la tesis con la alineación registrada: posición real en el dibujo, "
             "emparejamientos frente a titulares reales del rival (descartando argumentos basados en jugadores que quedaron en el banquillo), "
             "riesgo de sustitución temprana y coherencia entre muestra larga y ventana reciente (últimas 3 y 5 titularidades).",
@@ -3469,8 +3516,7 @@ def refresh(args, steps):
             from bet_engine.ledger import store
 
             board = [r for r in numbers_doc.get("props_para_pick_secundario") or []
-                     if str(r.get("familia") or "PLAYER_SCORER").upper() in paper_pick_rules.SECONDARY_PROP_FAMILIES
-                     and float(r.get("cuota") or 99) <= paper_pick_rules.MAX_PAPER_ODD]
+                     if str(r.get("familia") or "PLAYER_SCORER").upper() in paper_pick_rules.SECONDARY_PROP_FAMILIES]
             if board:
                 lines.extend(["", "### Props de jugador para el pick secundario (motor vs precio)", "",
                               "Por familia, los props con más diferencia entre la p del motor (tasa por 90' del "
@@ -3535,13 +3581,14 @@ def refresh(args, steps):
             "PICK y PICK_TACTICO_PROP siempre lo exigen. "
             "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida. "
             "Opcional: si tu lectura futbolística señala otro mercado del catálogo mejor que el candidato "
-            "(nunca un «Menos de» de goles ni cuota > 2,30, salvo `VALOR_PINNACLE`; uno por guion), añade "
+            "(cualquier mercado y cualquier cuota que tu lectura sostenga, incluido un «Menos de» o una cuota de 3,00; "
+            "uno por guion), añade "
             '`"paper_pivots": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
             "(máximo 3). Es solo registro en papel: no lleva stake, no cambia la decisión ni la regla de monotonía; "
             "sirve para medir si tus pivotes baten al mercado. Ejecuta `check-cierre-decision` con `--cierre-json` "
             "para registrarlos en el ledger. "
             "Opcional también, **pick secundario** (el pick arriesgado o «rescatable»: goleador "
-            "o cualquier otra selección del catálogo hasta cuota 2,30; desde el 2026-12-11 ni tarjeta, tiros, faltas, "
+            "o cualquier otra selección del catálogo, sin tope de cuota; desde el 2026-12-11 ni tarjeta, tiros, faltas, "
             "entradas ni asistencias de jugador, que acertaron 1/19), aparte de la decisión principal y "
             "aunque esta sea NO_BET: "
             '`"pick_secundario": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
@@ -3553,6 +3600,9 @@ def refresh(args, steps):
             "explica en `reason` los datos que lo sostienen; si ninguno destaca, no lo pongas. Bwin anula el prop "
             "si el jugador no es titular.",
             "- " + _backup_pick_instruction(),
+            "- **Firma del analista:** añade al bloque JSON final `\"analista\": \"gemini_carbon\"`, "
+            "`\"deepseek_api\"` o `\"claude_code\"` (quién escribe este cierre). Se usa para medir qué analista "
+            "acierta más; la consola o el hook de Claude Code la graban también solos.",
             "- **Bajas y herederos:** con el XI confirmado, di quién ocupa el puesto de cada baja habitual de la ficha "
             "(bloques 'Sin <jugador>') y si eso abre o cierra algún prop o mercado de córners/goles; cita la muestra "
             "'sin él' y su tamaño (MUESTRA_INSUFICIENTE no prueba nada).",

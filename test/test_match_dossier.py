@@ -422,3 +422,38 @@ class ConfiguredZonesTest(TestCase):
         text = md._fmt_position(pos)
         self.assertIn("API-Football no publica las zonas", text)
         self.assertNotIn("sin premio", text)
+
+
+class FirstHalfProfileTest(TestCase):
+    """2026-12-13 (Napoli–Milan): «14 goles de 1.ª parte» eran goles, no partidos con gol."""
+
+    def test_counts_matches_with_goal_not_goals(self):
+        views = [{"ht_gf": 3, "ht_ga": 0}, {"ht_gf": 0, "ht_ga": 0}, {"ht_gf": 0, "ht_ga": 1},
+                 {"ht_gf": 0, "ht_ga": 0}, {"ht_gf": None, "ht_ga": None}]
+        fh = md.first_half_profile(views)
+        self.assertEqual((fh["n"], fh["any_goal"], fh["scored"], fh["conceded"], fh["goalless"]), (4, 2, 1, 1, 2))
+        self.assertEqual((fh["goals_for"], fh["goals_against"]), (3, 1))
+        self.assertIn("2/4 partidos con gol", md.fmt_first_half(fh))
+        self.assertEqual(md.first_half_profile([]), {"n": 0})
+
+    def test_h2h_flags_neutral_venue_and_other_coach(self):
+        d = {"venue_city_today": "Naples",
+             "sides": {"home": {"coach_regime": {"since": "2026-08-22"}},
+                       "away": {"coach_regime": {"since": "2026-08-23"}}}}
+        flags = md.h2h_flags(d, {"date": "2025-12-18", "venue": "H", "city": "Riyadh", "competition": "Super Cup"})
+        self.assertIn("SEDE_NEUTRAL", flags)
+        self.assertIn("ANTERIOR_AL_ENTRENADOR_ACTUAL_LOCAL", flags)
+        self.assertIn("ANTERIOR_AL_ENTRENADOR_ACTUAL_VISITANTE", flags)
+        self.assertEqual(md.h2h_flags(d, {"date": "2026-12-01", "venue": "H", "city": "Napoli", "competition": "Serie A"}), "")
+
+
+class CupNameWithoutTypeTest(TestCase):
+    """Las filas de `fixtures` no traen `type`: KNVB Beker y Taça de Portugal salían LIGA (2026-12-16)."""
+
+    def test_cups_with_non_english_names_are_cups(self):
+        for league_id, name in ((90, "KNVB Beker"), (96, "Taça de Portugal"), (143, "Copa del Rey")):
+            assert md.competition_kind({"id": league_id, "name": name}) == "COPA", name
+
+    def test_leagues_stay_leagues(self):
+        for league_id, name in ((88, "Eredivisie"), (94, "Primeira Liga")):
+            assert md.competition_kind({"id": league_id, "name": name}) == "LIGA", name

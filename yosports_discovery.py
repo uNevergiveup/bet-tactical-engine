@@ -310,6 +310,8 @@ CLUB_AFFIXES = STOP_TOKENS | {
     "tsv", "fsv", "tsg", "ssc", "ss", "as", "us", "asd", "rc", "rcd", "ud", "cs", "csd", "ca", "cd", "sad",
     "sac", "pfc", "kv", "krc", "kaa", "rsc", "ofk", "fsk", "pae", "mfk", "sfc", "fbc", "bsc", "ec", "cp", "esporte",
     "clube",
+    # Turquía: "B.B." / "BB" = Büyükşehir Belediyespor (ayuntamiento), no un equipo B.
+    "bb", "belediyespor", "buyuksehir", "belediye",
 }
 # Filiales, categorías inferiores y femenino: si el sobrante de un nombre es uno de estos, es otro equipo.
 RESERVE_TOKENS = {"b", "c", "ii", "iii", "2", "reserves", "reserve", "reservas", "res", "youth", "juvenil",
@@ -324,7 +326,9 @@ _TRANSLIT = str.maketrans({"æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "å": "
 
 
 def _club_core(name: str) -> list[str]:
-    words = re.sub(r"\b(u|sub)\s+(\d{2})\b", r"\1\2", norm(str(name or "").translate(_TRANSLIT))).split()
+    text = re.sub(r"\b(u|sub)\s+(\d{2})\b", r"\1\2", norm(str(name or "").translate(_TRANSLIT)))
+    text = re.sub(r"\bb\s+b\b", "bb", text)  # "B.B." llega como "b b" y se leería como filial
+    words = text.split()
     core = [w for w in words if w not in CLUB_AFFIXES or w in RESERVE_TOKENS]
     return core or words
 
@@ -360,6 +364,35 @@ def _same_domestic_country(fixture: dict, event: dict) -> bool:
     return f_key in e_keys
 
 
+def _load_alias_groups() -> list[frozenset]:
+    """Grupos de nombres del mismo club (config/yosports_team_aliases.json); fallo = sin alias."""
+    path = Path(__file__).resolve().parent / "config" / "yosports_team_aliases.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if doc.get("schema_version") != "1.0-yosports-team-alias-registry":
+        return []
+    return [frozenset(" ".join(_club_core(n)) for n in g["names"])
+            for g in doc.get("groups", []) if g.get("evidence") and len(g.get("names") or []) >= 2]
+
+
+ALIAS_GROUPS = _load_alias_groups()
+
+
+def _in_alias_group(a: list[str], b: list[str]) -> bool:
+    ka, kb = " ".join(a), " ".join(b)
+    return any(ka in g and kb in g for g in ALIAS_GROUPS)
+
+
+def shares_distinctive_token(api_name: str, yo_name: str) -> bool:
+    """Comparten una palabra propia (plaza o nombre, >= 5 letras) y ninguno es filial/categoría."""
+    a, b = set(_club_core(api_name)), set(_club_core(yo_name))
+    if (a ^ b) & RESERVE_TOKENS:
+        return False
+    return any(len(t) >= 5 and not t.isdigit() and t not in RESERVE_TOKENS for t in a & b)
+
+
 def manual_team_similarity(api_name: str, yo_name: str) -> float:
     """Parecido simétrico entre el nombre de API-Football y el de Yo Sports para un enlace manual.
 
@@ -376,6 +409,8 @@ def manual_team_similarity(api_name: str, yo_name: str) -> float:
         return 1.0
     if (sa ^ sb) & RESERVE_TOKENS:
         return 0.0
+    if _in_alias_group(a, b):
+        return 0.95
     small, large = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
     if small <= large and any(len(t) >= 4 and not t.isdigit() for t in small):
         return 0.95

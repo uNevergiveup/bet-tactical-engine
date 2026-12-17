@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from bet_engine.analytics import analyst_mark
 from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
 from bet_engine.ledger import store
 from bet_engine.markets.plausibility import plausibility_flag
@@ -486,7 +487,7 @@ def ingest_research_audit_doc(
             res = store.upsert_research_report(db_path, {
                 "fixture_id": int(fixture_id),
                 "bwin_event_id": str(bwin_event_id or "") or None,
-                "source": str(rep.get("source") or "gemini"),
+                "source": str(rep.get("source_real") or rep.get("source") or "gemini"),
                 "audit_status": status,
                 "reason": _scalar_str(rep.get("reason")),
                 "identity_binding": _scalar_str(rep.get("identity_binding")),
@@ -534,6 +535,7 @@ def ingest_llm_decision_file(
     )
     block = validated.get("decision_block") or {}
     status = validated.get("status")
+    analyst, analyst_origin = analyst_mark.markdown_mark(text)
     return store.upsert_llm_decision(db_path, {
         "fixture_id": int(fixture_id),
         "refresh_id": str(refresh_id),
@@ -548,6 +550,9 @@ def ingest_llm_decision_file(
         "validation_status": status,
         "response_path": str(path),
         "response_sha256": _sha256_file(path),
+        # Sin marca queda `no_declarado` (laguna visible en `analysts-report`), nunca NULL.
+        "analyst": analyst or analyst_mark.UNDECLARED,
+        "analyst_origin": analyst_origin or analyst_mark.ORIGIN_UNDECLARED,
     })
 
 
@@ -579,6 +584,15 @@ def sync_shortlist_to_db(
     }
     cierre_index = _index_cierre(cierre_doc)
     counters: dict[str, Any] = {"db_path": str(resolved_db), "origin": resolved_origin, "inserted": 0, "updated": 0, "skipped": 0}
+    # Quién eligió los prefinalistas (2026-12-14): el motor en el shortlist automático; en el del LLM, la
+    # marca grabada en `prefinalistas.json` (`analyst_mark`), o `no_declarado` si falta.
+    if resolved_origin == "PYTHON":
+        analyst, analyst_origin = analyst_mark.ENGINE, analyst_mark.ORIGIN_ENGINE
+    else:
+        analyst, analyst_origin = analyst_mark.shortlist_file_mark(shortlist_path)
+        analyst = analyst or analyst_mark.UNDECLARED
+        analyst_origin = analyst_origin or analyst_mark.ORIGIN_UNDECLARED
+    counters["analyst"] = analyst
 
     for cand in candidates or []:
         fid_raw = cand.get("fixture_id")
@@ -663,6 +677,8 @@ def sync_shortlist_to_db(
             "source_file": str(shortlist_path) if shortlist_path else None,
             "created_at_utc": stamp,
             "updated_at_utc": stamp,
+            "analyst": analyst,
+            "analyst_origin": analyst_origin,
         }
         status = store.upsert_shortlist_candidate(resolved_db, row)
         counters[status] += 1

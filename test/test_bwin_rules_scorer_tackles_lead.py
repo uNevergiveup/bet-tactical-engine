@@ -1,6 +1,7 @@
 """Reglamento de fútbol de Bwin (2026-12-08): goleador suplente que entra (17c/49), entradas sin
 intercepciones (56) y "va por delante" sin goles en propia meta (30)."""
 import unittest
+import unittest.mock
 
 from bet_engine.markets import half_goal_markets as hg
 from bet_engine.markets import player_settlement as ps
@@ -30,7 +31,13 @@ def _fx():
 class ScorerSubstituteTest(unittest.TestCase):
     def test_sub_who_plays_and_scores_wins(self):
         s = ps.player_summary(_fx())
-        self.assertIs(ps.settle("PLAYER_SCORER", "player_player_scorer_1_plus_juan_suplente", "Juan Suplente", s), True)
+        with unittest.mock.patch.object(ps, "SUBSTITUTE_SCORER_COUNTS", True):  # regla de Bwin
+            self.assertIs(ps.settle("PLAYER_SCORER", "player_player_scorer_1_plus_juan_suplente", "Juan Suplente", s), True)
+
+    def test_yosports_sub_who_plays_and_scores_is_void(self):
+        s = ps.player_summary(_fx())
+        self.assertEqual(ps.settle("PLAYER_SCORER", "player_player_scorer_1_plus_juan_suplente", "Juan Suplente", s),
+                         ps.PUSH)
 
     def test_sub_who_does_not_play_is_void(self):
         s = ps.player_summary(_fx())
