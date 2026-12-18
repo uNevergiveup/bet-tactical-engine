@@ -14,6 +14,7 @@ Uso:
   .venv/bin/python tools/ledger_cli.py runs [--limit 20]
   .venv/bin/python tools/ledger_cli.py pivots-report [--format table|json]
   .venv/bin/python tools/ledger_cli.py analysts-report [--casa todas|yosports|bwin] [--format table|json]
+  .venv/bin/python tools/ledger_cli.py research-sources-report [--format table|json]
   .venv/bin/python tools/ledger_cli.py set-analyst --file RUTA --analista gemini_carbon|deepseek_api|claude_code
   .venv/bin/python tools/ledger_cli.py analyst-backfill
   .venv/bin/python tools/ledger_cli.py odds-bands [--since YYYY-MM-DD] [--family F] [--min-p-model 0.70] [--split-model] [--odd-field odd_last|odd_open] [--format table|json]
@@ -31,7 +32,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import cache_sync, lifecycle, llm_pivots, metrics, odds_bands, paper_settlement, placed_bets, store, sync  # noqa: E402
+from bet_engine.ledger import artifact_store, cache_sync, lifecycle, llm_pivots, metrics, odds_bands, paper_settlement, placed_bets, store, sync  # noqa: E402
 from bet_engine.ledger.match_facts import FactsLookup  # noqa: E402
 
 _QUERY_VIEWS = (
@@ -401,6 +402,27 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Copia al ledger la marca de analista que ya llevan los archivos de filas sin analista")
     ab.add_argument("--db", type=Path, default=None)
 
+    rs = sub.add_parser("research-sources-report",
+                        help="Research por fuente (Gemini, Perplexity, DeepSeek...): calidad del informe, respaldo "
+                             "liquidado de sus partidos y solapes, para la auditoría mensual")
+    rs.add_argument("--format", choices=("table", "json"), default="table")
+    rs.add_argument("--db", type=Path, default=None)
+
+    at = sub.add_parser("store-artifacts",
+                        help="Copia al ledger (comprimido) el texto de research, cierres, numeros_motor/catalogo_cierre "
+                             "y marcadores que ya referencia, para poder limpiar outputs/ sin perderlos")
+    at.add_argument("--db", type=Path, default=None)
+    at.add_argument("--outputs-root", type=Path, default=None)
+
+    ac = sub.add_parser("archive-runs",
+                        help="Comprime los archivos pesados de las corridas cerradas de outputs/discovery "
+                             "(sin pivotes pendientes y más antiguas que --older-than-days)")
+    ac.add_argument("--db", type=Path, default=None)
+    ac.add_argument("--outputs-root", type=Path, default=None)
+    ac.add_argument("--older-than-days", type=int, default=3)
+    ac.add_argument("--min-mb", type=float, default=1.0, help="Tamaño mínimo de archivo a comprimir")
+    ac.add_argument("--dry-run", action="store_true", help="Solo dice qué comprimiría")
+
     pr = sub.add_parser("picks-ranking-report",
                         help="¿El ranking de picks (puntuación de fiabilidad) separa aciertos? Acierto y ROI por nivel y top por partido")
     pr.add_argument("--db", type=Path, default=None)
@@ -448,6 +470,19 @@ def main(argv: list[str] | None = None) -> int:
         res = ingest_run(out_root / "discovery", db, matches_root=out_root / "matches")
         if getattr(args, "with_cache", False):
             res["api_cache"] = cache_sync.ingest_api_caches(out_root, db)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "store-artifacts":
+        out_root = args.outputs_root if args.outputs_root is not None else (_ROOT / "outputs")
+        print(json.dumps(artifact_store.backfill(db, out_root), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "archive-runs":
+        out_root = args.outputs_root if args.outputs_root is not None else (_ROOT / "outputs")
+        # Antes de comprimir, el ledger guarda lo que el back sigue leyendo de esas corridas.
+        stored = artifact_store.backfill(db, out_root) if not args.dry_run else None
+        res = artifact_store.archive_runs(db, out_root / "discovery", older_than_days=args.older_than_days,
+                                          min_bytes=int(args.min_mb * 1024 * 1024), dry_run=args.dry_run)
+        res["store_artifacts"] = stored
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.command == "ingest-cache":
@@ -524,6 +559,15 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             print("\n".join(_analysts_lines(report)))
+        return 0
+    if args.command == "research-sources-report":
+        from bet_engine.ledger import research_source_report
+
+        report = research_source_report.research_sources_report(args.db or store.default_db_path(_ROOT))
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print("\n".join(research_source_report.lines(report)))
         return 0
     if args.command == "picks-ranking-report":
         from bet_engine.ledger import pick_ranking

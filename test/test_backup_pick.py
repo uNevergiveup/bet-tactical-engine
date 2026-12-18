@@ -75,7 +75,12 @@ class BackupRulesTest(TestCase):
     def test_rules_on_engine_rows(self):
         rows = {r["selection_id"]: r for r in NUMBERS["filas"]}
         self.assertEqual(backup_pick.rejection_reasons(rows["U45"]), [])
-        # Sin franja de cuota desde el 2026-12-13.
+        # Sin techo de cuota (2026-12-13) pero con piso de 1,30 (2026-12-18, Istra–Osijek @ 1,17).
+        low = {**rows["U45"], "cuota": 1.17}
+        self.assertIn("RESPALDO_CUOTA_BAJA(1.17<1.3)", backup_pick.rejection_reasons(low))
+        self.assertEqual(backup_pick.rejection_reasons({**rows["U45"], "cuota": 1.30}), [])
+        self.assertEqual(backup_pick.rejection_reasons({**rows["U45"], "cuota": 3.20}), [])
+        self.assertEqual(backup_pick.board([low]), [])
         self.assertFalse(any("CUOTA_FUERA" in r for r in backup_pick.rejection_reasons(rows["O25"])))
         self.assertTrue(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(rows["HTX"])))
         self.assertTrue(any("PROP" in r for r in backup_pick.rejection_reasons(rows["FOUL"])))
@@ -113,7 +118,7 @@ class StrengthMotorTest(TestCase):
         return row
 
     def test_favourite_not_rejected_by_compressed_motor(self):
-        dinamo = self._row("DIN", "1X2", 1.24, 0.7152, 0.4738, fair=0.7152)
+        dinamo = self._row("DIN", "1X2", 1.40, 0.7152, 0.4738, fair=0.7152)
         self.assertEqual(backup_pick.rejection_reasons(dinamo), [])
         p, warning = backup_pick.motor_signal(dinamo)
         self.assertIsNone(p)
@@ -149,11 +154,11 @@ class StrengthMotorTest(TestCase):
 
     def test_board_no_longer_ranks_underdog_handicap_first(self):
         rows = [
-            self._row("LOK3", "EUROPEAN_HANDICAP_1X2", 1.28, 0.6267, 0.884, fair=0.6267),  # débil +3, motor +26 pp
+            self._row("LOK3", "EUROPEAN_HANDICAP_1X2", 1.35, 0.6267, 0.884, fair=0.6267),  # débil +3, motor +26 pp
             self._row("DINU25", "GOALS_TEAM", 1.66, 0.5923, 0.7331, fair=0.55, source="MERCADO_SIN_MARGEN+DATOS"),
-            self._row("DIN", "1X2", 1.24, 0.7152, 0.4738, fair=0.7152),
-            self._row("U45", "GOALS_FT", 1.21, 0.7578, 0.7903, fair=0.74),  # total, motor +3 pp: cuenta
-            self._row("O15", "GOALS_FT", 1.10, 0.82, 0.80, fair=0.82),  # total, motor -2 pp
+            self._row("DIN", "1X2", 1.40, 0.7152, 0.4738, fair=0.7152),
+            self._row("U45", "GOALS_FT", 1.35, 0.7578, 0.7903, fair=0.74),  # total, motor +3 pp: cuenta
+            self._row("O15", "GOALS_FT", 1.32, 0.82, 0.80, fair=0.82),  # total, motor -2 pp
         ]
         board = backup_pick.board(rows)
         order = [b["selection_id"] for b in board]

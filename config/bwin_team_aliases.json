@@ -988,6 +988,129 @@
           "registered_at_utc": "2026-12-17T13:39:36.404564+00:00"
         }
       ]
+    },
+    {
+      "canonical": "Bayonne",
+      "variants": [
+        "Aviron Bayonnais FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aviron-bayonnais-fc-angers-2:7937447",
+      "manual_evidence": [
+        {
+          "variant": "Aviron Bayonnais FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aviron-bayonnais-fc-angers-2:7937447",
+          "registered_at_utc": "2026-12-17T22:41:49.751570+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "RED Star FC 93",
+      "variants": [
+        "Red Star FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/clermont-foot-red-star-fc-2:7937449",
+      "manual_evidence": [
+        {
+          "variant": "Red Star FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/clermont-foot-red-star-fc-2:7937449",
+          "registered_at_utc": "2026-12-17T22:46:42.160621+00:00"
+        },
+        {
+          "variant": "Red Star FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/clermont-foot-red-star-fc-2:7937449",
+          "registered_at_utc": "2026-12-17T22:47:21.902489+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Difaa EL Jadida",
+      "variants": [
+        "Difaa Hassani El Jadidi",
+        "Difaa El Jadidi"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fus-rabat-difaa-hassani-el-jadidi-2:7938986",
+      "manual_evidence": [
+        {
+          "variant": "Difaa Hassani El Jadidi",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fus-rabat-difaa-hassani-el-jadidi-2:7938986",
+          "registered_at_utc": "2026-12-17T22:47:32.011024+00:00"
+        },
+        {
+          "variant": "Difaa El Jadidi",
+          "evidence": "Texto del catálogo de Bwin (página Marruecos) para el evento 7938986: «FUS Rabat Difaa El Jadidi Mañana / 21:00»",
+          "registered_at_utc": "2026-12-17T23:04:09.525214+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Kasımpaşa",
+      "variants": [
+        "Kasimpasa"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+      "manual_evidence": [
+        {
+          "variant": "Kasimpasa",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+          "registered_at_utc": "2026-12-17T23:02:20.460239+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Fenerbahçe",
+      "variants": [
+        "Fenerbahce SK"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+      "manual_evidence": [
+        {
+          "variant": "Fenerbahce SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+          "registered_at_utc": "2026-12-17T23:02:20.572218+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Taawon",
+      "variants": [
+        "Al-Taawoun Buraidah"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+      "manual_evidence": [
+        {
+          "variant": "Al-Taawoun Buraidah",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+          "registered_at_utc": "2026-12-17T23:02:26.187472+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al-Faisaly FC",
+      "variants": [
+        "Al-Faisaly Harmah"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+      "manual_evidence": [
+        {
+          "variant": "Al-Faisaly Harmah",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+          "registered_at_utc": "2026-12-17T23:02:26.297348+00:00"
+        }
+      ]
     }
   ]
 }

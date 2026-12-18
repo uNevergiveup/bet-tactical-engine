@@ -12,8 +12,13 @@ la consola lo pueda enseñar y el ledger lo pueda medir (`tools/ledger_cli.py pi
 Probabilidad base (la mejor que haya, por este orden):
   1. `p_llm`: ancla del motor + los `context_factors` del cierre (ya incluye el contexto del analista);
   2. `p_ancla`: la del motor (calibrada) o el precio sin margen (+ datos si hay muestra);
-  3. el ancla de `numeros_motor.json` del cierre, si el paquete sigue en disco;
-  4. 1/cuota (equilibrio de la casa), solo como último recurso.
+  3. el ancla de `numeros_motor.json` del cierre (del disco o, si la corrida se comprimió, del ledger);
+  4. el precio sin margen del catálogo del cierre (partición del propio mercado o cuota menos el mayor
+     margen de dos vías del partido, como `rare_markets`);
+  5. 1/cuota sin un margen típico (`DEFAULT_MARGIN`), solo como último recurso.
+  Nunca 1/cuota a secas: lleva el margen de la casa (4–8 pp) y ponía por delante cualquier pivote o
+  secundario sin modelo frente al respaldo, que sí parte de un ancla sin margen (Midtjylland–Hajduk,
+  2026-12-17: pivote «1er equipo en marcar» 0,669 con base 71 % = 1/1,41 frente al respaldo 0,660).
 
 Ajustes (constantes en `ADJUSTMENTS`; provisionales hasta medirlos en el ledger):
   - qué es: respaldo y PICK_LLM pasaron validaciones propias (+); secundario y pivote son ideas más
@@ -31,9 +36,16 @@ Solo lee: no cambia ningún pick, stake ni decisión del cierre.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+
+# Piso de cuota para ser top (decisión del usuario, 2026-12-18; Istra–Osijek: «más de 0,5 goles» @ 1,17 salió
+# mejor del lote). Con 1,17 hay que acertar >= 85,5 % solo para no perder y un fallo borra ~6 victorias. En el
+# ledger no hay ningún pick liquidado < 1,20 y entre 1,20 y 1,30 el respaldo acierta 3/5 (exigía 79 %); el
+# beneficio está en 1,30–1,50 (49 respaldos, 79,6 % frente a 71,7 %, +5,5 u). Debajo del piso el pick sigue
+# puntuado y visible como trazabilidad, pero nunca es top, mejor del lote ni pick jugable.
+MIN_TOP_ODD = 1.30
+REASON_LOW_ODD = "CUOTA_BAJO_PISO"
 
 # Ajustes sobre la probabilidad base (puntos en tanto por uno). Provisionales.
 ADJUSTMENTS: dict[str, float] = {
@@ -60,6 +72,7 @@ ADJUSTMENTS: dict[str, float] = {
     "PINNACLE_A_FAVOR": +0.02,
     "PINNACLE_EN_CONTRA": -0.04,
 }
+DEFAULT_MARGIN = 0.065                 # margen típico de dos vías (YoSports 6,2–7,8 %, Bwin 8–9,5 %)
 VALUE_WEIGHT = 0.5
 VALUE_CAP = 0.10
 NARROW_GAP = 0.03                      # por debajo de esta ventaja sobre el siguiente: «empate técnico»
@@ -82,30 +95,35 @@ def _num(value: Any) -> float | None:
         return None
 
 
-def _read(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def signals_for_folder(folder: Path | str | None) -> dict[str, dict[str, Any]]:
+def signals_for_folder(folder: Path | str | None, db_path: Path | str | None = None) -> dict[str, dict[str, Any]]:
     """{selection_id: señales} desde `numeros_motor.json` y `catalogo_cierre.json` de la carpeta del cierre
-    (la del `response_path`). Sin carpeta o sin archivos devuelve {}."""
+    (la del `response_path`). Sin carpeta o sin archivos devuelve {}. Con `db_path`, si la corrida ya se
+    comprimió, los lee del ledger (`artifact_store`, 2026-12-18)."""
     if not folder:
         return {}
+    from bet_engine.ledger import artifact_store
+
     folder = Path(folder)
-    numbers = _read(folder / "numeros_motor.json") or {}
-    catalog = _read(folder / "catalogo_cierre.json") or {}
+    numbers = artifact_store.read_json(folder / "numeros_motor.json", db_path) or {}
+    catalog = artifact_store.read_json(folder / "catalogo_cierre.json", db_path) or {}
     out: dict[str, dict[str, Any]] = {}
     for row in numbers.get("filas") or []:
         sid = row.get("selection_id")
         if sid:
             out[sid] = {"numeros": row}
+    by_header: dict[str, list[dict[str, Any]]] = {}
     for entry in catalog.get("entries") or []:
         sid = entry.get("selection_id")
         if sid:
             out.setdefault(sid, {})["catalogo"] = entry
+            if _num(entry.get("odd")) and _num(entry.get("odd")) > 1.0:
+                by_header.setdefault(str(entry.get("market_header_literal") or ""), []).append(entry)
+    from bet_engine.context.rare_markets import _fair_prices
+    margin = _num(numbers.get("margen_max_2vias_partido"))
+    for group in by_header.values():
+        for sid, fair in _fair_prices(group, margin).items():
+            if fair is not None:
+                out[sid]["p_sin_margen"] = fair
     return out
 
 
@@ -133,10 +151,13 @@ def score_pick(pick: dict[str, Any], signal: dict[str, Any] | None, record: dict
             base, base_source = _num(pick[key]), source
             break
     else:
+        fair = _num((signal or {}).get("p_sin_margen"))
         if anchor_numbers is not None:
             base, base_source = anchor_numbers, "ANCLA_DEL_PAQUETE"
+        elif fair is not None:
+            base, base_source = fair, "PRECIO_SIN_MARGEN"
         else:
-            base, base_source = 1.0 / odd, "EQUILIBRIO_DE_LA_CASA"
+            base, base_source = (1.0 / odd) / (1.0 + DEFAULT_MARGIN), "PRECIO_SIN_MARGEN_ESTIMADO"
 
     def add(code: str) -> None:
         adjustments.append((code, ADJUSTMENTS[code]))
@@ -215,6 +236,12 @@ def _summary(score: dict[str, Any]) -> str:
             + (" · " + " · ".join(parts) if parts else "") + (f" · valor {score['bono_valor'] * 100:+.1f} pp" if score["bono_valor"] else ""))
 
 
+def below_floor(pick: dict[str, Any]) -> bool:
+    """True si la cuota del pick está por debajo de `MIN_TOP_ODD` (no puede ser top ni jugable)."""
+    odd = _num(pick.get("cuota"))
+    return odd is not None and odd < MIN_TOP_ODD - 1e-9
+
+
 def rank_match(picks: list[dict[str, Any]], signals: dict[str, dict[str, Any]] | None = None,
                record: dict[str, Any] | None = None, light_fn=None, *, decision: str | None = None) -> dict[str, Any]:
     """Añade `ranking` a cada pick vigente y devuelve `{top_pick, otros_picks, ...}` del partido.
@@ -231,13 +258,22 @@ def rank_match(picks: list[dict[str, Any]], signals: dict[str, dict[str, Any]] |
     if not scored:
         return {"top_pick": None, "otros_picks": [], "empate_tecnico": False, "sin_pick_fiable": True}
     # Una selección puede aparecer en varios tipos (fusionados antes): la puntuación más alta manda.
-    scored.sort(key=lambda t: (-t[1]["puntuacion"], -t[1]["p_base"], t[0].get("orden", 99)))
+    # Los picks bajo el piso de cuota se ordenan al final: puntúan y se ven, pero no pueden ser top.
+    scored.sort(key=lambda t: (below_floor(t[0]), -t[1]["puntuacion"], -t[1]["p_base"], t[0].get("orden", 99)))
     top_p, top_s = scored[0]
+    if below_floor(top_p):
+        for i, (p, s) in enumerate(scored, start=1):
+            p["ranking"] = {**s, "posicion": i, "de": len(scored), "es_top": False, "seccion": "TRAZABILIDAD",
+                            "resumen": _summary(s), "ventaja_sobre_siguiente_pp": None,
+                            "bajo_piso_cuota": below_floor(p)}
+        return {"top_pick": None, "otros_picks": [p["selection_id"] for p, _ in scored], "empate_tecnico": False,
+                "sin_pick_fiable": True, "sin_top_motivo": REASON_LOW_ODD}
     gap = round((top_s["puntuacion"] - scored[1][1]["puntuacion"]), 4) if len(scored) > 1 else None
     for i, (p, s) in enumerate(scored, start=1):
         p["ranking"] = {**s, "posicion": i, "de": len(scored), "es_top": i == 1,
                         "seccion": "TOP" if i == 1 else "TRAZABILIDAD", "resumen": _summary(s),
-                        "ventaja_sobre_siguiente_pp": round(gap * 100, 1) if i == 1 and gap is not None else None}
+                        "ventaja_sobre_siguiente_pp": round(gap * 100, 1) if i == 1 and gap is not None else None,
+                        "bajo_piso_cuota": below_floor(p)}
     return {"sin_pick_fiable": top_s["nivel"] == "ROJO",
             "top_pick": {"selection_id": top_p["selection_id"], "tipo": top_p["tipo"], "mercado": top_p.get("mercado"),
                          "seleccion": top_p.get("seleccion"), "cuota": top_p.get("cuota"),

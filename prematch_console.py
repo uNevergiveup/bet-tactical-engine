@@ -489,16 +489,36 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
 # ─────────────────────────────── batch-list ───────────────────────────────
 
 def _latest_packet(folder: Path) -> tuple[Path | None, dict[str, Any]]:
-    best: tuple[str, Path, dict[str, Any]] | None = None
+    """Paquete activo del lote.
+
+    No basta con el lote.json más reciente (2026-12-17, lote de las 20:00): un reintento de
+    hour-batch-prepare con --fixture-id crea un paquete nuevo solo con esos partidos, y la consola
+    dejaba de ver el paquete de 22 partidos donde estaban los prefinalistas y los encargos de
+    research. Orden: (1) el paquete que nombra el packet_id de un prefinalistas.json (research,
+    refresh y cierre siguen ese id); (2) el más reciente con algún partido sin error; (3) el más
+    reciente.
+    """
+    packets: dict[str, tuple[str, Path, dict[str, Any]]] = {}
     for lote in (folder / "packets").glob("*/lote.json") if folder.is_dir() else []:
         try:
             doc = json.loads(lote.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        key = str(doc.get("created_at_utc") or "")
-        if best is None or key > best[0]:
-            best = (key, lote.parent, doc)
-    return (best[1], best[2]) if best else (None, {})
+        packets[lote.parent.name] = (str(doc.get("created_at_utc") or ""), lote.parent, doc)
+    if not packets:
+        return None, {}
+    named: list[tuple[str, Path, dict[str, Any]]] = []
+    for _, path, _ in packets.values():
+        try:
+            pid = json.loads((path / "prefinalistas.json").read_text(encoding="utf-8-sig")).get("packet_id")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(pid, str) and pid in packets:
+            named.append(packets[pid])
+    usable = [p for p in packets.values()
+              if any(not str(f.get("status") or "").startswith("ERROR") for f in (p[2].get("fixtures") or []))]
+    best = max(named or usable or list(packets.values()), key=lambda p: p[0])
+    return best[1], best[2]
 
 
 def _latest_refresh(packet: Path, fixture_id: int | None = None, refresh_id: str | None = None) -> Path | None:
@@ -515,21 +535,29 @@ def _latest_refresh(packet: Path, fixture_id: int | None = None, refresh_id: str
     return None
 
 
-def _prefinalist_ids(packet: Path) -> list[int]:
-    """fixture_id de los prefinalistas elegidos (únicos, en orden); [] si aún no hay prefinalistas.json válido."""
+def _prefinalist_ids(packet: Path, *, paper: bool = False) -> list[int]:
+    """fixture_id de los prefinalistas elegidos (únicos, en orden); [] si aún no hay prefinalistas.json válido.
+
+    Los candidatos `role = paper` (prueba del tope 3 + 1, 2026-12-18) no tienen research, refresh ni cierre:
+    quedan fuera de la lista normal (la del selector del cierre) y salen aparte con `paper=True`.
+    Un partido con candidato normal y en papel cuenta como normal."""
     try:
         doc = json.loads((packet / "prefinalistas.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return []
-    ids: list[int] = []
+    normal: list[int] = []
+    papel: list[int] = []
     for c in (doc.get("candidates") or []) if isinstance(doc, dict) else []:
         try:
             fid = int(c.get("fixture_id"))
         except (AttributeError, TypeError, ValueError):
             continue
-        if fid not in ids:
-            ids.append(fid)
-    return ids
+        target = papel if c.get("role") == "paper" else normal
+        if fid not in target:
+            target.append(fid)
+    if paper:
+        return [f for f in papel if f not in normal]
+    return normal
 
 
 def _batch_state(folder: Path) -> dict[str, Any]:
@@ -545,6 +573,7 @@ def _batch_state(folder: Path) -> dict[str, Any]:
                 teams={str(f.get("fixture_id")): {"home": f.get("home"), "away": f.get("away")}
                        for f in (lote.get("fixtures") or []) if f.get("fixture_id") is not None})
     info["prefinalist_ids"] = _prefinalist_ids(packet)
+    info["paper_ids"] = _prefinalist_ids(packet, paper=True)
     info["research_requests"] = len(list(packet.glob("events/*/research/requests/encargo_*.md")))
     # Un archivo de respuesta que solo trae la plantilla («INFORME PENDIENTE») no es un informe:
     # se cuenta aparte para que la consola no lo muestre como guardado (2026-12-13).

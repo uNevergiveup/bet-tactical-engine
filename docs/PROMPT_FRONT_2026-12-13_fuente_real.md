@@ -1,29 +1,24 @@
-# Prompt para la consola (`bet-console`) · «Investigación cualitativa» con la fuente real del informe
+# Prompt para la consola (`bet-console`) · Selector «Fuente del informe» al pegar el research
 
-Copia desde aquí hacia abajo y pégalo en la sesión de `bet-console`.
+Copia desde aquí hacia abajo y pégalo en la sesión de `bet-console`. (Reducido el 2026-12-18: la versión anterior no se llegó a aplicar y por eso ~60 % de los informes quedaron `no_declarada`.)
 
 ---
 
-El usuario ya no usa solo Gemini Deep Research para el research de cada prefinalista: alterna Gemini, Perplexity y DeepSeek. Hasta ahora todo se guardaba como «Gemini», así que no se podía medir qué fuente aporta más. El backend (`llm-import --stage research`) ya hace dos cosas nuevas; la pantalla debe usarlas.
+El usuario alterna Gemini Deep Research, Perplexity y DeepSeek para el research de cada prefinalista y quiere medir cuál aporta más. El backend ya guarda la fuente real, pero la pantalla no deja elegirla; hoy solo se lee la línea `fuente:` que la herramienta escribe a veces. Falta un selector, igual que el que ya existe para el analista de los cierres.
 
 ## Qué hace ya el backend (no lo recalcules)
-1. **Quita las imágenes** del informe al guardarlo (los exports de Gemini traen imágenes en base64 que ocupaban hasta el 90 % del archivo). La respuesta JSON de `llm-import` trae `data.imagenes_quitadas`.
-2. **Guarda la fuente real** en la cabecera del informe (`fuente_real: gemini|perplexity|deepseek|no_declarada|…`) y la devuelve en `data.fuente_real`. Orden de prioridad: argumento `--source` > línea `fuente:` que el propio informe declara (el encargo se lo pide a la herramienta) > `no_declarada`.
-3. El estado de cada lote (`batch-list`) ahora trae, además de `research_requests` / `research_responses` / `research_pending`, el campo **`research_sources`**: `{ "<fixture_id>": "<fuente_real>" }` solo para los informes ya pegados.
+`llm-import --stage research` acepta `--source <valor>` y devuelve en `data.fuente_real` la fuente guardada y en `data.imagenes_quitadas` las imágenes base64 que quitó. Prioridad: `--source` > línea `fuente:` del informe > `no_declarada`. `batch-list` trae `research_sources`: `{ "<fixture_id>": "<fuente_real>" }` solo de los informes ya pegados (trátalo como `{}` si falta).
 
-El nombre del archivo en disco sigue siendo `gemini_<evento>_focused.md` (es el hueco interno que leen el refresh y la auditoría); no lo muestres ni dependas de él.
-
-## Qué cambiar en la pantalla «Research de cada prefinalista»
-1. **Renombra los textos**: «Investigación Gemini» → «Investigación cualitativa». La etiqueta de necesidad (`OBLIGATORIA` / `OPCIONAL` / `NO_NECESARIA`) sigue igual, pero ya no digas «Gemini» salvo en «Deep Research si te sobra límite».
-2. **Selector «Fuente del informe»** junto a la caja de pegar el informe, con opciones: `Gemini Deep Research`, `Perplexity`, `DeepSeek`, `Otra` (texto libre) y **«Detectar del informe» (por defecto)**.
-   - Si el usuario elige una opción, pasa `--source <valor>` a `llm-import` (valores: `gemini`, `perplexity`, `deepseek`, o el texto libre).
-   - Si deja «Detectar del informe», **no pases `--source`**: el backend lee la línea `fuente:` que ya lleva el informe.
-3. **Tras «Guardar respuesta»** muestra en el aviso: «Informe guardado · fuente: <fuente_real> · N imágenes quitadas» (con `data.fuente_real` y `data.imagenes_quitadas`). Si `fuente_real` es `no_declarada`, avisa en ámbar: «El informe no declara su fuente; elígela en el selector y guarda otra vez».
-4. **Insignia por partido**: en cada fila muestra la fuente de `research_sources[<fixture_id>]` junto a «✓ Informe guardado» (por ejemplo «✓ Informe guardado · DeepSeek»). Sin informe pegado, sigue «Pendiente de pegar».
-5. Corridas antiguas sin `research_sources`: no falles, trátalo como `{}`.
+## Qué añadir en «Research de cada prefinalista»
+1. **Selector «Fuente del informe»** junto a la caja de pegar, con: `Gemini Deep Research`, `Perplexity`, `DeepSeek`, `Otra` (texto libre) y **«Detectar del informe»** (por defecto).
+   - Si elige una opción, pasa `--source gemini|perplexity|deepseek|<texto libre>` a `llm-import`.
+   - Con «Detectar del informe» **no pases `--source`**.
+2. **Recuerda la última elección** durante la sesión: si pega varios informes seguidos de la misma herramienta no debe reelegir cada vez.
+3. **Tras «Guardar respuesta»**, aviso: «Informe guardado · fuente: <fuente_real> · N imágenes quitadas». Si `fuente_real` es `no_declarada`, aviso ámbar: «El informe no declara su fuente; elígela en el selector y guarda otra vez».
+4. **Insignia por partido** con `research_sources[<fixture_id>]` junto a «✓ Informe guardado» (p. ej. «✓ Informe guardado · DeepSeek»). Sin informe pegado, sigue «Pendiente de pegar».
+5. Renombra «Investigación Gemini» → «Investigación cualitativa»; «Gemini» solo en «Deep Research si te sobra límite».
 
 ## Criterio de hecho
-- Pegar un informe de Gemini con imágenes incrustadas y guardarlo: el aviso dice cuántas imágenes se quitaron y el archivo ya no contiene `base64`.
-- Pegar un informe sin elegir fuente, cuya primera línea es `fuente: DeepSeek`: queda «DeepSeek». Pegar el mismo eligiendo «Perplexity» en el selector: queda «Perplexity» (manda el selector).
-- Pegar uno sin `fuente:` y sin selector: queda `no_declarada` y se avisa.
+- Pegar sin tocar el selector un informe cuya primera línea es `fuente: DeepSeek` → «DeepSeek». Pegar el mismo eligiendo «Perplexity» → «Perplexity» (manda el selector).
+- Pegar uno sin `fuente:` y con «Detectar del informe» → `no_declarada` y aviso ámbar.
 - Ningún cálculo ni limpieza de texto en el front: solo `--source` y lo que devuelve el JSON.

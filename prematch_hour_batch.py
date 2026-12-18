@@ -55,6 +55,10 @@ FINAL_PRICE_AGE = 20
 KICKOFF_MATCH_TOLERANCE_MINUTES = 5
 BWIN_START_OBSERVATION_MAX_AGE_MINUTES = 180
 MAX_PREFINALISTS = 4
+# Candidatos solo en papel (decisión del usuario, 2026-12-18): hasta dos más, del 5.º al 6.º, sin research,
+# refresh ni stake. Se validan, se guardan en el ledger con `role = paper` y se miden como el resto
+# (`shortlist_candidates` + `v_resultados_completos`) para saber si el tope de 3 + 1 deja fuera valor.
+MAX_PAPER_CANDIDATES = 2
 # Un único candidato (prefinalista o suplente) por partido: el cupo de investigación se gasta por
 # evento, no por mercado, así que dos candidatos del mismo partido serían dos búsquedas o una
 # tesis partida. Los mercados alternativos del partido se razonan dentro del encargo.
@@ -1585,7 +1589,11 @@ def prepare(args, steps):
         f"Escribe el resumen de cobertura en `{output / 'revision_mercados.md'}`.",
         f"Escribe directamente `{response}` como JSON sin Markdown. Selecciona de cero a tres prefinalistas "
         "y, si aporta valor, un suplente. Usa los fixture_id y selection_id de lote.json.",
-        "Incluye en cada objeto fixture_id, selection_id, role (prefinalist o reserve), case_for, lineup_condition, requires_confirmed_xi, "
+        "**Candidatos solo en papel (prueba desde 2026-12-18):** si en un lote grande quedan, tras los tres prefinalistas y el "
+        f"suplente, hasta {MAX_PAPER_CANDIDATES} partidos más con una tesis que también cumpla la regla de `pp_max_preseleccion`, "
+        "añádelos con `role: \"paper\"` (un candidato por partido, igual que el resto). No reciben research, refresh ni stake: "
+        "solo se registran en el ledger para medir si el tope de 3 + 1 deja fuera valor. No rellenes por rellenar: sin tesis propia, no los pongas.",
+        "Incluye en cada objeto fixture_id, selection_id, role (prefinalist, reserve o, solo en papel, paper), case_for, lineup_condition, requires_confirmed_xi, "
         "evidence_refs (lista de textos) y watch_players (opcional, lista de nombres o IDs en texto: **nombres propios de "
         "jugadores tal como salen en la ficha o en el catálogo, p. ej. \"Ricardo Horta\", nunca roles genéricos como "
         "\"Portero titular de X\" o \"Centrales de X\"**, que el refresh no puede comprobar contra el XI). Opcionales: min_odd (número), "
@@ -1641,7 +1649,7 @@ def prepare(args, steps):
     return 0
 
 
-def _read_shortlist(steps, run, slot, folder, path):
+def _read_shortlist(steps, run, slot, folder, path, paper_out=None):
     """Lee el shortlist de `--shortlist` (Paso 5, docs/PLAN_CORRECCION_FLUJO.md: el motor es el
     selector por defecto; desde 2026-12-04 el LLM de Fase 1 puede elegir cualquier opción del bloque y
     las que el motor no preseleccionó entran como exploratorias, con el stake decidido en el refresh).
@@ -1705,7 +1713,7 @@ def _read_shortlist(steps, run, slot, folder, path):
     if packet["eval_dir"] != str(run) or packet["hour_madrid"] != slot.isoformat() or packet["packet_id"] != packet_id:
         raise ValueError("HOUR_PACKET_RUN_OR_WINDOW_MISMATCH")
     candidates = response["candidates"]
-    if not isinstance(candidates, list) or len(candidates) > MAX_PREFINALISTS:
+    if not isinstance(candidates, list) or len(candidates) > MAX_PREFINALISTS + MAX_PAPER_CANDIDATES:
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
     if auto_keys and resolved != auto_path:
         # El LLM puede elegir cualquier selección del bloque (priced_and_linked_options de una
@@ -1755,7 +1763,7 @@ def _read_shortlist(steps, run, slot, folder, path):
                 or type(item.get("exploratory", False)) is not bool
                 or type(item["fixture_id"]) is not int
                 or any(not isinstance(item[k], str) or not item[k].strip() for k in keys - {"fixture_id"})
-                or item["role"] not in {"prefinalist", "reserve"}
+                or item["role"] not in {"prefinalist", "reserve", "paper"}
                 or not isinstance(item.get("watch_players", []), list)
                 or any(not isinstance(p, str) or not p.strip() for p in item.get("watch_players", []))):
             raise ValueError("INVALID_HOUR_CANDIDATE")
@@ -1764,15 +1772,21 @@ def _read_shortlist(steps, run, slot, folder, path):
             raise ValueError(f"HOUR_CANDIDATE_OUTSIDE_PACKET_OR_DUPLICATE:{key}")
         selected[key] = (item, *offered[key])
     roles = [item[0]["role"] for item in selected.values()]
-    if roles.count("prefinalist") > 3 or roles.count("reserve") > 1:
+    if (roles.count("prefinalist") > 3 or roles.count("reserve") > 1
+            or roles.count("paper") > MAX_PAPER_CANDIDATES):
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
     per_fixture = defaultdict(int)
     for fid, _ in selected:
         per_fixture[fid] += 1
     if any(n > MAX_CANDIDATES_PER_FIXTURE for n in per_fixture.values()):
         raise ValueError("HOUR_SHORTLIST_MAX_1_PER_FIXTURE")
-    _warn_out_of_reach(selected.values())
-    return packet_id, list(selected.values()), hashlib.sha256(raw).hexdigest()
+    # Los candidatos `paper` (5.º–6.º) no se investigan, refrescan ni reciben stake: se apartan del
+    # resultado y solo se entregan a quien los pida (`paper_out`) para registrarlos en el ledger.
+    main = [entry for entry in selected.values() if entry[0]["role"] != "paper"]
+    if paper_out is not None:
+        paper_out.extend(entry for entry in selected.values() if entry[0]["role"] == "paper")
+    _warn_out_of_reach(main)
+    return packet_id, main, hashlib.sha256(raw).hexdigest()
 
 
 def _warn_out_of_reach(selected):
@@ -2058,12 +2072,16 @@ def research(args, steps):
 
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
-    packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist)
+    paper_entries = []
+    packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist, paper_out=paper_entries)
     packet_root = folder / "packets" / packet_id
     packet = steps._read_json(packet_root / "lote.json")
+    if paper_entries:
+        print(f"[hour-batch-research] {len(paper_entries)} candidato(s) solo en papel (sin research ni stake): "
+              + ", ".join(f"{item['fixture_id']}/{item['selection_id']}" for item, _, _ in paper_entries))
     _ledger_sync_shortlist(
         packet,
-        [item for item, _, _ in selections],
+        [item for item, _, _ in selections + paper_entries],
         args.shortlist,
         root=root,
         now_utc=now.isoformat(),

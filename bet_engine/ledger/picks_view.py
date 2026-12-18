@@ -40,6 +40,7 @@ TYPES: dict[str, tuple[str, int]] = {
     "PIVOTE": ("Pivote en papel", 6),
     "AUTO_MOTOR": ("Propuesta del motor", 7),
     "AJUSTE_LLM": ("Ajuste de contexto", 8),
+    "PAPEL": ("Prefinalista solo en papel", 9),
 }
 NO_STAKE_DECISIONS = {"NO_BET", "SOLO_CANDIDATO_EXPLORATORIO", "INVALIDO_FORMATO"}
 _PIVOT_KIND_TO_TYPE = {"PICK_LLM": "PICK_LLM", "RESPALDO": "RESPALDO", "PICK_SECUNDARIO": "SECUNDARIO",
@@ -132,15 +133,15 @@ def final_scores(outputs_root: Path, fixture_ids: set[int]) -> dict[int, dict[st
     trae, córners y tarjetas por equipo."""
     from bet_engine.ledger.paper_settlement import final_scores_dir
 
+    from bet_engine.ledger import artifact_store
+
     folder = final_scores_dir(outputs_root)
+    db = artifact_store.default_db_for_outputs(outputs_root)
     out: dict[int, dict[str, Any]] = {}
     for fid in fixture_ids:
-        path = folder / str(fid) / "liquidacion.json"
-        if not path.is_file():
-            continue
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        # Disco primero; si `outputs/` se limpió, la copia del ledger (2026-12-18).
+        doc = artifact_store.read_json(folder / str(fid) / "liquidacion.json", db)
+        if not isinstance(doc, dict):
             continue
         score = doc.get("final_score") or {}
         ft = _pair([score.get("hg"), score.get("ag")])
@@ -164,8 +165,13 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     if not db_path.is_file():
         return {"db": str(db_path), "matches": [], "counts": {}}
     from bet_engine.context import paper_pick_rules
-    from bet_engine.ledger import llm_pivots
+    from bet_engine.ledger import epoch, llm_pivots
 
+    # 2026-12-18: lo anterior a la versión actual del flujo no se lista ni cuenta (`config/ledger_epoch.json`).
+    no_range = date_from is None and date_to is None
+    date_from = epoch.clamp_from(date_from)
+    if date_to is not None and date_from is not None and date_to < date_from:
+        return {"db": str(db_path), "matches": [], "counts": {}, "desde_version_actual": str(date_from)}
     record = paper_pick_rules.family_track_record(db_path)
     with sqlite3.connect(db_path) as conn:
         shortlist = _rows(conn, "SELECT * FROM shortlist_candidates")
@@ -212,7 +218,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         i = info[fid]
         day = _madrid_date(i.get("kickoff_utc") or i.get("kickoff_madrid"))
         if day is None:
-            return date_from is None and date_to is None
+            return no_range
         return (date_from is None or day >= date_from.isoformat()) and (date_to is None or day <= date_to.isoformat())
 
     wanted = {fid for fid in info if _in_range(fid)}
@@ -249,7 +255,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         if r.get("origin") == "PYTHON":
             type_ = "AUTO_MOTOR"
         else:
-            type_ = "RESERVA" if r.get("role") == "reserve" else "PREFINALISTA"
+            type_ = {"reserve": "RESERVA", "paper": "PAPEL"}.get(r.get("role"), "PREFINALISTA")
         picks[r["fixture_id"]].append(_pick(
             type_, selection_id=r["selection_id"], mercado=r.get("market_header_literal"),
             seleccion=r.get("selection_literal"), cuota=_num(r.get("odd_close") or r.get("odd_initial")),
@@ -355,7 +361,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             if p["vigente"]:
                 counts[p["tipo"]] += 1
         casas = {p["casa"] for p in items if p.get("casa") and p["casa"] != "desconocida"}
-        ranking = pick_ranking.rank_match(items, pick_ranking.signals_for_folder(folders.get(fid)), record,
+        ranking = pick_ranking.rank_match(items, pick_ranking.signals_for_folder(folders.get(fid), db_path), record,
                                           paper_pick_rules.light_info, decision=final["decision"] if final else None)
         matches.append({**info[fid], "decision_final": final["decision"] if final else None,
                         "casa": casas.pop() if len(casas) == 1 else None,
@@ -363,7 +369,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
                         # Solo backend/auditoría: candidatos del motor o la preselección que el cierre descartó.
                         "descartados_cierre": discarded, "veto_cierre": veto,
                         "descartados_resumen": veto_summary([{"descartados_cierre": discarded}]),
-                        **ranking})
+                        **ranking, **_playable(items, ranking)})
     matches.sort(key=lambda m: (m.get("kickoff_utc") or m.get("kickoff_madrid") or "", m["fixture_id"]))
     # Por lote (lo ejecutable) primero; el del día se calcula aparte para quien quiera la agrupación.
     created: dict[str, str] = {}
@@ -374,7 +380,11 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     batches = pick_ranking.rank_batches(matches, created)
     ranking_day = pick_ranking.rank_matches(copy.deepcopy(matches))
     lane = llm_pivots.backup_report(db_path)
+    for m in matches:
+        if m.get("pick_jugable"):
+            m["pick_jugable"]["carril"] = lane["lane"]
     return {"db": str(db_path), "matches": matches, "counts": dict(counts),
+            "desde_version_actual": str(epoch.start()) if epoch.start() else None,
             "descartados_resumen": veto_summary(matches),
             "types": {k: v[0] for k, v in TYPES.items()},
             # 2026-12-13: top 1 de cada partido (`top_pick`, `otros_picks` = trazabilidad) y orden entre partidos.
@@ -388,6 +398,34 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             "respaldo": {"acierto": lane["hit_rate"], "exige": lane["implied_by_odds"], "liquidados": lane["settled"],
                          "clv_medio": lane["clv_mean"], "clv_n": lane["clv_n"], "por_casa": lane["by_house"],
                          "carril": lane["lane"]}}
+
+
+def _playable(items: list[dict[str, Any]], ranking: dict[str, Any]) -> dict[str, Any]:
+    """El pick que se juega en el partido (decisión del usuario, 2026-12-17; Midtjylland–Hajduk: la tarjeta
+    grande enseñaba el `top_pick` del ranking, un pivote en papel, y el usuario jugó ese en vez del respaldo).
+
+    `pick_jugable` = el pick vigente con `es_apuesta` (hoy solo el respaldo), con su ranking. Es lo que la
+    consola pinta en grande; el `top_pick` del ranking solo se enseña aparte si es otra selección y siempre
+    rotulado «en papel, no se juega» (`top_es_jugable = False`)."""
+    pick = next((p for p in items if p.get("vigente") and p.get("es_apuesta")), None)
+    top = ranking.get("top_pick") or {}
+    if pick is None:
+        return {"pick_jugable": None, "top_es_jugable": False,
+                "sin_pick_jugable_motivo": "SIN_RESPALDO_VIGENTE"}
+    r = pick.get("ranking") or {}
+    from bet_engine.ledger import pick_ranking
+
+    if pick_ranking.below_floor(pick):
+        return {"pick_jugable": None, "top_es_jugable": False,
+                "sin_pick_jugable_motivo": pick_ranking.REASON_LOW_ODD}
+    return {"pick_jugable": {"selection_id": pick["selection_id"], "tipo": pick["tipo"],
+                             "tipo_label": pick.get("tipo_label"), "mercado": pick.get("mercado"),
+                             "seleccion": pick.get("seleccion"), "cuota": pick.get("cuota"),
+                             "motivo": pick.get("motivo"), "estado": pick.get("estado"),
+                             "puntuacion": r.get("puntuacion"), "nivel": r.get("nivel"),
+                             "resumen": r.get("resumen"), "unidades": 1.0, "carril": None},
+            "top_es_jugable": top.get("selection_id") == pick["selection_id"],
+            "sin_pick_jugable_motivo": None}
 
 
 # Tipos que solo proponen (motor, preselección): el cierre válido decide si siguen siendo un pick.

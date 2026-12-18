@@ -127,11 +127,16 @@ def family_track_record(db_path: Path | str) -> dict[str, dict[str, Any]]:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_pivots'").fetchone() is None:
             return {}
         rows = conn.execute(
-            f"SELECT market_family, selection_literal, odd_at_pivot, result, profit_units FROM llm_pivots p "
+            f"SELECT market_family, selection_literal, odd_at_pivot, result, profit_units, kickoff_utc FROM llm_pivots p "
             f"WHERE kind IN ({marks}) AND result IN (0, 1) AND (kind != 'RESPALDO' OR id = (SELECT max(id) "
             f"FROM llm_pivots q WHERE q.kind = 'RESPALDO' AND q.fixture_id = p.fixture_id))", PICK_KINDS).fetchall()
+    from bet_engine.ledger import epoch
+
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
+        # 2026-12-18: solo la versión actual del flujo (`config/ledger_epoch.json`).
+        if not epoch.is_current(r["kickoff_utc"]):
+            continue
         entry = {"market_family": r["market_family"], "selection_literal": r["selection_literal"]}
         keys = [str(r["market_family"] or "OTRO")] + (["GOALS_UNDER"] if is_goals_under(entry) else [])
         for key in keys:

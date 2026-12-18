@@ -1008,6 +1008,7 @@ def cmd_bwin_verify(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         min_lead_minutes=args.min_lead,
         now_utc=now_utc,
+        visible_retry=getattr(args, "visible_retry", True),
     )
     counts = {
         "verified": len(result["verified"]),
@@ -3225,6 +3226,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bver.add_argument("--headless", action="store_true", default=True)
     p_bver.add_argument("--timeout", type=int, default=25000)
     p_bver.add_argument("--min-lead", type=int, default=bml.MANUAL_BWIN_MIN_LEAD_MINUTES)
+    p_bver.add_argument("--no-visible-retry", dest="visible_retry", action="store_false",
+                        help="No reintentar con ventana visible las páginas que Bwin sirve vacías al navegador oculto")
     p_bver.set_defaults(func=cmd_bwin_verify)
 
     p_stats = sub.add_parser("stats-fetch", parents=[common], help="Recuperar historial API-Football y cobertura")

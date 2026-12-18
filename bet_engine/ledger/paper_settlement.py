@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from bet_engine.ledger import store
+from bet_engine.ledger import artifact_store, store
 from bet_engine.ledger.sync import _map_outcome
 from bet_engine.ledger.match_facts import FactsLookup, detail_summary
 from bet_engine.markets.goal_grid_settlement import NOT_SUPPORTED, PUSH
@@ -73,6 +73,7 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     folder = final_scores_dir(root)
     counters = {"requested": len(fixture_ids), "written": 0, "not_finished": 0, "missing": 0, "errors": []}
+    written: list[tuple[Path, int]] = []
     for start in range(0, len(fixture_ids), 20):
         batch = fixture_ids[start:start + 20]
         try:
@@ -106,7 +107,12 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
             with path.open("x", encoding="utf-8") as fh:
                 json.dump(doc, fh, ensure_ascii=False, indent=2)
             counters["written"] += 1
+            written.append((path, fid))
         counters["missing"] += len(set(batch) - seen)
+    # 2026-12-18: copia en el ledger (`artifact_store`), para leerlo aunque se limpie outputs/.
+    db = artifact_store.default_db_for_outputs(root)
+    if written and db.is_file():
+        artifact_store.store_files(db, [(path, "FINAL_SCORE", fid) for path, fid in written])
     return counters
 
 
@@ -115,13 +121,11 @@ def _find_final_score(outputs_root: Path, fixture_id: int) -> dict[str, int] | N
     if not outputs_root.is_dir():
         return None
     direct = final_scores_dir(outputs_root) / str(fixture_id) / "liquidacion.json"
-    if direct.is_file():
-        try:
-            score = (json.loads(direct.read_text(encoding="utf-8")).get("final_score") or {})
-            if isinstance(score.get("hg"), int) and isinstance(score.get("ag"), int):
-                return {"hg": score["hg"], "ag": score["ag"]}
-        except (OSError, ValueError):
-            pass
+    doc = artifact_store.read_json(direct, artifact_store.default_db_for_outputs(outputs_root))
+    if isinstance(doc, dict):
+        score = doc.get("final_score") or {}
+        if isinstance(score.get("hg"), int) and isinstance(score.get("ag"), int):
+            return {"hg": score["hg"], "ag": score["ag"]}
     for path in outputs_root.rglob("liquidacion.json"):
         if path.parent.name != str(fixture_id):
             continue

@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from bet_engine.ledger import store
+from bet_engine.ledger import epoch, store
 
 MIN_PIVOTS = 50  # liquidados antes de plantearse un carril con stake
 MIN_CLV_N = 30  # pivotes con cuota posterior conocida para fiar el CLV medio
@@ -212,6 +212,11 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                 if row["selection_id"] not in keep_ids:
                     conn.execute("DELETE FROM llm_pivots WHERE id = ?", (row["id"],))
                     counters["removed"] = counters.get("removed", 0) + 1
+        if pivots:
+            from bet_engine.ledger import artifact_store
+
+            artifact_store.ensure(conn)
+            artifact_store.store_closing(conn, response_path, int(fixture_id))
         conn.commit()
     return counters
 
@@ -412,7 +417,7 @@ def pivots_report(db_path: Path | str, kind: str | None = None, casa: str | None
     """Resumen para decidir con datos si un carril de pivote merece stake. `kind` filtra PIVOT o
     PICK_LLM (None: ambos juntos; los AJUSTE_LLM no son apuestas y nunca entran aquí, ver
     `adjustment_report`). Las tablas antiguas sin `kind` cuentan como PIVOT."""
-    rows = _rows_for_house([r for r in pivots(db_path)
+    rows = _rows_for_house([r for r in epoch.current_rows(pivots(db_path))
                             if (r.get("kind") or "PIVOT") != KIND_ADJUSTMENT
                             and (kind is None or (r.get("kind") or "PIVOT") == kind)], casa)
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED"]
@@ -454,7 +459,7 @@ def adjustment_report(db_path: Path | str, casa: str | None = None) -> dict[str,
     el Brier del ancla (`p_anchor`) con el del ancla ajustada (`p_llm`). Solo los ajustes con pp
     distinto de 0 dicen algo: con pp 0 ambos Brier coinciden. Es la evidencia para decidir si el
     umbral del PICK_LLM (`pp_para_pick_llm`) puede bajar o debe subir; nunca cambia nada solo."""
-    every = _rows_for_house(pivots(db_path), casa)
+    every = _rows_for_house(epoch.current_rows(pivots(db_path)), casa)
     rows = [r for r in every
             if (r.get("kind") or "PIVOT") in (KIND_ADJUSTMENT, "PICK_LLM")
             and r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)
@@ -500,7 +505,7 @@ def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any
     Y el Brier del ancla frente al del ancla ajustada por el analista. Nunca habilita nada solo."""
     # Uno por partido: si el sin-xi y el T-75 registraron respaldo, cuenta el último (el más informado).
     latest: dict[int, dict[str, Any]] = {}
-    for r in _rows_for_house(pivots(db_path), casa):
+    for r in _rows_for_house(epoch.current_rows(pivots(db_path)), casa):
         if (r.get("kind") or "PIVOT") != KIND_BACKUP:
             continue
         prev = latest.get(r["fixture_id"])

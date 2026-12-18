@@ -13,7 +13,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1.7-ledger"
+from bet_engine.ledger import artifact_store
+
+SCHEMA_VERSION = "1.8-ledger"
 
 _COLUMNS = (
     "fixture_id", "selection_id", "bwin_event_id", "league_id", "kickoff_utc", "market_family",
@@ -595,6 +597,9 @@ def init_db(db_path: Path | str) -> None:
                 if col_name not in have:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_obs_kickoff ON observations(kickoff_utc)")
+        # 2026-12-18: contenido de informes, cierres y marcadores (`artifact_store`), para poder
+        # comprimir las corridas viejas sin que el back deje de leerlos.
+        artifact_store.ensure(conn)
         conn.executescript(_VIEW_SQL)
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
         conn.commit()
@@ -770,6 +775,7 @@ def upsert_research_report(db_path: Path | str, row: dict[str, Any]) -> str:
                 tuple(values[c] for c in upd) + (existing["id"],),
             )
             status = "updated"
+        artifact_store.store_file(conn, row.get("file_path"), "RESEARCH_REPORT", row.get("fixture_id"))
         conn.commit()
     return status
 
@@ -802,6 +808,7 @@ def upsert_llm_decision(db_path: Path | str, row: dict[str, Any]) -> str:
                 tuple(merged[c] for c in upd) + (existing["id"],),
             )
             status = "updated"
+        artifact_store.store_closing(conn, row.get("response_path"), row.get("fixture_id"))
         conn.commit()
     return status
 

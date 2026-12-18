@@ -12,7 +12,10 @@ perder: estos picks acertarán mucho y aun así pueden perder dinero. El informe
 ancla sin margen; habilitar stake es una decisión humana posterior, nunca automática.
 
 Reglas (las valida `check-cierre-decision --cierre-json`):
-- ancla >= `MIN_ANCHOR` (sin franja de cuota desde el 2026-12-13: la cuota la decide la lectura, no una banda);
+- ancla >= `MIN_ANCHOR`;
+- cuota >= `MIN_ODD` = 1,30 (2026-12-18, Istra–Osijek «más de 0,5 goles» @ 1,17: el 2026-12-13 se quitó el
+  techo de 1,80, no el piso). Sin techo. Ledger: < 1,30 el respaldo acierta 3/5 (exigía 79 %); 1,30–1,50
+  49 picks, 79,6 % frente a 71,7 %, +5,5 u; 1,50–1,80 10/22, −6 u (el techo cuesta, pero es decisión del usuario);
 - mercado que `settle-paper` sabe liquidar y que no es prop de jugador (Bwin anula si no es titular);
 - el ajuste de contexto del analista no va contra su propio respaldo (suma de `context_factors` >= 0);
 - ni Pinnacle ni el motor lo contradicen claramente (`MAX_PINNACLE_GAP`, `MAX_MOTOR_GAP`); la p del
@@ -40,6 +43,8 @@ from typing import Any, Iterable
 
 KIND_BACKUP = "RESPALDO"
 MIN_ANCHOR = 0.50
+# Piso de cuota del respaldo (2026-12-18): con 1,17 hay que acertar >= 85,5 % solo para no perder.
+MIN_ODD = 1.30
 # Pinnacle por debajo del ancla en más de esto: el mercado afilado ve ese lado más débil que Bwin.
 MAX_PINNACLE_GAP = 0.03
 # Motor por debajo del ancla en más de esto (si su p es fiable): el modelo lo contradice.
@@ -116,6 +121,8 @@ def rejection_reasons(row: dict[str, Any], *, context_pp: float = 0.0) -> list[s
         reasons.append(f"RESPALDO_NO_LIQUIDABLE({row.get('familia')})")
     if odd is None:
         reasons.append("RESPALDO_SIN_CUOTA")
+    elif odd < MIN_ODD - 1e-9:
+        reasons.append(f"RESPALDO_CUOTA_BAJA({odd:g}<{MIN_ODD:g})")
     if anchor is None or anchor < MIN_ANCHOR:
         reasons.append(f"RESPALDO_ANCLA_BAJA({anchor}<{MIN_ANCHOR})")
     if context_pp < 0:
@@ -167,7 +174,7 @@ def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[
 def board_lines(items: list[dict[str, Any]]) -> list[str]:
     """Tabla del encargo de cierre."""
     lines = ["", "### Candidatos a pick de respaldo (sin stake)", "",
-             f"Selecciones liquidables, sin props, con ancla >= {MIN_ANCHOR:.0%} (cualquier cuota) que ni "
+             f"Selecciones liquidables, sin props, con ancla >= {MIN_ANCHOR:.0%} y cuota >= {MIN_ODD:g} que ni "
              "Pinnacle ni el motor contradicen. Es solo un punto de partida: el respaldo puede ser cualquier "
              "selección del catálogo que cumpla las reglas.", ""]
     if not items:
@@ -191,7 +198,7 @@ INSTRUCTION = (
     "**Pick de respaldo (obligatorio en cada partido, también con NO_BET; decisión del usuario, 2026-12-08).** "
     "Además de la decisión, señala la selección **más sólida del partido** según todo lo que has leído: la "
     "lectura de entrenador, la ficha, el research, el motor y Pinnacle deben apuntar al mismo lado. No busca "
-    "precio sino acierto: ancla del motor >= {anchor:.0%} (sin franja de cuota), un mercado que se "
+    "precio sino acierto: ancla del motor >= {anchor:.0%}, **cuota >= {min_odd:g}** (piso desde el 2026-12-18; sin techo), un mercado que se "
     "liquide solo (goles, resultado, doble oportunidad, córners, tarjetas, mitades; **nunca props**) y que "
     "Pinnacle o el motor no contradigan. Escríbelo en el bloque como "
     '`"pick_respaldo": {{"selection_id": "<de catalogo_cierre.json>", "reason": "...", "context_factors": [...]}}` '
@@ -210,4 +217,4 @@ INSTRUCTION = (
     "pérdidas; elígelo para acertar, no por cubrir el expediente. El ledger mide si acierta más de lo que exige la "
     "cuota. Si de verdad ninguna "
     "selección cumple, pon `\"pick_respaldo\": null` y explica por qué en el documento."
-).format(anchor=MIN_ANCHOR)
+).format(anchor=MIN_ANCHOR, min_odd=MIN_ODD)

@@ -4,7 +4,7 @@ import json
 import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 import prematch_steps
 from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
@@ -69,6 +69,10 @@ class PickLlmSchemaTest(TestCase):
 
 class PickLlmCheckCommandTest(TestCase):
     def setUp(self):
+        # Fixtures con fechas anteriores a la versión actual: sin corte (`config/ledger_epoch.json`).
+        _epoch = mock.patch("bet_engine.ledger.epoch.start", return_value=None)
+        _epoch.start()
+        self.addCleanup(_epoch.stop)
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.refresh = base / "refresh" / "2026-12-05_20-10-00_sin-xi"

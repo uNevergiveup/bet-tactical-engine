@@ -258,12 +258,14 @@ class FactsLookup:
         self.summaries.update({f: s for f, s in cached.items() if f in missing})
 
     def _from_final_scores(self, ids: set[int]) -> dict[int, dict[str, Any]]:
+        from bet_engine.ledger import artifact_store
+
         out = {}
+        db = artifact_store.default_db_for_outputs(self.outputs_root)
         for fid in ids:
             path = self.outputs_root / "ledger" / "final_scores" / str(fid) / "liquidacion.json"
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            doc = artifact_store.read_json(path, db)
+            if not isinstance(doc, dict):
                 continue
             summary = doc.get("match_summary")
             if isinstance(summary, dict) and summary.get("fulltime"):

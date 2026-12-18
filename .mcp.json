@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bet-ledger": {
+      "command": "python3",
+      "args": ["tools/ledger_mcp_server.py"]
+    }
+  }
+}

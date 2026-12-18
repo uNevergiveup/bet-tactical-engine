@@ -2937,6 +2937,90 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: World · UAE-Qatar - Super Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 18,
+      "country": "World",
+      "names": [
+        "AFC Champions League Two"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: World · AFC Champions League Two"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 261,
+      "country": "Luxembourg",
+      "names": [
+        "National Division"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Luxembourg · National Division"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 108,
+      "country": "Poland",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Poland · Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 1243,
+      "country": "South-Africa",
+      "names": [
+        "Super League Women"
+      ],
+      "gender": "F",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: South-Africa · Super League Women"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 802,
+      "country": "Uzbekistan",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Uzbekistan · Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 821,
+      "country": "Malta",
+      "names": [
+        "FA Trophy"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Malta · FA Trophy"
     }
   ]
 }
