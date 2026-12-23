@@ -76,6 +76,11 @@ histórico, la pasada lo deja identificado. Añade ese histórico con
 "$PY" prematch_steps.py hour-batch-prepare --eval-dir "$RUN" --hour 14:00 --confirm-external
 ```
 
+**Desde la jornada del 2026-12-24** la ventana es 12:00–04:00 y los lotes son fijos: 12:00, 14:00, 16:00,
+18:00, 20:00 (dos horas cada uno) y 22:00, que llega hasta las 04:00 inclusive. Otra hora se rechaza con
+`HOUR_NOT_IN_BATCH_GRID`. El horario de jornadas anteriores está en `anteriores` de
+`config/prematch_windows.json`; para ellas (15:00–03:00) vale lo que sigue.
+
 `--hour` crea un tramo de dos horas civiles hasta las 22:59. Los lotes que
 empiezan a las 23:00, 00:00, 01:00 o 02:00 cubren el resto de la ventana
 original hasta las 03:00, con límite final exclusivo. Esto permite iniciar una
@@ -109,8 +114,8 @@ autoriza la adquisición Bwin. Si se omite, la pasada usa las capturas existente
 
 Imprime por partido, en hora de Madrid, el modo y la hora (también al final de `hour-batch-research`):
 
-- `requires_confirmed_xi: false` → `sin-xi` cuando quieras; ideal antes de T-45, **límite duro T-30**
-  (pasado ese margen el refresh devuelve `CIERRE_OPERATIVO | MODEL_LEAD_BELOW_30`).
+- `requires_confirmed_xi: false` → `sin-xi` cuando quieras; ideal antes de T-45, **límite duro T-5 (antes T-30; decisión del usuario, 2026-12-20)**
+  (pasado ese margen el refresh devuelve `CIERRE_OPERATIVO | MODEL_LEAD_BELOW_5`).
 - `requires_confirmed_xi: true` → `xi-confirmado` desde T-75 (consulta el XI a API-Football), ideal
   hacia T-45. El código admite hasta T-5, pero si a T-20 API-Football aún no publica el XI, descártalo:
   no queda tiempo para el cierre y la apuesta. SofaScore suele publicar antes que API-Football.
@@ -972,7 +977,7 @@ Se detiene con `NEEDS_MANUAL` (exit 2 con `--json`) e indica el comando para seg
 "$PY" prematch_steps.py batch-list --eval-dir "$RUN" --json
 ```
 
-Una fila por hora `HH:00` de la ventana con partidos (o con carpeta `hour_batches/` ya creada), con la
+Desde la jornada del 2026-12-24, una fila por lote fijo (12, 14, 16, 18, 20 y 22:00). Antes, una fila por hora `HH:00` de la ventana con partidos (o con carpeta `hour_batches/` ya creada), con la
 **misma semántica de tramo que `--hour`** (dos horas; desde las 23:00 hasta el final de la ventana):
 `fixtures`, `verified`, `starts_this_hour`, `first_kickoff_madrid`, `past` y `state`:
 `SIN_PREPARAR` → `PREPARADO` (hay `lote.json`) → `RESEARCH` (hay encargos de investigación) →
@@ -1009,6 +1014,13 @@ y el refresh más reciente (o `--refresh-id`).
 decisión del usuario del 2026-12-09) y valida: en cierre ejecuta **`check-cierre-decision`** con el `cierre.json` del
 refresh (y `--db` si se indica; registra PICK_LLM/AJUSTE_LLM/pivotes como siempre); en preselección
 comprueba que es JSON con `candidates`. Si no valida → `NEEDS_MANUAL` + `INVALIDO_FORMATO` (exit 2).
+
+**Informe de otro partido (decisión del usuario, 2026-12-23; `bet_engine/context/research_match_check.py`).** Gemini no
+devuelve los IDs y `llm-import` antepone la cabecera del partido elegido, así que la validación de IDs no detecta un
+informe pegado en el partido equivocado (PAOK – Larisa en Olympiakos – AEK). En `--stage research` se comparan las
+menciones de cada equipo con las de los demás partidos de `fixtures_major.json`. Si no cuadran no se guarda: `NEEDS_MANUAL`,
+`reason = INFORME_DE_OTRO_PARTIDO`, `data.aviso_partido` = `{esperado, parece (o null), parece_fixture_id,
+menciones_esperado, menciones_parece}`. `--confirmar-partido` lo guarda igualmente y deja el aviso en `data`.
 
 **Marca de analista (2026-12-14, `bet_engine/analytics/analyst_mark.py`).** Cada `prefinalistas.json` y cada
 `resultado_cierre_llm.md` llevan quién los escribió: `gemini_carbon`, `deepseek_api` o `claude_code`.
@@ -1141,7 +1153,7 @@ que GOALS_FT:
 | Tablero de props | `engine_numbers.secondary_pick_board` → `numeros_motor.json["props_para_pick_secundario"]` | Hasta 3 por familia (cuota ≤ 15), ordenados por ventaja del motor sobre el precio sin margen; con últimas 5/3 y minutos de muestra. |
 | Bloque de cierre | `cierre_decision_schema.py` | `"pick_secundario": [{"selection_id", "reason"}]`, máx. 2, junto a cualquier decisión. |
 | Registro | `prematch_steps.py check-cierre-decision --cierre-json` | Desde 2026-12-09 cualquier selección del catálogo, con o sin número del motor; `llm_pivots` con `kind = PICK_SECUNDARIO`, sin stake. |
-| Liquidación | `bet_engine/markets/player_settlement.py` vía `settle_any` / `settle-paper` | Goleador y tarjeta con eventos y alineaciones de la caché de API-Football (sin llamadas nuevas), por id de jugador; solo 90'; sin goles en propia ni penaltis fallados. Remates, a puerta, faltas (cometidas + recibidas) y asistencias con la estadística de jugador, solo si el partido terminó a 90'. Suplente = nulo; nombre que no casa o ambiguo = `NOT_SUPPORTED`. |
+| Liquidación | `bet_engine/markets/player_settlement.py` vía `settle_any` / `settle-paper` | Goleador y tarjeta con eventos y alineaciones de la caché de API-Football (sin llamadas nuevas), por id de jugador; solo 90'; sin goles en propia ni penaltis fallados. Remates, a puerta, faltas (cometidas + recibidas) y asistencias con la estadística de jugador, solo si el partido terminó a 90'. Suplente = nulo; nombre que no casa o ambiguo = `NOT_SUPPORTED`. «Marca o asiste» (2026-12-21): gol por evento y asistencia por el campo `assist` del evento, cruzados con la estadística de jugador; discrepancia, o un «No» sin estadística (prórroga) = `NOT_SUPPORTED` (liquidación manual). |
 
 El stake de props no cambia: `PROPS_EXPLORATORY_ONLY = True`. `tools/ledger_cli.py pivots-report` mide el pick secundario como los demás pivotes.
 
@@ -1218,7 +1230,7 @@ análisis completo (ficha, research, motor, Pinnacle) elige mejor que la cuota. 
 
 | Pieza | Dónde | Qué hace |
 |---|---|---|
-| Reglas y tabla | `bet_engine/context/backup_pick.py` | Sin franja de cuota (2026-12-13), ancla >= 50 %, familia liquidable sin props, contexto >= 0, sin Pinnacle (−3 pp) ni motor fiable (−10 pp) en contra. `board()` alimenta la tabla "Candidatos a pick de respaldo" del encargo de cierre. |
+| Reglas y tabla | `bet_engine/context/backup_pick.py` | Sin franja de cuota (2026-12-13), ancla >= 50 %, familia liquidable (props de un jugador desde el 2026-12-20 si son titular sólido con rol estable), contexto >= 0, sin Pinnacle (−3 pp) ni motor fiable (−10 pp) en contra. `board()` alimenta la tabla "Candidatos a pick de respaldo" del encargo de cierre. |
 | Bloque de cierre | `cierre_decision_schema.py` | `"pick_respaldo": {"selection_id", "reason", "context_factors"?}` o `null`. |
 | Registro | `prematch_steps.py check-cierre-decision --cierre-json` (también `llm-import` de la consola) | Valida las reglas con `numeros_motor.json` y registra en `llm_pivots` (`kind = RESPALDO`, `refresh_id` `<refresh>#RESPALDO`, para poder coincidir con el candidato). Sin respaldo, solo avisa. |
 | Liquidación | `settle-paper` (`llm_pivots.settle_pivots`) | Igual que los pivotes, con CLV. |
@@ -1300,3 +1312,16 @@ bloqueado es remate; paradas de todos los porteros del equipo; propia meta no cu
 para el equipo. No medible con API-Football: córners concedidos y no sacados, tarjetas a quien no está en el
 campo y la diferencia de proveedor (Opta/StatsBomb frente a API-Football).
 
+## Cierre automático de cuotas (2026-12-23)
+
+`tools/close_auto.py` corre cada 5 min con launchd (`~/Library/LaunchAgents/com.bet-tactical-engine.close-auto.plist`).
+Si un partido con respaldo pendiente o apuesta registrada empieza en 2–12 min y aún no tiene captura de cierre en esa
+ventana, lanza `hour-batch-close-capture` de ese partido; si no, termina sin usar internet. Un fallo se reintenta en la
+siguiente pasada. Con el Mac dormido no corre. Estado: `outputs/logs/close_auto/estado.json`; log: `launchd.log` al lado.
+
+- Ver qué capturaría ahora: `tools/close_auto.py --dry-run`
+- Apagarlo: `launchctl bootout gui/$(id -u)/com.bet-tactical-engine.close-auto`
+- Encenderlo: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bet-tactical-engine.close-auto.plist`
+
+La captura de cierre escribe también el CLV de la apuesta (`placed_bets.apply_close_odds`, solo con capturas a ≤ 30 min
+del inicio) y `placed-bets --format json` añade `cierre_estado`: `EN_ESPERA`, `CAPTURADO`, `NO_CAPTURADO` o `RETIRADO`.

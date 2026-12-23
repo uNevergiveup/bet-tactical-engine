@@ -58,6 +58,11 @@ NUMBERS = {"filas": [
 ]}
 
 
+SOLID = {"clase": "TITULAR_SOLIDO", "fiable": True, "apariciones": 12, "titularidades": 12,
+         "minutos_medios_titular": 86, "salidas_antes_75": 0}
+STABLE_ROLE = {"efecto": "NEUTRO", "habitual": {"clase_habitual": "DEFENSA", "nivel": "ESTABLE"}}
+
+
 def _md(block):
     return "# Cierre\n\n```json\n" + json.dumps(block) + "\n```\n"
 
@@ -75,7 +80,12 @@ class BackupRulesTest(TestCase):
     def test_rules_on_engine_rows(self):
         rows = {r["selection_id"]: r for r in NUMBERS["filas"]}
         self.assertEqual(backup_pick.rejection_reasons(rows["U45"]), [])
-        # Sin franja de cuota desde el 2026-12-13.
+        # Sin techo de cuota (2026-12-13) pero con piso de 1,30 (2026-12-18, Istra–Osijek @ 1,17).
+        low = {**rows["U45"], "cuota": 1.17}
+        self.assertIn("RESPALDO_CUOTA_BAJA(1.17<1.3)", backup_pick.rejection_reasons(low))
+        self.assertEqual(backup_pick.rejection_reasons({**rows["U45"], "cuota": 1.30}), [])
+        self.assertEqual(backup_pick.rejection_reasons({**rows["U45"], "cuota": 3.20}), [])
+        self.assertEqual(backup_pick.board([low]), [])
         self.assertFalse(any("CUOTA_FUERA" in r for r in backup_pick.rejection_reasons(rows["O25"])))
         self.assertTrue(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(rows["HTX"])))
         self.assertTrue(any("PROP" in r for r in backup_pick.rejection_reasons(rows["FOUL"])))
@@ -113,7 +123,7 @@ class StrengthMotorTest(TestCase):
         return row
 
     def test_favourite_not_rejected_by_compressed_motor(self):
-        dinamo = self._row("DIN", "1X2", 1.24, 0.7152, 0.4738, fair=0.7152)
+        dinamo = self._row("DIN", "1X2", 1.40, 0.7152, 0.4738, fair=0.7152)
         self.assertEqual(backup_pick.rejection_reasons(dinamo), [])
         p, warning = backup_pick.motor_signal(dinamo)
         self.assertIsNone(p)
@@ -149,11 +159,11 @@ class StrengthMotorTest(TestCase):
 
     def test_board_no_longer_ranks_underdog_handicap_first(self):
         rows = [
-            self._row("LOK3", "EUROPEAN_HANDICAP_1X2", 1.28, 0.6267, 0.884, fair=0.6267),  # débil +3, motor +26 pp
+            self._row("LOK3", "EUROPEAN_HANDICAP_1X2", 1.35, 0.6267, 0.884, fair=0.6267),  # débil +3, motor +26 pp
             self._row("DINU25", "GOALS_TEAM", 1.66, 0.5923, 0.7331, fair=0.55, source="MERCADO_SIN_MARGEN+DATOS"),
-            self._row("DIN", "1X2", 1.24, 0.7152, 0.4738, fair=0.7152),
-            self._row("U45", "GOALS_FT", 1.21, 0.7578, 0.7903, fair=0.74),  # total, motor +3 pp: cuenta
-            self._row("O15", "GOALS_FT", 1.10, 0.82, 0.80, fair=0.82),  # total, motor -2 pp
+            self._row("DIN", "1X2", 1.40, 0.7152, 0.4738, fair=0.7152),
+            self._row("U45", "GOALS_FT", 1.35, 0.7578, 0.7903, fair=0.74),  # total, motor +3 pp: cuenta
+            self._row("O15", "GOALS_FT", 1.32, 0.82, 0.80, fair=0.82),  # total, motor -2 pp
         ]
         board = backup_pick.board(rows)
         order = [b["selection_id"] for b in board]
@@ -177,14 +187,15 @@ class BackupCheckCommandTest(TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _run(self, block, refresh="2026-12-08_15-06-17_sin-xi", catalog_entries=None, numbers=None):
+    def _run(self, block, refresh="2026-12-08_15-06-17_sin-xi", catalog_entries=None, numbers=None, row_extra=None):
         folder = Path(self.tmp.name) / "refresh" / refresh
         (folder / str(FID)).mkdir(parents=True, exist_ok=True)
         catalog = folder / str(FID) / "catalogo_cierre.json"
         catalog.write_text(json.dumps({"entries": catalog_entries or CATALOG}), encoding="utf-8")
         (folder / str(FID) / "numeros_motor.json").write_text(json.dumps(numbers or NUMBERS), encoding="utf-8")
         row = {"fixture_id": FID, "kickoff_utc": "2026-12-08T20:00:00+00:00", "catalog": str(catalog),
-               "comparisons": [{"selection_id": "CAND"}], "execution_ticket": {"allocations": []}}
+               "comparisons": [{"selection_id": "CAND"}], "execution_ticket": {"allocations": []},
+               **(row_extra or {})}
         cierre = folder / "cierre.json"
         cierre.write_text(json.dumps({"fixtures": [row]}), encoding="utf-8")
         response = folder / str(FID) / "resultado_cierre_llm.md"
@@ -218,10 +229,53 @@ class BackupCheckCommandTest(TestCase):
         self.assertEqual(kinds, ["AJUSTE_LLM", "RESPALDO"])
 
     def test_rules_reject_out_of_band_prop_and_contradicted(self):
-        for sid, token in (("FOUL", "PROP"), ("HTX", "CONTRA_MOTOR")):
+        for sid, token in (("FOUL", "PROP_SIN_PERFIL"), ("HTX", "CONTRA_MOTOR")):
             rc, out = self._run(_block({"selection_id": sid, "reason": "x"}))
             self.assertEqual(rc, 1, (sid, out))
             self.assertIn(token, out)
+
+    def _prop_numbers(self, **extra):
+        foul = dict(NUMBERS["filas"][-1], perfil_minutos=SOLID, perfil_rol=STABLE_ROLE, **extra)
+        return {"filas": NUMBERS["filas"][:-1] + [foul]}
+
+    def test_reliable_prop_can_be_the_backup(self):
+        """2026-12-20: un prop es respaldo como cualquier mercado si es titular sólido, rol estable y probable."""
+        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "lateral con 11 faltas en 12 titularidades"}),
+                            numbers=self._prop_numbers())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("PICK_RESPALDO registrado", out)
+        self.assertEqual([r["selection_id"] for r in llm_pivots.pivots(self.db) if r["kind"] == "RESPALDO"], ["FOUL"])
+
+    def test_prop_backup_rejected_without_minutes_role_or_starter(self):
+        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}))  # fila sin perfiles
+        self.assertEqual(rc, 1, out)
+        self.assertIn("RESPALDO_PROP_SIN_PERFIL_MINUTOS", out)
+        unstable = dict(STABLE_ROLE, habitual={"clase_habitual": "MEDIO", "nivel": "VARIABLE"})
+        numbers = self._prop_numbers()
+        numbers["filas"][-1]["perfil_rol"] = unstable
+        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}), numbers=numbers)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("RESPALDO_PROP_ROL_NO_ESTABLE(VARIABLE)", out)
+        # Con XI confirmado, un suplente no vale.
+        lineup = {"confirmed_complete_22": True,
+                  "api_roster": [{"name": "Enzo Fernández", "role": "SUPLENTE", "side": "home"}]}
+        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}), numbers=self._prop_numbers(),
+                            row_extra={"lineup": lineup})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("RESPALDO_PROP_JUGADOR_NO_TITULAR(SUPLENTE)", out)
+        lineup["api_roster"][0]["role"] = "TITULAR"
+        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}), numbers=self._prop_numbers(),
+                            row_extra={"lineup": lineup})
+        self.assertEqual(rc, 0, out)
+
+    def test_prop_family_must_be_settleable(self):
+        row = _fila("X", "PLAYER_FIRST_SCORER", 3.0, 0.55, requiere_titular=True, perfil_minutos=SOLID,
+                    perfil_rol=STABLE_ROLE)
+        self.assertIn("RESPALDO_NO_LIQUIDABLE(PLAYER_FIRST_SCORER)", backup_pick.rejection_reasons(row))
+        ok = _fila("Y", "PLAYER_GOAL_OR_ASSIST", 1.50, 0.62, requiere_titular=True, perfil_minutos=SOLID,
+                   perfil_rol=STABLE_ROLE)
+        self.assertEqual(backup_pick.rejection_reasons(ok), [])
+        self.assertEqual([b["selection_id"] for b in backup_pick.board([ok])], ["Y"])
 
     def test_missing_backup_only_warns(self):
         rc, out = self._run(_block(...))

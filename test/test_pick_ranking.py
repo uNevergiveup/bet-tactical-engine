@@ -114,3 +114,65 @@ class MatchAndDayTest(TestCase):
             self.assertEqual(sig["a"]["catalogo"]["settlement_status"], "VERIFIED_STANDARD")
         self.assertEqual(pr.signals_for_folder(None), {})
         self.assertEqual(pr.signals_for_folder("/no/existe"), {})
+
+
+class MarginFreeBaseTest(TestCase):
+    """2026-12-17, Midtjylland–Hajduk: un pivote sin ancla partía de 1/cuota (con margen) y pasaba al respaldo."""
+
+    def test_pivot_without_anchor_uses_margin_free_price_from_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = [{"selection_id": sid, "market_header_literal": "1er equipo en marcar | Tiempo reglamentario",
+                        "selection_literal": sel, "odd": odd, "market_family": "FIRST_TO_SCORE"}
+                       for sid, sel, odd in (("h", "Midtjylland", "1.41"), ("n", "Ninguno", "9.50"), ("a", "Hajduk", "3.60"))]
+            Path(tmp, "catalogo_cierre.json").write_text(json.dumps({"entries": entries}), encoding="utf-8")
+            Path(tmp, "numeros_motor.json").write_text(json.dumps({"filas": [], "margen_max_2vias_partido": 0.07}), encoding="utf-8")
+            signals = pr.signals_for_folder(tmp)
+        inv = 1 / 1.41 + 1 / 9.5 + 1 / 3.6
+        self.assertAlmostEqual(signals["h"]["p_sin_margen"], round((1 / 1.41) / inv, 4))
+        pivot = _pick("PIVOTE", "h", 1.41, familia="FIRST_TO_SCORE")
+        backup = _pick("RESPALDO", "r", 1.42, familia="CORNERS_MOST", p_llm=0.6247)
+        out = pr.rank_match([pivot, backup], signals)
+        self.assertEqual(pivot["ranking"]["p_base_fuente"], "PRECIO_SIN_MARGEN")
+        self.assertEqual(out["top_pick"]["selection_id"], "r")
+
+    def test_last_resort_base_removes_a_typical_margin(self):
+        s = pr.score_pick(_pick("PIVOTE", "x", 1.41, familia="FIRST_TO_SCORE"), None, None)
+        self.assertEqual(s["p_base_fuente"], "PRECIO_SIN_MARGEN_ESTIMADO")
+        self.assertLess(s["p_base"], 1 / 1.41)
+
+
+class PlayableTest(TestCase):
+    def test_playable_is_the_backup_even_when_a_paper_pick_ranks_first(self):
+        from bet_engine.ledger.picks_view import _playable
+        paper = _pick("PIVOTE", "p", 1.41, es_apuesta=False, ranking={"puntuacion": 0.70})
+        backup = _pick("RESPALDO", "r", 1.42, es_apuesta=True, ranking={"puntuacion": 0.66, "nivel": "VERDE"})
+        out = _playable([paper, backup], {"top_pick": {"selection_id": "p"}})
+        self.assertEqual(out["pick_jugable"]["selection_id"], "r")
+        self.assertFalse(out["top_es_jugable"])
+        none = _playable([paper], {"top_pick": {"selection_id": "p"}})
+        self.assertIsNone(none["pick_jugable"])
+        self.assertEqual(none["sin_pick_jugable_motivo"], "SIN_RESPALDO_VIGENTE")
+
+
+class OddsFloorTest(TestCase):
+    def _pick(self, sid, odd, tipo="RESPALDO", p=0.86):
+        return {"selection_id": sid, "tipo": tipo, "vigente": True, "cuota": odd, "p_ancla": p,
+                "mercado": "m", "seleccion": sid, "estado": "PENDIENTE", "orden": 1}
+
+    def test_below_floor_never_top(self):
+        low = self._pick("LOW", 1.17, p=0.90)
+        ok = self._pick("OK", 1.45, tipo="SECUNDARIO", p=0.62)
+        out = pr.rank_match([low, ok])
+        self.assertEqual(out["top_pick"]["selection_id"], "OK")
+        self.assertTrue(low["ranking"]["bajo_piso_cuota"])
+        self.assertFalse(low["ranking"]["es_top"])
+
+    def test_only_low_odds_leaves_no_top(self):
+        out = pr.rank_match([self._pick("LOW", 1.17)])
+        self.assertIsNone(out["top_pick"])
+        self.assertTrue(out["sin_pick_fiable"])
+        self.assertEqual(out["sin_top_motivo"], pr.REASON_LOW_ODD)
+
+    def test_floor_is_inclusive(self):
+        self.assertFalse(pr.below_floor({"cuota": 1.30}))
+        self.assertTrue(pr.below_floor({"cuota": 1.29}))

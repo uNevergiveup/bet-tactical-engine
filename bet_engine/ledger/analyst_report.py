@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from bet_engine.analytics import analyst_mark
-from bet_engine.ledger import llm_pivots, store
+from bet_engine.ledger import epoch, llm_pivots, store
 
 MIN_N = 30
 PICK_KINDS = ("RESPALDO", "PICK_LLM", "PIVOT", "PICK_SECUNDARIO")
@@ -91,7 +91,7 @@ def _brier(sample: list[dict[str, Any]], key: str) -> float | None:
 
 
 def _pivot_section(db_path: Path | str, casa: str | None) -> dict[str, Any]:
-    rows = llm_pivots._rows_for_house(llm_pivots.pivots(db_path), casa)
+    rows = llm_pivots._rows_for_house(epoch.current_rows(llm_pivots.pivots(db_path)), casa)
     by_analyst: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         by_analyst.setdefault(_key(r.get("analyst")), []).append(r)

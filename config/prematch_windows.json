@@ -1,12 +1,14 @@
-
 {
   "schema_version": "1.0-prematch-windows",
   "timezone": "Europe/Madrid",
   "default_profile": "normal",
   "profiles": {
     "normal": {
-      "start": "15:00",
-      "end": "03:00"
+      "start": "12:00",
+      "end": "04:00",
+      "anteriores": [
+        {"antes_de": "2026-12-24", "start": "15:00", "end": "03:00"}
+      ]
     }
   }
 }

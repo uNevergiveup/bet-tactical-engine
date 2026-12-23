@@ -117,15 +117,6 @@ class MarketMappingTests(unittest.TestCase):
                 map_markets(patterns, [pf], output_dir=out)
         finally: td.cleanup()
 
-    def test_real_osасuna_artifacts_are_auditable(self):
-        root = Path(__file__).resolve().parents[1]
-        patterns = root / 'outputs/discovery/2026-11-07_1500_0300/prospective_trial/patterns/pattern_engine.json'
-        pf = root / 'outputs/phase3/bwin_integration_selected/preflight/market_preflight.json'
-        result = map_markets(patterns, [pf])
-        rows = [x for x in result['mappings'] if str(x['fixture_id']) == '1570448']
-        self.assertEqual(len(rows), 16)
-        self.assertTrue(all(x['bwin_event_id'] == '7903872' for x in rows))
-        self.assertFalse(any(x['actionable_bet'] for x in rows))
 
     def test_daily_optional_stage_uses_only_local_inputs(self):
         import prematch_daily

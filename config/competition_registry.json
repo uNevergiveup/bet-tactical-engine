@@ -103,11 +103,28 @@
         "AXA Women’s Super League"
       ],
       "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 1,
-      "level": "SENIOR",
-      "evidence": "filter_major_leagues.CATALOG_BY_COUNTRY + frozen manual_api/fixtures.json"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 739,
+          "country": "Switzerland",
+          "names": [
+            "AXA Women’s Super League"
+          ],
+          "gender": "F",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 1,
+          "level": "SENIOR",
+          "evidence": "filter_major_leagues.CATALOG_BY_COUNTRY + frozen manual_api/fixtures.json"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -273,7 +290,11 @@
       "type": "LEAGUE",
       "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "filter_major_leagues.CATALOG_BY_COUNTRY + frozen manual_api/fixtures.json"
+      "evidence": "filter_major_leagues.CATALOG_BY_COUNTRY + frozen manual_api/fixtures.json",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-19T13:58:03+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -446,11 +467,28 @@
         "Liga Women"
       ],
       "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 1,
-      "level": "SENIOR",
-      "evidence": "filter_major_leagues.CATALOG_BY_COUNTRY + frozen manual_api/fixtures.json"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 1229,
+          "country": "Peru",
+          "names": [
+            "Liga Women"
+          ],
+          "gender": "F",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 1,
+          "level": "SENIOR",
+          "evidence": "filter_major_leagues.CATALOG_BY_COUNTRY + frozen manual_api/fixtures.json"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -861,13 +899,19 @@
       "provider": "API_FOOTBALL",
       "league_id": 199,
       "country": "Greece",
-      "names": ["Cup"],
+      "names": [
+        "Cup"
+      ],
       "gender": "M",
       "season": 2026,
       "type": "NATIONAL_CUP",
       "national_tier": null,
       "level": "SENIOR",
-      "evidence": "User-confirmed senior club cup; frozen API fixture 1635513 in 2026-12-02 discovery"
+      "evidence": "User-confirmed senior club cup; frozen API fixture 1635513 in 2026-12-02 discovery",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-19T13:58:11+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -925,11 +969,28 @@
         "Ligue 2"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 187,
+          "country": "Algeria",
+          "names": [
+            "Ligue 2"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1107,11 +1168,28 @@
         "Oberliga - Niederrhein"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 751,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Niederrhein"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1219,11 +1297,28 @@
         "Premyer Liqa"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 419,
+          "country": "Azerbaijan",
+          "names": [
+            "Premyer Liqa"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1233,11 +1328,28 @@
         "Coppa"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 486,
+          "country": "Belarus",
+          "names": [
+            "Coppa"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1247,11 +1359,28 @@
         "Second Amateur Division - VFV A"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 149,
+          "country": "Belgium",
+          "names": [
+            "Second Amateur Division - VFV A"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1261,11 +1390,28 @@
         "Elite Two"
       ],
       "gender": "M",
-      "season": 2027,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 813,
+          "country": "Cameroon",
+          "names": [
+            "Elite Two"
+          ],
+          "gender": "M",
+          "season": 2027,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1275,11 +1421,28 @@
         "2. Division"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 319,
+          "country": "Cyprus",
+          "names": [
+            "2. Division"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1317,11 +1480,28 @@
         "National 2 - Group C"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 69,
+          "country": "France",
+          "names": [
+            "National 2 - Group C"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1345,11 +1525,28 @@
         "Oberliga - Mittelrhein"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 746,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Mittelrhein"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1359,11 +1556,28 @@
         "Oberliga - Nordost-Süd"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 755,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Nordost-Süd"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1387,11 +1601,28 @@
         "Premier League"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 584,
+          "country": "Libya",
+          "names": [
+            "Premier League"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1670,11 +1901,28 @@
         "2. Frauen Bundesliga"
       ],
       "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · 2. Frauen Bundesliga"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 1034,
+          "country": "Germany",
+          "names": [
+            "2. Frauen Bundesliga"
+          ],
+          "gender": "F",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · 2. Frauen Bundesliga"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1684,11 +1932,28 @@
         "Liga II"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Romania · Liga II"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 284,
+          "country": "Romania",
+          "names": [
+            "Liga II"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Romania · Liga II"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1850,11 +2115,28 @@
         "Ligue 3"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · Ligue 3"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 63,
+          "country": "France",
+          "names": [
+            "Ligue 3"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · Ligue 3"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1878,11 +2160,28 @@
         "II Liga - East"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Poland · II Liga - East"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 109,
+          "country": "Poland",
+          "names": [
+            "II Liga - East"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Poland · II Liga - East"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1923,11 +2222,28 @@
         "Premier League"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 1,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Uganda · Premier League"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa (1 de 7)",
+      "discarded_at": "2026-12-19T13:58:16+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 585,
+          "country": "Uganda",
+          "names": [
+            "Premier League"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 1,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Uganda · Premier League"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1996,11 +2312,28 @@
         "National 2 - Group B"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · National 2 - Group B"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 68,
+          "country": "France",
+          "names": [
+            "National 2 - Group B"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · National 2 - Group B"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2038,11 +2371,28 @@
         "Non League Premier - Northern"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Northern"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 59,
+          "country": "England",
+          "names": [
+            "Non League Premier - Northern"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Northern"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2066,11 +2416,28 @@
         "Frauen Bundesliga"
       ],
       "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · Frauen Bundesliga"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 82,
+          "country": "Germany",
+          "names": [
+            "Frauen Bundesliga"
+          ],
+          "gender": "F",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · Frauen Bundesliga"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2080,11 +2447,28 @@
         "Oberliga - Nordost-Nord"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · Oberliga - Nordost-Nord"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 754,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Nordost-Nord"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · Oberliga - Nordost-Nord"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2094,11 +2478,28 @@
         "Second Division"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Qatar · Second Division"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 306,
+          "country": "Qatar",
+          "names": [
+            "Second Division"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Qatar · Second Division"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2108,11 +2509,28 @@
         "Liga III - Serie 2"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Romania · Liga III - Serie 2"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 785,
+          "country": "Romania",
+          "names": [
+            "Liga III - Serie 2"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Romania · Liga III - Serie 2"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2154,7 +2572,11 @@
       "type": "LEAGUE",
       "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Syria · Premier League"
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Syria · Premier League",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-19T13:57:55+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -2168,7 +2590,11 @@
       "type": "NATIONAL_CUP",
       "national_tier": null,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Wales · Welsh Cup"
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Wales · Welsh Cup",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-19T13:58:11+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -2206,11 +2632,28 @@
         "Non League Premier - Southern South"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Southern South"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 60,
+          "country": "England",
+          "names": [
+            "Non League Premier - Southern South"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Southern South"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2234,11 +2677,28 @@
         "Non League Premier - Isthmian"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Isthmian"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 58,
+          "country": "England",
+          "names": [
+            "Non League Premier - Isthmian"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Isthmian"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2248,11 +2708,28 @@
         "Non League Premier - Southern Central"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Southern Central"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 931,
+          "country": "England",
+          "names": [
+            "Non League Premier - Southern Central"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · Non League Premier - Southern Central"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2276,11 +2753,28 @@
         "Championnat D1"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Gabon · Championnat D1"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 968,
+          "country": "Gabon",
+          "names": [
+            "Championnat D1"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Gabon · Championnat D1"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2346,11 +2840,28 @@
         "Second Amateur Division - VFV B"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · Second Amateur Division - VFV B"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 150,
+          "country": "Belgium",
+          "names": [
+            "Second Amateur Division - VFV B"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · Second Amateur Division - VFV B"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2464,11 +2975,28 @@
         "Serie D - Girone I"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Serie D - Girone I"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 434,
+          "country": "Italy",
+          "names": [
+            "Serie D - Girone I"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Serie D - Girone I"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2482,7 +3010,11 @@
       "type": "LEAGUE",
       "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · Football League - Highland League"
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · Football League - Highland League",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-19T13:57:55+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -2709,7 +3241,11 @@
       "type": "LEAGUE",
       "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Lesotho · Premier League"
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Lesotho · Premier League",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-19T13:57:55+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -2937,6 +3473,688 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: World · UAE-Qatar - Super Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 18,
+      "country": "World",
+      "names": [
+        "AFC Champions League Two"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: World · AFC Champions League Two"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 261,
+      "country": "Luxembourg",
+      "names": [
+        "National Division"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-19T14:00:47+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 261,
+          "country": "Luxembourg",
+          "names": [
+            "National Division"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 1,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Luxembourg · National Division"
+        }
+      ]
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 108,
+      "country": "Poland",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Poland · Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 1243,
+      "country": "South-Africa",
+      "names": [
+        "Super League Women"
+      ],
+      "gender": "F",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: South-Africa · Super League Women"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 802,
+      "country": "Uzbekistan",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Uzbekistan · Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 821,
+      "country": "Malta",
+      "names": [
+        "FA Trophy"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Malta · FA Trophy"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 845,
+      "country": "Gambia",
+      "names": [
+        "GFA League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Gambia · GFA League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 517,
+      "country": "Argentina",
+      "names": [
+        "Trofeo de Campeones de la Superliga"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Argentina · Trofeo de Campeones de la Superliga"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 190,
+      "country": "Australia",
+      "names": [
+        "A-League Women"
+      ],
+      "gender": "F",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Australia · A-League Women"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 494,
+      "country": "Greece",
+      "names": [
+        "Super League 2"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Greece · Super League 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 429,
+      "country": "Italy",
+      "names": [
+        "Serie D - Girone D"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Italy · Serie D - Girone D"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 677,
+      "country": "Qatar",
+      "names": [
+        "QSL Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Qatar · QSL Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 826,
+      "country": "Saudi-Arabia",
+      "names": [
+        "Super Cup"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Saudi-Arabia · Super Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 636,
+      "country": "Turkmenistan",
+      "names": [
+        "Ýokary Liga"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Turkmenistan · Ýokary Liga"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 699,
+      "country": "England",
+      "names": [
+        "Women's Championship"
+      ],
+      "gender": "F",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: England · Women's Championship"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 583,
+      "country": "Greece",
+      "names": [
+        "Gamma Ethniki - Group 8"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Greece · Gamma Ethniki - Group 8"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 431,
+      "country": "Italy",
+      "names": [
+        "Serie D - Girone F"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Italy · Serie D - Girone F"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 547,
+      "country": "Italy",
+      "names": [
+        "Super Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Super Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 206,
+      "country": "Turkey",
+      "names": [
+        "Türkiye Kupası"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Turkey · Türkiye Kupası"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 397,
+      "country": "Angola",
+      "names": [
+        "Girabola"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 386,
+      "country": "Ivory-Coast",
+      "names": [
+        "Ligue 1"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 758,
+      "country": "Gibraltar",
+      "names": [
+        "Premier Division"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 310,
+      "country": "Albania",
+      "names": [
+        "Superliga"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 363,
+      "country": "Ethiopia",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 948,
+      "country": "Portugal",
+      "names": [
+        "1a Divisão - Women"
+      ],
+      "gender": "F",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 235,
+      "country": "Russia",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 327,
+      "country": "Georgia",
+      "names": [
+        "Erovnuli Liga"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 412,
+      "country": "Botswana",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 762,
+      "country": "Mauritania",
+      "names": [
+        "Premier League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa en las corridas guardadas",
+      "discarded_at": "2026-12-22T01:18:43+00:00",
+      "catalog_origin": true,
+      "restore": []
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 271,
+      "country": "Hungary",
+      "names": [
+        "NB I"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "Kept in league maintenance (catalog-admitted first division)",
+      "catalog_origin": true,
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-22T01:20:59+00:00"
+      }
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 887,
+      "country": "Egypt",
+      "names": [
+        "Second League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Egypt · Second League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 384,
+      "country": "Israel",
+      "names": [
+        "State Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Israel · State Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 290,
+      "country": "Iran",
+      "names": [
+        "Persian Gulf Pro League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Iran · Persian Gulf Pro League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 720,
+      "country": "Kuwait",
+      "names": [
+        "Emir Cup"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Kuwait · Emir Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 296,
+      "country": "Thailand",
+      "names": [
+        "Thai League 1"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Thailand · Thai League 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 400,
+      "country": "Zambia",
+      "names": [
+        "Super League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Zambia · Super League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 291,
+      "country": "Iran",
+      "names": [
+        "Azadegan League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Iran · Azadegan League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 309,
+      "country": "Saudi-Arabia",
+      "names": [
+        "Division 2"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Saudi-Arabia · Division 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 202,
+      "country": "Tunisia",
+      "names": [
+        "Ligue 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Tunisia · Ligue 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 297,
+      "country": "Thailand",
+      "names": [
+        "Thai League 2"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Thailand · Thai League 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 274,
+      "country": "Indonesia",
+      "names": [
+        "Liga 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Indonesia · Liga 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 303,
+      "country": "United-Arab-Emirates",
+      "names": [
+        "Division 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: United-Arab-Emirates · Division 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 410,
+      "country": "Cambodia",
+      "names": [
+        "C-League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Cambodia · C-League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 828,
+      "country": "Tunisia",
+      "names": [
+        "Ligue 2"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Tunisia · Ligue 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 340,
+      "country": "Vietnam",
+      "names": [
+        "V.League 1"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Vietnam · V.League 1"
     }
   ]
 }

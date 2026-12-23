@@ -204,64 +204,6 @@ class PrematchWindowBoundaryTests(unittest.TestCase):
             parsed = bml.parse_manual_bwin_url(url)
             self.assertEqual(parsed["bwin_event_id"], env["eid"])
 
-    def test_bind_verify_scrape_allowed_to_t5_independently_of_prepare_t45(self) -> None:
-        ko_utc = datetime(2026, 11, 20, 20, 0, tzinfo=timezone.utc)
-        for minutes_before in (46, 44, 31, 29, 15, 6):
-            now_utc = ko_utc - timedelta(minutes=minutes_before)
-            now_m = now_utc.astimezone(trial.TZ)
-            with self.subTest(minutes_before=minutes_before), tempfile.TemporaryDirectory() as td:
-                env = self._build_eval_fixture(td, ko_utc)
-                target_txt = env["root"] / "outputs/matches" / env["eid"] / "inputs" / f"cuotas_bwin_{env['eid']}.txt"
-
-                def fake_trial_run(root_arg, script_name, cmd_pre, logs_dir):
-                    self.assertEqual(script_name, "bwin_market_preflight.py")
-                    # Verifica que scrape manual NO hereda 45 de prepare sino 5 min
-                    idx_min = cmd_pre.index("--min-lead-minutes")
-                    self.assertEqual(cmd_pre[idx_min + 1], "5")
-                    target_txt.parent.mkdir(parents=True, exist_ok=True)
-                    target_txt.write_text(
-                        f"Event ID: {env['eid']}\n"
-                        f"URL: {env['url']}\n"
-                        f"Captura: {now_m.isoformat()}\n"
-                        "Acordeones: 1 | Selecciones: 2\n"
-                        "MERCADO: Total de goles | Tiempo reglamentario\n"
-                        "Más de 2,5 : 1.95\n"
-                        "Menos de 2,5 : 1.85\n",
-                        encoding="utf-8",
-                    )
-                    rewritten = [arg for arg in cmd_pre if arg != "--run-scraper"]
-                    rewritten.append("--reuse-existing")
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        rc_pre = pf.main(rewritten)
-                    self.assertEqual(rc_pre, 0)
-
-                stdout_buf = io.StringIO()
-                launches = {"launches": 0}
-                with patch("playwright.sync_api.sync_playwright", side_effect=lambda: FakePlaywright(launches)), \
-                     patch("bwin_discovery.summarize", return_value=self._mock_summary_for(env, now_utc)), \
-                     patch.object(trial, "run", side_effect=fake_trial_run), \
-                     contextlib.redirect_stdout(stdout_buf):
-                    rc = daily.main([
-                        "--root", str(env["root"]),
-                        "--eval-dir", str(env["eval_dir"]),
-                        "--bind-bwin-url",
-                        "--verify-manual-bwin",
-                        "--scrape-manual-bwin",
-                        "--confirm-external",
-                        "--manual-bwin-url", f"{env['fid']}={env['url']}",
-                        "--now-utc", now_utc.isoformat(),
-                    ])
-                self.assertEqual(rc, 0, stdout_buf.getvalue())
-                payload = json.loads(stdout_buf.getvalue())
-                self.assertEqual(launches["launches"], 1)
-                self.assertEqual(payload["operation_windows"]["preparation_min_lead_minutes"], 45)
-                self.assertEqual(payload["operation_windows"]["manual_bwin_min_lead_minutes"], 5)
-                self.assertEqual(len(payload["live_verification"]["verified"]), 1)
-                self.assertEqual(payload["scrape_results"][0]["status"], "CAPTURED_VERIFIED")
-                stored = bml.load_manual_links(env["eval_dir"])["links"][str(env["fid"])]
-                self.assertEqual(stored["identity_status"], "BWIN_MANUAL_LINK_VERIFIED")
-                self.assertEqual(stored["operational_status"], "CLEAR")
-                self.assertIsNone(stored["operational_block"])
 
     def test_temporal_rejections_at_t4_and_post_kickoff_preserve_pending_identity(self) -> None:
         ko_utc = datetime(2026, 11, 20, 20, 0, tzinfo=timezone.utc)

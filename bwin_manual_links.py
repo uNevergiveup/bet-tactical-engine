@@ -616,6 +616,7 @@ def evaluate_observed_manual_identity(
     """Evalúa evidencia observada en vivo separando verificación positiva, insuficiencia y conflicto."""
     conflicts: list[str] = []
     pending: list[str] = []
+    warnings: list[str] = []
 
     obs_status = str(obs.get("status") or "").upper()
     if obs_status != "OPENED":
@@ -676,8 +677,10 @@ def evaluate_observed_manual_identity(
         observed_order = str(obs.get("team_order_status"))
 
     if observed_order.endswith("_CONFLICT") and teams_ok:
+        # Solo cambia la localía (sede neutral): es un aviso, no algo pendiente. Las cuotas se casan por
+        # nombre de equipo, así que no se cruzan. Queda en `observed_team_order`.
         order_ok = True
-        pending.append(f"BWIN_HOME_AWAY_INVERTED_VS_API:{observed_order}")
+        warnings.append(f"BWIN_HOME_AWAY_INVERTED_VS_API:{observed_order}")
     elif observed_order.endswith("_CONFLICT"):
         conflicts.append(f"TEAM_ORDER_REVERSED_CONFLICT:{observed_order}")
     elif observed_order in {"HOME_AWAY", "HOME_AWAY_TOKEN", "HOME_AWAY_ALIAS"}:
@@ -710,16 +713,27 @@ def evaluate_observed_manual_identity(
     sup_checks = obs.get("supporting_identity_checks") or {}
     comp_compat_flag = sup_checks.get("competition_compatible")
     comp_ok = False
+    strong_identity = eid_ok and teams_ok and order_ok and kickoff_ok
     unhydrated = not title_hydrated and not (isinstance(comp_score, (int, float)) and float(comp_score) > 0)
     if fixture.get("league"):
         if unhydrated and comp_compat_flag is not True:
             # Página sin hidratar: sin texto no hay evidencia, ni a favor ni en contra.
             pending.append("COMPETITION_NOT_VERIFIABLE_PAGE_NOT_HYDRATED")
         elif comp_compat_flag is False:
-            conflicts.append("COMPETITION_INCOMPATIBLE")
+            if strong_identity:
+                warnings.append("COMPETITION_NAME_DIFFERS_IDENTITY_OTHERWISE_VERIFIED")
+                comp_ok = True
+            else:
+                conflicts.append("COMPETITION_INCOMPATIBLE")
         elif isinstance(comp_score, (int, float)) and not isinstance(comp_score, bool):
             if float(comp_score) < 0.82:
-                conflicts.append(f"COMPETITION_INCOMPATIBLE:score={comp_score}")
+                if strong_identity:
+                    # Bwin rotula la competición en español o con otro nombre; con ID, equipos, orden y hora
+                    # verificados, el nombre solo es un aviso (la categoría se comprueba aparte).
+                    warnings.append(f"COMPETITION_NAME_DIFFERS_IDENTITY_OTHERWISE_VERIFIED:score={comp_score}")
+                    comp_ok = True
+                else:
+                    conflicts.append(f"COMPETITION_INCOMPATIBLE:score={comp_score}")
             else:
                 comp_ok = True
         elif comp_compat_flag is True:
@@ -766,12 +780,30 @@ def evaluate_observed_manual_identity(
         "kickoff_verified": kickoff_ok,
         "competition_compatible": comp_ok,
         "category_compatible": cat_ok,
+        "warnings": warnings,
     }
     if conflicts:
         return "BWIN_IDENTITY_CONFLICT", conflicts, pending, checks
     if pending:
         return "BWIN_MANUAL_LINK_PENDING_VALIDATION", [], pending, checks
     return "BWIN_MANUAL_LINK_VERIFIED", [], [], checks
+
+
+# Conflictos que dependen solo de cómo se llaman los equipos: un alias añadido después los resuelve,
+# así que bwin-verify los vuelve a mirar (2026-12-17: Leiria, Braga y Zvezda quedaron en conflicto a las
+# 13:26 y los alias llegaron a las 13:39; la verificación los saltaba para siempre).
+NAME_ONLY_CONFLICT_REASONS = frozenset({"TITLE_TEAMS_MISMATCH"})
+
+
+def _verifiable_again(entry: dict[str, Any]) -> bool:
+    if entry.get("identity_status") != "BWIN_IDENTITY_CONFLICT":
+        return True
+    reasons = set(entry.get("conflict_reasons") or [])
+    return bool(reasons) and reasons <= NAME_ONLY_CONFLICT_REASONS
+
+
+# Motivos de pendiente que significan "la página no llegó a cargar", no "no cuadra".
+UNHYDRATED_PAGE_REASONS = frozenset({"PAGE_TITLE_NOT_HYDRATED", "PAGE_TITLE_UNAVAILABLE"})
 
 
 def verify_manual_bwin_links_online(
@@ -782,6 +814,7 @@ def verify_manual_bwin_links_online(
     timeout: int = 25000,
     min_lead_minutes: int = MANUAL_BWIN_MIN_LEAD_MINUTES,
     now_utc: datetime | None = None,
+    visible_retry: bool = True,
 ) -> dict[str, Any]:
     """Revalida en Bwin la identidad de URLs manuales pendientes con comprobación positiva completa."""
     from playwright.sync_api import sync_playwright
@@ -804,7 +837,7 @@ def verify_manual_bwin_links_online(
     failed_results: list[dict[str, Any]] = []
     temporal_blocked_results: list[dict[str, Any]] = []
 
-    to_check = [fid for fid in target_fids if fid in links and links[fid].get("identity_status") != "BWIN_IDENTITY_CONFLICT"]
+    to_check = [fid for fid in target_fids if fid in links and _verifiable_again(links[fid])]
     if not to_check:
         return {
             "verified": [],
@@ -842,95 +875,126 @@ def verify_manual_bwin_links_online(
         entry["operational_block"] = None
         eligible_to_check.append(fid_str)
 
+    def _inspect_one(fid_str: str, browser: Any) -> str:
+        entry = links[fid_str]
+        fid = int(fid_str)
+        fixture = by_id.get(fid)
+        eid = entry["extracted_event_id"]
+        url = entry["bwin_url"]
+        slug_text = unquote(urlparse(url).path).rstrip("/").rsplit("/", 1)[-1].replace("-", " ").replace(":", " ")
+        # No fabricar text ni team_order_status del fixture como prueba previa;
+        # name_score=1.0 solo habilita abrir la URL directa para observar la página real.
+        candidate = {
+            "bwin_event_id": eid,
+            "bwin_url": url,
+            "text": slug_text,
+            "text_source": "MANUAL_USER_URL_DIRECT_REINSPECTION",
+            "text_observed_at_utc": now_ref_utc.isoformat(),
+            "source_pages": [url],
+            "name_score": 1.0,
+            "home_similarity": None,
+            "away_similarity": None,
+            "team_order_status": None,
+            "category_compatibility": "COMPATIBLE_OR_UNKNOWN",
+            "competition_similarity": None,
+        }
+        res = bd.summarize(fixture, [candidate], browser, timeout, inspect=True, inspection_retries=1)
+        obs = res.get("inspection") or {}
+        new_status, conflicts, pending, checks = evaluate_observed_manual_identity(fixture, eid, res, obs)
+
+        # Verificar también si existe descubrimiento automático acreditado contradictorio
+        auto_rows = _stored_auto_discoveries(eval_dir, fid)
+        verified_auto = next((a for a in auto_rows if a["row"].get("status") == "IDENTITY_VERIFIED_AUTOMATICALLY"), None)
+        if verified_auto and str(verified_auto["row"].get("bwin_event_id")) != str(eid):
+            auto_eid = str(verified_auto["row"].get("bwin_event_id"))
+            conflicts.append(f"AUTO_DISCOVERY_ALREADY_VERIFIED_DIFFERENT_EVENT:auto={auto_eid},manual={eid}")
+            new_status = "BWIN_IDENTITY_CONFLICT"
+            entry["auto_reconciliation"] = {
+                "status": "CONFLICT_WITH_ACCREDITED_AUTO",
+                "auto_event_id": auto_eid,
+                "manual_event_id": eid,
+                "auto_discovery_path": verified_auto["path"],
+                "resolution": "ACCREDITED_AUTO_DISCOVERY_PRESERVED_MANUAL_REJECTED",
+            }
+
+        stamp_str = now_ref_utc.strftime("%Y%m%dT%H%M%S%fZ")
+        disc_dir = eval_dir / "prospective_trial/bwin" / f"manual_{fid}_{stamp_str}"
+        disc_payload = {
+            "schema_version": "0.5-bwin-discovery-v3",
+            "generated_at_utc": now_ref_utc.isoformat(),
+            "source_input": str(eval_dir / "fixtures.json"),
+            "user_time_reference": "Europe/Madrid",
+            "prematch_only": True,
+            "methodology": "Manual Bwin URL direct page reinspection (observed event_id, teams+order, kickoff, competition, category)",
+            "pages": [],
+            "catalog_observed": [candidate],
+            "matches": [res],
+        }
+        bd.write_reports(disc_dir, disc_payload)
+        entry["verification"] = {
+            "verified_at_utc": now_ref_utc.isoformat(),
+            "discovery_json": str((disc_dir / "bwin_discovery.json").resolve()),
+            "discovery_status": res.get("status"),
+            "identity_status": res.get("identity_status"),
+            "observed_event_id": obs.get("event_id_from_url"),
+            "page_title": obs.get("page_title"),
+            "title_teams_match": obs.get("title_teams_match"),
+            "observed_team_order": checks.get("observed_team_order"),
+            "event_start_machine_readable": obs.get("event_start_machine_readable"),
+            "kickoff_difference_minutes": obs.get("kickoff_difference_minutes"),
+            "competition_compatible": checks.get("competition_compatible"),
+            "competition_match_score": obs.get("competition_match_score") if obs.get("competition_match_score") is not None else res.get("competition_similarity"),
+            "category_compatibility": obs.get("page_category_compatibility"),
+            "positive_checks": checks,
+        }
+        entry["identity_status"] = new_status
+        entry["conflict_reasons"] = conflicts
+        entry["pending_reasons"] = pending
+        entry["operational_status"] = "CLEAR"
+        entry["operational_block"] = None
+        return new_status
+
+    final_status: dict[str, str] = {}
     if eligible_to_check:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=headless, args=["--disable-blink-features=AutomationControlled"])
             try:
                 for fid_str in eligible_to_check:
-                    entry = links[fid_str]
-                    fid = int(fid_str)
-                    fixture = by_id.get(fid)
-                    eid = entry["extracted_event_id"]
-                    url = entry["bwin_url"]
-                    slug_text = unquote(urlparse(url).path).rstrip("/").rsplit("/", 1)[-1].replace("-", " ").replace(":", " ")
-                    # No fabricar text ni team_order_status del fixture como prueba previa;
-                    # name_score=1.0 solo habilita abrir la URL directa para observar la página real.
-                    candidate = {
-                        "bwin_event_id": eid,
-                        "bwin_url": url,
-                        "text": slug_text,
-                        "text_source": "MANUAL_USER_URL_DIRECT_REINSPECTION",
-                        "text_observed_at_utc": now_ref_utc.isoformat(),
-                        "source_pages": [url],
-                        "name_score": 1.0,
-                        "home_similarity": None,
-                        "away_similarity": None,
-                        "team_order_status": None,
-                        "category_compatibility": "COMPATIBLE_OR_UNKNOWN",
-                        "competition_similarity": None,
-                    }
-                    res = bd.summarize(fixture, [candidate], browser, timeout, inspect=True, inspection_retries=1)
-                    obs = res.get("inspection") or {}
-                    new_status, conflicts, pending, checks = evaluate_observed_manual_identity(fixture, eid, res, obs)
-
-                    # Verificar también si existe descubrimiento automático acreditado contradictorio
-                    auto_rows = _stored_auto_discoveries(eval_dir, fid)
-                    verified_auto = next((a for a in auto_rows if a["row"].get("status") == "IDENTITY_VERIFIED_AUTOMATICALLY"), None)
-                    if verified_auto and str(verified_auto["row"].get("bwin_event_id")) != str(eid):
-                        auto_eid = str(verified_auto["row"].get("bwin_event_id"))
-                        conflicts.append(f"AUTO_DISCOVERY_ALREADY_VERIFIED_DIFFERENT_EVENT:auto={auto_eid},manual={eid}")
-                        new_status = "BWIN_IDENTITY_CONFLICT"
-                        entry["auto_reconciliation"] = {
-                            "status": "CONFLICT_WITH_ACCREDITED_AUTO",
-                            "auto_event_id": auto_eid,
-                            "manual_event_id": eid,
-                            "auto_discovery_path": verified_auto["path"],
-                            "resolution": "ACCREDITED_AUTO_DISCOVERY_PRESERVED_MANUAL_REJECTED",
-                        }
-
-                    stamp_str = now_ref_utc.strftime("%Y%m%dT%H%M%S%fZ")
-                    disc_dir = eval_dir / "prospective_trial/bwin" / f"manual_{fid}_{stamp_str}"
-                    disc_payload = {
-                        "schema_version": "0.5-bwin-discovery-v3",
-                        "generated_at_utc": now_ref_utc.isoformat(),
-                        "source_input": str(eval_dir / "fixtures.json"),
-                        "user_time_reference": "Europe/Madrid",
-                        "prematch_only": True,
-                        "methodology": "Manual Bwin URL direct page reinspection (observed event_id, teams+order, kickoff, competition, category)",
-                        "pages": [],
-                        "catalog_observed": [candidate],
-                        "matches": [res],
-                    }
-                    bd.write_reports(disc_dir, disc_payload)
-                    entry["verification"] = {
-                        "verified_at_utc": now_ref_utc.isoformat(),
-                        "discovery_json": str((disc_dir / "bwin_discovery.json").resolve()),
-                        "discovery_status": res.get("status"),
-                        "identity_status": res.get("identity_status"),
-                        "observed_event_id": obs.get("event_id_from_url"),
-                        "page_title": obs.get("page_title"),
-                        "title_teams_match": obs.get("title_teams_match"),
-                        "observed_team_order": checks.get("observed_team_order"),
-                        "event_start_machine_readable": obs.get("event_start_machine_readable"),
-                        "kickoff_difference_minutes": obs.get("kickoff_difference_minutes"),
-                        "competition_compatible": checks.get("competition_compatible"),
-                        "competition_match_score": obs.get("competition_match_score") if obs.get("competition_match_score") is not None else res.get("competition_similarity"),
-                        "category_compatibility": obs.get("page_category_compatibility"),
-                        "positive_checks": checks,
-                    }
-                    entry["identity_status"] = new_status
-                    entry["conflict_reasons"] = conflicts
-                    entry["pending_reasons"] = pending
-                    entry["operational_status"] = "CLEAR"
-                    entry["operational_block"] = None
-                    if new_status == "BWIN_MANUAL_LINK_VERIFIED":
-                        verified_results.append(entry)
-                    elif new_status == "BWIN_MANUAL_LINK_PENDING_VALIDATION":
-                        pending_results.append(entry)
-                    else:
-                        failed_results.append(entry)
+                    final_status[fid_str] = _inspect_one(fid_str, browser)
             finally:
                 browser.close()
+
+        # Bwin a veces sirve la página vacía (sin título) al navegador oculto y completa al visible
+        # (2026-12-17: Atalanta–Mjällby y Twente–Kairat, tres intentos ocultos vacíos, uno visible bien).
+        # Solo se reintenta lo que quedó pendiente por página sin hidratar; nunca un conflicto.
+        unhydrated = [
+            fid_str for fid_str in eligible_to_check
+            if final_status.get(fid_str) == "BWIN_MANUAL_LINK_PENDING_VALIDATION"
+            and set(links[fid_str].get("pending_reasons") or []) & UNHYDRATED_PAGE_REASONS
+        ]
+        if headless and visible_retry and unhydrated:
+            try:
+                with sync_playwright() as p:
+                    browser = p.chromium.launch(headless=False, args=["--disable-blink-features=AutomationControlled"])
+                    try:
+                        for fid_str in unhydrated:
+                            final_status[fid_str] = _inspect_one(fid_str, browser)
+                            links[fid_str]["verification"]["browser_mode"] = "VISIBLE_RETRY_AFTER_UNHYDRATED_HEADLESS"
+                    finally:
+                        browser.close()
+            except Exception as exc:  # sin pantalla o sin navegador visible: se conserva el pendiente oculto
+                for fid_str in unhydrated:
+                    links[fid_str].setdefault("warnings", []).append(f"VISIBLE_RETRY_FAILED:{type(exc).__name__}")
+
+    for fid_str in eligible_to_check:
+        new_status = final_status.get(fid_str)
+        entry = links[fid_str]
+        if new_status == "BWIN_MANUAL_LINK_VERIFIED":
+            verified_results.append(entry)
+        elif new_status == "BWIN_MANUAL_LINK_PENDING_VALIDATION":
+            pending_results.append(entry)
+        else:
+            failed_results.append(entry)
 
     store["updated_at_utc"] = now_ref_utc.isoformat()
     store["links"] = links

@@ -159,6 +159,11 @@ def half_rows(db_path: Path | str | None, fixture_ids: Iterable[int]) -> dict[in
     return {f: t for f, t in out.items() if len(t) == 2 and all(len(h) == 2 for h in t.values())}
 
 
+def has_data(teams: dict[int, dict[int, dict]]) -> bool:
+    """False si las cuatro filas del partido son todo ceros: API-Football mandó el bloque vacío (2026-12-23)."""
+    return any(r.get(f) for halves in teams.values() for r in halves.values() for f in _FIELDS)
+
+
 def fetch_half_stats(client: Any, fixture_ids: Iterable[int], db_path: Path | str) -> dict[str, Any]:
     """Pide `fixtures/statistics?half=true` para cada fixture (respeta el presupuesto del cliente)."""
     done, empty, errors = [], [], []

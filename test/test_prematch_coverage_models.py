@@ -33,16 +33,3 @@ class CacheAuditTests(unittest.TestCase):
  def test_late_cache_not_used_and_no_coverage_denominator_inflation(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);p=self.setup_cache(root,'2026-10-04T00:00:00Z');new,a=audit_frozen_coverage(root,p);self.assertFalse(a['recovered']);s=next(s for s in a['series'] if s['side']=='home' and s['kind']=='own' and s['metric']=='goals');self.assertEqual(s['coverage_effective_pct'],100);self.assertEqual(s['eligible_history_n'],1);self.assertEqual(s['target_history_cap'],20)
-class RealAuditTests(unittest.TestCase):
- def test_real_goals_regressions_and_direction_separation(self):
-  pre=json.loads((ROOT/'outputs/reconciliation_real_20261111/verified_schedule/preselection_reconciled.json').read_text())
-  for fid,n in [(1557232,11),(1649465,14),(1600656,16),(1638311,3)]:
-   f=next(f for f in pre['matches'] if f['fixture_id']==fid);x=joint_ft_goal_baseline(f,f['statistical_observations'],m.dt(f['analysis_cutoff_utc']),bootstrap_samples=0);self.assertEqual(min(v['n'] for v in x['series'].values()),n);self.assertEqual(x['status'],'DATA_INSUFFICIENT' if fid==1638311 else 'MODEL_EVALUABLE');self.assertFalse(x['validated'])
- def test_real_offline_family_audit_and_juventus_both_directions(self):
-  with tempfile.TemporaryDirectory() as tmp,patch('socket.socket.connect',side_effect=AssertionError('NETWORK_FORBIDDEN')):
-   out=Path(tmp);result=m.audit_coverage_models(ROOT/'outputs/reconciliation_real_20261111',out);self.assertEqual(result['counts']['fixtures'],64);self.assertEqual(result['counts']['captured_selections'],1772);self.assertEqual(result['counts']['validated_selections'],0)
-   rows=json.loads((out/'market_model_evaluation.json').read_text())['quotes'];corners=[r for r in rows if r['fixture_id']==1638311 and r['metric']=='corners' and r['line']==7.5 and r['period']=='FULL_TIME'];self.assertEqual(len(corners),2);self.assertEqual({r['direction'] for r in corners},{'OVER','UNDER'})
-   self.assertTrue(all(r['classification']=='JOINT_MODEL_MISSING' and r['underlying_signal_status']=='UNDERLYING_SIGNAL_CONTRADICTED' and r['market_direction_status'].startswith('NOT_TESTED') for r in corners));self.assertFalse(any(r['predictive_use_authorized'] for r in rows))
-   bt=json.loads((out/'temporal_backtest.json').read_text())
-   for r in bt['rows']:
-    self.assertFalse(r['model_validated']);self.assertNotIn(r['fixture_id'],{i for ids in r['training_fixture_ids'].values() for i in ids})

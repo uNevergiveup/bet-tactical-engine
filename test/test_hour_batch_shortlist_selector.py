@@ -100,6 +100,51 @@ class ReadShortlistSelectorTests(TestCase):
         self.assertIs(by_id["B"]["exploratory"], True)
         self.assertIn("FUERA_DEL_SHORTLIST_DEL_MOTOR", by_id["B"]["exploratory_reason"])
 
+    def _lote_con_partidos(self, n):
+        lote = _lote(self.packet_id, self.run, self.slot_iso)
+        for fid in range(1002, 1001 + n):
+            lote["fixtures"].append({"fixture_id": fid, "status": "REVISABLE", "priced_and_linked_options": [
+                {"selection_id": f"S{fid}", "market_family": "GOALS_FT",
+                 "canonical_key": "under_2_5_goals", "odd": "1.90"}]})
+        steps._atomic_json(self.packet_dir / "lote.json", lote)
+
+    def _doc(self, roles):
+        cands = []
+        for i, role in enumerate(roles):
+            fid = 1001 + i
+            sid = "A" if i == 0 else f"S{fid}"
+            cands.append({"fixture_id": fid, "selection_id": sid, "role": role,
+                          "case_for": "Tesis", "lineup_condition": "Condición"})
+        return {"packet_id": self.packet_id, "candidates": cands}
+
+    def test_paper_se_aparta_de_los_candidatos_y_se_entrega_aparte(self) -> None:
+        self._lote_con_partidos(6)
+        steps._atomic_json(self.shortlist_path, self._doc(
+            ["prefinalist"] * 3 + ["reserve", "paper", "paper"]))
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json", _auto_shortlist(self.packet_id, "A"))
+        paper = []
+        _, selected, _ = batch._read_shortlist(steps, self.run, self.slot, self.folder, self.shortlist_path,
+                                                paper_out=paper)
+        self.assertEqual(len(selected), 4)
+        self.assertTrue(all(item[0]["role"] != "paper" for item in selected))
+        self.assertEqual([item[0]["role"] for item in paper], ["paper", "paper"])
+
+    def test_rechaza_mas_de_dos_paper(self) -> None:
+        self._lote_con_partidos(7)
+        steps._atomic_json(self.shortlist_path, self._doc(
+            ["prefinalist"] * 3 + ["paper"] * 3))
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json", _auto_shortlist(self.packet_id, "A"))
+        with self.assertRaisesRegex(ValueError, "HOUR_SHORTLIST_MAX_3_PLUS_RESERVE"):
+            self._read()
+
+    def test_rechaza_cuarto_prefinalista_aunque_haya_paper(self) -> None:
+        self._lote_con_partidos(6)
+        steps._atomic_json(self.shortlist_path, self._doc(
+            ["prefinalist"] * 4 + ["paper"]))
+        steps._atomic_json(self.packet_dir / "prefinalistas_quant_auto.json", _auto_shortlist(self.packet_id, "A"))
+        with self.assertRaisesRegex(ValueError, "HOUR_SHORTLIST_MAX_3_PLUS_RESERVE"):
+            self._read()
+
     def test_rechaza_dos_candidatos_del_mismo_partido(self) -> None:
         steps._atomic_json(self.shortlist_path, _llm_shortlist(self.packet_id, "A", "B"))
         with self.assertRaisesRegex(ValueError, "HOUR_SHORTLIST_MAX_1_PER_FIXTURE"):

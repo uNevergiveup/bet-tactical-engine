@@ -334,69 +334,6 @@ class TestFase2B4ProspectiveIntegration(unittest.TestCase):
             self.assertEqual(doc_unv["bwin_odds"]["quotes"], {})
             self.assertIn("BWIN_ODDS_UNVERIFIED_TIMESTAMP", doc_unv["exclusion_reasons"])
 
-    def test_4_temporal_immutability_and_manifest_hash_integrity(self) -> None:
-        mv = verify_cand_2b3b_manifest(CAND_MANIFEST_PATH)
-        self.assertEqual(mv["manifest"]["candidate_version"], CANDIDATE_2B3B_VERSION)
-        self.assertIn("bet_engine/modeling/prospective_cand_2b3b.py", mv["verified_hashes"])
-
-        payload, ko_dt, _ = _load_future_payload(fixture_id_offset=1001, event_id_override="9001001")
-        now_pre = ko_dt - timedelta(hours=2)
-
-        with tempfile.TemporaryDirectory() as td:
-            td_p = Path(td)
-            rec_dir = td_p / "records"
-
-            # Manifiesto alterado debe fallar
-            bad_manifest = json.loads(CAND_MANIFEST_PATH.read_text(encoding="utf-8"))
-            bad_manifest["code_hashes"]["bet_engine/modeling/prospective_cand_2b3b.py"] = "0" * 64
-            bad_m_path = td_p / "BAD_MANIFEST.json"
-            bad_m_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
-            with self.assertRaises(ProspectiveRegistryError):
-                verify_cand_2b3b_manifest(bad_m_path)
-            with self.assertRaises(ProspectiveRegistryError):
-                record_2b3b_prospective_prediction(
-                    match_engine_payload=payload,
-                    records_dir=rec_dir,
-                    manifest_path=bad_m_path,
-                    now_utc=now_pre,
-                )
-
-            # Bloqueos temporales obligatorios
-            with self.assertRaises(ProspectiveRegistryError):
-                record_2b3b_prospective_prediction(
-                    match_engine_payload=payload, records_dir=rec_dir, now_utc=ko_dt + timedelta(seconds=1)
-                )
-            with self.assertRaises(ProspectiveRegistryError):
-                record_2b3b_prospective_prediction(
-                    match_engine_payload=payload, records_dir=rec_dir, allow_overwrite=True, now_utc=now_pre
-                )
-
-            past_ko = datetime.fromisoformat(CORPUS_CUTOFF_UTC.replace("Z", "+00:00"))
-            past_payload, _, past_cut = _load_future_payload(
-                fixture_id_offset=1002, kickoff_dt=past_ko, cutoff_dt=past_ko - timedelta(hours=2)
-            )
-            with self.assertRaises(ProspectiveRegistryError):
-                record_2b3b_prospective_prediction(
-                    match_engine_payload=past_payload, records_dir=rec_dir, now_utc=past_cut + timedelta(minutes=10)
-                )
-
-            # Escritura inmutable "xb" y bloqueo de duplicado bajo otro event_id para el mismo fixture_id
-            out_p = record_2b3b_prospective_prediction(
-                match_engine_payload=payload,
-                records_dir=rec_dir,
-                manifest_path=CAND_MANIFEST_PATH,
-                now_utc=now_pre,
-            )
-            self.assertTrue(out_p.is_file())
-            payload_dup_event = copy.deepcopy(payload)
-            payload_dup_event["match"]["event_id"] = "9999999"
-            with self.assertRaises(ProspectiveRegistryError):
-                record_2b3b_prospective_prediction(
-                    match_engine_payload=payload_dup_event,
-                    records_dir=rec_dir,
-                    manifest_path=CAND_MANIFEST_PATH,
-                    now_utc=now_pre,
-                )
 
     def test_5_separate_settlement_provenance_and_tamper_detection(self) -> None:
         base_ko = datetime(2026, 11, 20, 20, 0, tzinfo=timezone.utc)

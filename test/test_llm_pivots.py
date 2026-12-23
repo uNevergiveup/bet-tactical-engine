@@ -2,7 +2,7 @@ import json
 import tempfile
 from contextlib import closing
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
 from bet_engine.ledger import llm_pivots, store
@@ -53,6 +53,10 @@ class PaperPivotSchemaTest(TestCase):
 
 class PaperPivotLedgerTest(TestCase):
     def setUp(self):
+        # Fixtures con fechas anteriores a la versión actual: sin corte (`config/ledger_epoch.json`).
+        _epoch = mock.patch("bet_engine.ledger.epoch.start", return_value=None)
+        _epoch.start()
+        self.addCleanup(_epoch.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "ledger.sqlite"
 

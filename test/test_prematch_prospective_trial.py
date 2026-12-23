@@ -81,13 +81,16 @@ class TrialTests(unittest.TestCase):
 class ConfigProfileTests(unittest.TestCase):
     def test_default_profile(self):
         name,start,end=resolve_window(DEFAULT_WINDOW_CONFIG)
-        self.assertEqual((name,start,end),('normal',time(15),time(3)))
+        self.assertEqual((name,start,end),('normal',time(12),time(4)))
+    def test_jornadas_anteriores_conservan_su_horario(self):
+        self.assertEqual(resolve_window(DEFAULT_WINDOW_CONFIG,day=date(2026,12,23))[1:],(time(15),time(3)))
+        self.assertEqual(resolve_window(DEFAULT_WINDOW_CONFIG,day=date(2026,12,24))[1:],(time(12),time(4)))
     def test_override_end(self):
         name,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'normal',end_override=time(4))
-        self.assertEqual((name,start,end),('normal',time(15),time(4)))
+        self.assertEqual((name,start,end),('normal',time(12),time(4)))
     def test_override_start(self):
         _,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'normal',start_override=time(19))
-        self.assertEqual((start,end),(time(19),time(3)))
+        self.assertEqual((start,end),(time(19),time(4)))
     def test_unknown_profile(self):
         with self.assertRaises(TrialError): resolve_window(DEFAULT_WINDOW_CONFIG,'inexistente')
     def test_relative_date(self):
@@ -104,12 +107,12 @@ class ConfigProfileTests(unittest.TestCase):
             x,used,path=load_window_config(root)
             self.assertTrue(used)
             self.assertEqual(path,cfg)
-            self.assertEqual(resolve_window(x,'normal')[2],time(3))
+            self.assertEqual(resolve_window(x,'normal')[2],time(4))
     def test_no_file_uses_bundled_default(self):
         with TemporaryDirectory() as td:
             x,used,_=load_window_config(Path(td))
             self.assertFalse(used)
-            self.assertEqual(resolve_window(x)[2],time(3))
+            self.assertEqual(resolve_window(x)[2],time(4))
     def test_missing_explicit_config_fails(self):
         with TemporaryDirectory() as td:
             with self.assertRaises(TrialError):load_window_config(Path(td),Path('config/noexiste.json'))
@@ -145,7 +148,7 @@ class ConfigProfileTests(unittest.TestCase):
     def test_profile_ends_night_next_day(self):
         _,start,end=resolve_window(DEFAULT_WINDOW_CONFIG,'normal')
         _,finish=local_window(date(2026,11,1),start,end)
-        self.assertEqual(finish.isoformat(),'2026-11-02T03:00:00+01:00')
+        self.assertEqual(finish.isoformat(),'2026-11-02T04:00:00+01:00')
     def test_prepared_scan_window_different_folders(self):
         root=Path('/tmp/root')
         a=window_path(root,date(2026,11,1),time(16),time(2))

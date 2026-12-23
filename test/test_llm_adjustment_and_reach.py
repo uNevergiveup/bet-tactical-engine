@@ -12,7 +12,7 @@ import json
 import tempfile
 from contextlib import closing, redirect_stdout
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 import prematch_hour_batch
 import prematch_steps
@@ -77,6 +77,10 @@ class EnPrecioSchemaTest(TestCase):
 
 class AdjustmentRegistrationTest(TestCase):
     def setUp(self):
+        # Fixtures con fechas anteriores a la versión actual: sin corte (`config/ledger_epoch.json`).
+        _epoch = mock.patch("bet_engine.ledger.epoch.start", return_value=None)
+        _epoch.start()
+        self.addCleanup(_epoch.stop)
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.refresh = base / "refresh" / "2026-12-06_16-10-00_auto"

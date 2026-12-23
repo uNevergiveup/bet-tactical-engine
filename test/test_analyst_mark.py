@@ -6,7 +6,7 @@ import sys
 import tempfile
 from contextlib import closing, redirect_stdout
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from bet_engine.analytics import analyst_mark as am
 from bet_engine.ledger import analyst_report, llm_pivots, store, sync
@@ -102,6 +102,10 @@ class StampFilesTest(TestCase):
 
 class LedgerPropagationTest(TestCase):
     def setUp(self):
+        # Fixtures con fechas anteriores a la versión actual: sin corte (`config/ledger_epoch.json`).
+        _epoch = mock.patch("bet_engine.ledger.epoch.start", return_value=None)
+        _epoch.start()
+        self.addCleanup(_epoch.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.db = self.dir / "ledger.sqlite"

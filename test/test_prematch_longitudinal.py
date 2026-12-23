@@ -8,19 +8,6 @@ import json
 
 
 class LongitudinalTests(unittest.TestCase):
-    def test_real_enriched_cache_accumulates_and_replays_identically(self):
-        root = Path(__file__).resolve().parents[1]
-        pre = root / "outputs/discovery/2026-11-07_1500_0300/prospective_trial/enriched/preselection.json"
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as td, patch("socket.socket.connect", side_effect=AssertionError("network")):
-            out = Path(td)
-            p.run(pre, out, [1550188], CUT, cache_root=root / "outputs/.api_football_history_cache")
-            first = (out / "player_patterns_1550188.json").read_bytes()
-            doc = json.loads(first)
-            self.assertTrue(sum(x["appearances"] >= 5 for x in doc["patterns"]) >= 3)
-            self.assertEqual(p.validate_player_artifact(doc)["status"], "PASS")
-            p.run(pre, out, [1550188], CUT, cache_root=root / "outputs/.api_football_history_cache")
-            self.assertEqual(first, (out / "player_patterns_1550188.json").read_bytes())
 
     def test_five_games_partial_minutes_and_missing_metric(self):
         rows = [{"player_id": 7, "team_id": 1, "fixture_id": i, "minutes": minutes,

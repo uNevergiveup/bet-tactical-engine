@@ -639,7 +639,14 @@
       ],
       "scope": "CLUB",
       "status": "VERIFIED_REPOSITORY",
-      "evidence": "outputs/discovery/prueba_bwin_20261121_014321/prospective_trial/bwin/catalog_observed.json Event ID 7914421"
+      "evidence": "outputs/discovery/prueba_bwin_20261121_014321/prospective_trial/bwin/catalog_observed.json Event ID 7914421",
+      "manual_evidence": [
+        {
+          "variant": "AEK Atenas",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aris-salónica-aek-atenas-2:7937380",
+          "registered_at_utc": "2026-12-20T12:02:15.998293+00:00"
+        }
+      ]
     },
     {
       "canonical": "Dinamo Bucuresti",
@@ -738,7 +745,14 @@
       ],
       "scope": "CLUB",
       "status": "VERIFIED_REPOSITORY",
-      "evidence": "outputs/discovery/2026-11-22_1400_0300_fase1_20261122T005303966107Z/prospective_trial/bwin/catalog_observed.json Event ID 7915421"
+      "evidence": "outputs/discovery/2026-11-22_1400_0300_fase1_20261122T005303966107Z/prospective_trial/bwin/catalog_observed.json Event ID 7915421",
+      "manual_evidence": [
+        {
+          "variant": "Olympiacos",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/olympiacos-panaitolikos-argos-2:7937383",
+          "registered_at_utc": "2026-12-20T12:02:34.842327+00:00"
+        }
+      ]
     },
     {
       "canonical": "Iraklis 1908",
@@ -896,7 +910,8 @@
     {
       "canonical": "Enppi",
       "variants": [
-        "Al Sharqiya ENPPI"
+        "Al Sharqiya ENPPI",
+        "Al Sharqiya ENPPI Premier League Fútbol"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
@@ -906,6 +921,11 @@
           "variant": "Al Sharqiya ENPPI",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-sharqiya-enppi-talaea-el-gaish-2:7926702",
           "registered_at_utc": "2026-12-16T14:34:00.576660+00:00"
+        },
+        {
+          "variant": "Al Sharqiya ENPPI Premier League Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/asyut-petroleum-sc-al-sharqiya-enppi-2:7939085",
+          "registered_at_utc": "2026-12-22T00:59:32.513582+00:00"
         }
       ]
     },
@@ -986,6 +1006,949 @@
           "variant": "Estrella Roja de Belgrado",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/estrella-roja-de-belgrado-trabzonspor-2:7910495",
           "registered_at_utc": "2026-12-17T13:39:36.404564+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Bayonne",
+      "variants": [
+        "Aviron Bayonnais FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aviron-bayonnais-fc-angers-2:7937447",
+      "manual_evidence": [
+        {
+          "variant": "Aviron Bayonnais FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aviron-bayonnais-fc-angers-2:7937447",
+          "registered_at_utc": "2026-12-17T22:41:49.751570+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "RED Star FC 93",
+      "variants": [
+        "Red Star FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/clermont-foot-red-star-fc-2:7937449",
+      "manual_evidence": [
+        {
+          "variant": "Red Star FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/clermont-foot-red-star-fc-2:7937449",
+          "registered_at_utc": "2026-12-17T22:46:42.160621+00:00"
+        },
+        {
+          "variant": "Red Star FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/clermont-foot-red-star-fc-2:7937449",
+          "registered_at_utc": "2026-12-17T22:47:21.902489+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Difaa EL Jadida",
+      "variants": [
+        "Difaa Hassani El Jadidi",
+        "Difaa El Jadidi"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fus-rabat-difaa-hassani-el-jadidi-2:7938986",
+      "manual_evidence": [
+        {
+          "variant": "Difaa Hassani El Jadidi",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fus-rabat-difaa-hassani-el-jadidi-2:7938986",
+          "registered_at_utc": "2026-12-17T22:47:32.011024+00:00"
+        },
+        {
+          "variant": "Difaa El Jadidi",
+          "evidence": "Texto del catálogo de Bwin (página Marruecos) para el evento 7938986: «FUS Rabat Difaa El Jadidi Mañana / 21:00»",
+          "registered_at_utc": "2026-12-17T23:04:09.525214+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Kasımpaşa",
+      "variants": [
+        "Kasimpasa"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+      "manual_evidence": [
+        {
+          "variant": "Kasimpasa",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+          "registered_at_utc": "2026-12-17T23:02:20.460239+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Fenerbahçe",
+      "variants": [
+        "Fenerbahce SK"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+      "manual_evidence": [
+        {
+          "variant": "Fenerbahce SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kasimpasa-fenerbahce-sk-2:7924609",
+          "registered_at_utc": "2026-12-17T23:02:20.572218+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Taawon",
+      "variants": [
+        "Al-Taawoun Buraidah"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+      "manual_evidence": [
+        {
+          "variant": "Al-Taawoun Buraidah",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+          "registered_at_utc": "2026-12-17T23:02:26.187472+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al-Faisaly FC",
+      "variants": [
+        "Al-Faisaly Harmah"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+      "manual_evidence": [
+        {
+          "variant": "Al-Faisaly Harmah",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-taawoun-buraidah-al-faisaly-harmah-2:7924634",
+          "registered_at_utc": "2026-12-17T23:02:26.297348+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Chambly Thelle FC",
+      "variants": [
+        "FC Chambly Oise"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-chambly-oise-sas-epinal-2:7937461",
+      "manual_evidence": [
+        {
+          "variant": "FC Chambly Oise",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-chambly-oise-sas-epinal-2:7937461",
+          "registered_at_utc": "2026-12-18T22:57:50.094984+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Epinal",
+      "variants": [
+        "SAS Epinal"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-chambly-oise-sas-epinal-2:7937461",
+      "manual_evidence": [
+        {
+          "variant": "SAS Epinal",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-chambly-oise-sas-epinal-2:7937461",
+          "registered_at_utc": "2026-12-18T22:57:50.331549+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Airdrie United",
+      "variants": [
+        "Airdrieonians FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/airdrieonians-fc-ross-county-fc-2:7937551",
+      "manual_evidence": [
+        {
+          "variant": "Airdrieonians FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/airdrieonians-fc-ross-county-fc-2:7937551",
+          "registered_at_utc": "2026-12-18T22:58:33.528221+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Ross County",
+      "variants": [
+        "Ross County FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/airdrieonians-fc-ross-county-fc-2:7937551",
+      "manual_evidence": [
+        {
+          "variant": "Ross County FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/airdrieonians-fc-ross-county-fc-2:7937551",
+          "registered_at_utc": "2026-12-18T22:58:33.756256+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "SK Beveren",
+      "variants": [
+        "Waasland-Beveren"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/waasland-beveren-kv-mechelen-2:7918851",
+      "manual_evidence": [
+        {
+          "variant": "Waasland-Beveren",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/waasland-beveren-kv-mechelen-2:7918851",
+          "registered_at_utc": "2026-12-18T22:58:46.858445+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Karmiotissa",
+      "variants": [
+        "Karmiotissa FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karmiotissa-fc-als-omonia-2:7937708",
+      "manual_evidence": [
+        {
+          "variant": "Karmiotissa FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karmiotissa-fc-als-omonia-2:7937708",
+          "registered_at_utc": "2026-12-18T22:58:58.702354+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Omonia 29is Maiou",
+      "variants": [
+        "ALS Omonia"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karmiotissa-fc-als-omonia-2:7937708",
+      "manual_evidence": [
+        {
+          "variant": "ALS Omonia",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karmiotissa-fc-als-omonia-2:7937708",
+          "registered_at_utc": "2026-12-18T22:58:58.921997+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "1º de Agosto",
+      "variants": [
+        "Primeiro de Agosto"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/primeiro-de-agosto-asko-de-kara-2:7937664",
+      "manual_evidence": [
+        {
+          "variant": "Primeiro de Agosto",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/primeiro-de-agosto-asko-de-kara-2:7937664",
+          "registered_at_utc": "2026-12-18T22:59:42.040829+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "ASC Kara",
+      "variants": [
+        "Asko de Kara"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/primeiro-de-agosto-asko-de-kara-2:7937664",
+      "manual_evidence": [
+        {
+          "variant": "Asko de Kara",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/primeiro-de-agosto-asko-de-kara-2:7937664",
+          "registered_at_utc": "2026-12-18T22:59:42.263555+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "UTS Rabat",
+      "variants": [
+        "Union Touarga"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/ittihad-tanger-union-touarga-2:7938985",
+      "manual_evidence": [
+        {
+          "variant": "Union Touarga",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/ittihad-tanger-union-touarga-2:7938985",
+          "registered_at_utc": "2026-12-18T22:59:49.825724+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Grasshoppers",
+      "variants": [
+        "Grasshopper Club Zurich"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/grasshopper-club-zurich-lucerna-2:7925013",
+      "manual_evidence": [
+        {
+          "variant": "Grasshopper Club Zurich",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/grasshopper-club-zurich-lucerna-2:7925013",
+          "registered_at_utc": "2026-12-18T22:59:56.686138+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "FC Luzern",
+      "variants": [
+        "FC Lucerna"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/grasshopper-club-zurich-lucerna-2:7925013",
+      "manual_evidence": [
+        {
+          "variant": "FC Lucerna",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/grasshopper-club-zurich-lucerna-2:7925013",
+          "registered_at_utc": "2026-12-18T22:59:56.904527+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "AS Roma",
+      "variants": [
+        "Roma"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/roma-juventus-2:7924978",
+      "manual_evidence": [
+        {
+          "variant": "Roma",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/roma-juventus-2:7924978",
+          "registered_at_utc": "2026-12-18T23:00:08.666667+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Lommel United",
+      "variants": [
+        "Lommel SK"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lommel-sk-raal-la-louviere-2:7918822",
+      "manual_evidence": [
+        {
+          "variant": "Lommel SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lommel-sk-raal-la-louviere-2:7918822",
+          "registered_at_utc": "2026-12-18T23:00:15.576762+00:00"
+        },
+        {
+          "variant": "Lommel SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lommel-sk-raal-la-louviere-2:7918822",
+          "registered_at_utc": "2026-12-18T23:00:22.820280+00:00"
+        },
+        {
+          "variant": "Lommel SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lommel-sk-raal-la-louviere-2:7918822",
+          "registered_at_utc": "2026-12-18T23:00:32.821613+00:00"
+        },
+        {
+          "variant": "Lommel SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lommel-sk-raal-la-louviere-2:7918822",
+          "registered_at_utc": "2026-12-18T23:00:35.875125+00:00"
+        },
+        {
+          "variant": "Lommel SK",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lommel-sk-raal-la-louviere-2:7918822",
+          "registered_at_utc": "2026-12-18T23:00:41.743469+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Paks",
+      "variants": [
+        "Paksi FC NB"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/debreceni-vsc-paksi-fc-2:7937767",
+      "manual_evidence": [
+        {
+          "variant": "Paksi FC NB",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/debreceni-vsc-paksi-fc-2:7937767",
+          "registered_at_utc": "2026-12-18T23:20:01.972399+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Réal Bamako",
+      "variants": [
+        "AS Real Bamako"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-real-bamako-associacao-black-bulls-2:7938223",
+      "manual_evidence": [
+        {
+          "variant": "AS Real Bamako",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-real-bamako-associacao-black-bulls-2:7938223",
+          "registered_at_utc": "2026-12-20T12:00:44.014220+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Black Bulls Maputo",
+      "variants": [
+        "Associacao Black Bulls"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-real-bamako-associacao-black-bulls-2:7938223",
+      "manual_evidence": [
+        {
+          "variant": "Associacao Black Bulls",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-real-bamako-associacao-black-bulls-2:7938223",
+          "registered_at_utc": "2026-12-20T12:00:44.125982+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Puskas Academy",
+      "variants": [
+        "Puskas Akademia FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/puskas-akademia-fc-zalaegerszeg-te-2:7938388",
+      "manual_evidence": [
+        {
+          "variant": "Puskas Akademia FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/puskas-akademia-fc-zalaegerszeg-te-2:7938388",
+          "registered_at_utc": "2026-12-20T12:01:56.926378+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Zalaegerszegi TE",
+      "variants": [
+        "Zalaegerszeg TE"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/puskas-akademia-fc-zalaegerszeg-te-2:7938388",
+      "manual_evidence": [
+        {
+          "variant": "Zalaegerszeg TE",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/puskas-akademia-fc-zalaegerszeg-te-2:7938388",
+          "registered_at_utc": "2026-12-20T12:01:57.035318+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Marseille Endoume",
+      "variants": [
+        "US Marseille Endoume"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-marseille-endoume-bourg-péronnas-2:7937474",
+      "manual_evidence": [
+        {
+          "variant": "US Marseille Endoume",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-marseille-endoume-bourg-péronnas-2:7937474",
+          "registered_at_utc": "2026-12-20T12:02:08.731294+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Bourg-en-bresse 01",
+      "variants": [
+        "Bourg-Péronnas"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-marseille-endoume-bourg-péronnas-2:7937474",
+      "manual_evidence": [
+        {
+          "variant": "Bourg-Péronnas",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-marseille-endoume-bourg-péronnas-2:7937474",
+          "registered_at_utc": "2026-12-20T12:02:08.836610+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Aris Thessalonikis",
+      "variants": [
+        "Aris Salónica"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aris-salónica-aek-atenas-2:7937380",
+      "manual_evidence": [
+        {
+          "variant": "Aris Salónica",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/aris-salónica-aek-atenas-2:7937380",
+          "registered_at_utc": "2026-12-20T12:02:15.886331+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Reipertswiller",
+      "variants": [
+        "US Reipertswille Copa de Francia Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lens-us-reipertswille-2:7939411",
+      "manual_evidence": [
+        {
+          "variant": "US Reipertswille Copa de Francia Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lens-us-reipertswille-2:7939411",
+          "registered_at_utc": "2026-12-20T12:02:23.608836+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Mount Pleasant Academy",
+      "variants": [
+        "Mount Pleasant FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mount-pleasant-fc-tru-juice-fc-2:7938335",
+      "manual_evidence": [
+        {
+          "variant": "Mount Pleasant FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mount-pleasant-fc-tru-juice-fc-2:7938335",
+          "registered_at_utc": "2026-12-20T12:02:27.642987+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Tru-Juice",
+      "variants": [
+        "Tru-Juice FC Liga Premier Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mount-pleasant-fc-tru-juice-fc-2:7938335",
+      "manual_evidence": [
+        {
+          "variant": "Tru-Juice FC Liga Premier Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mount-pleasant-fc-tru-juice-fc-2:7938335",
+          "registered_at_utc": "2026-12-20T12:02:27.748175+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Panetolikos",
+      "variants": [
+        "Panaitolikos Argos Super League Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/olympiacos-panaitolikos-argos-2:7937383",
+      "manual_evidence": [
+        {
+          "variant": "Panaitolikos Argos Super League Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/olympiacos-panaitolikos-argos-2:7937383",
+          "registered_at_utc": "2026-12-20T12:02:34.946815+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Adama Kenema",
+      "variants": [
+        "Adama City FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/adama-city-fc-fasil-kenema-sc-2:7938194",
+      "manual_evidence": [
+        {
+          "variant": "Adama City FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/adama-city-fc-fasil-kenema-sc-2:7938194",
+          "registered_at_utc": "2026-12-20T12:02:39.010011+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Fasil Ketema",
+      "variants": [
+        "Fasil Kenema SC Premier League Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/adama-city-fc-fasil-kenema-sc-2:7938194",
+      "manual_evidence": [
+        {
+          "variant": "Fasil Kenema SC Premier League Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/adama-city-fc-fasil-kenema-sc-2:7938194",
+          "registered_at_utc": "2026-12-20T12:02:39.113683+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Venezia",
+      "variants": [
+        "Venecia"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/venecia-monza-2:7925374",
+      "manual_evidence": [
+        {
+          "variant": "Venecia",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/venecia-monza-2:7925374",
+          "registered_at_utc": "2026-12-20T12:02:46.647178+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Monza",
+      "variants": [
+        "Monza Serie A Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/venecia-monza-2:7925374",
+      "manual_evidence": [
+        {
+          "variant": "Monza Serie A Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/venecia-monza-2:7925374",
+          "registered_at_utc": "2026-12-20T12:02:46.759425+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Lusail City",
+      "variants": [
+        "Lusail SC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lusail-sc-al-gharafa-sc-2:7938892",
+      "manual_evidence": [
+        {
+          "variant": "Lusail SC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lusail-sc-al-gharafa-sc-2:7938892",
+          "registered_at_utc": "2026-12-20T21:37:15.129770+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al-Gharafa",
+      "variants": [
+        "Al-Gharafa SC QSL Cup Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lusail-sc-al-gharafa-sc-2:7938892",
+      "manual_evidence": [
+        {
+          "variant": "Al-Gharafa SC QSL Cup Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lusail-sc-al-gharafa-sc-2:7938892",
+          "registered_at_utc": "2026-12-20T21:37:15.249655+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Krasava Ypsonas",
+      "variants": [
+        "FC Krasava Eny Digenis Ypsona"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-krasava-eny-digenis-ypsona-omonia-aradippou-2:7938900",
+      "manual_evidence": [
+        {
+          "variant": "FC Krasava Eny Digenis Ypsona",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-krasava-eny-digenis-ypsona-omonia-aradippou-2:7938900",
+          "registered_at_utc": "2026-12-20T21:37:25.590045+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Omonia Aradippou",
+      "variants": [
+        "Omonia Aradippou Primera División Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-krasava-eny-digenis-ypsona-omonia-aradippou-2:7938900",
+      "manual_evidence": [
+        {
+          "variant": "Omonia Aradippou Primera División Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-krasava-eny-digenis-ypsona-omonia-aradippou-2:7938900",
+          "registered_at_utc": "2026-12-20T21:37:25.709975+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Goa",
+      "variants": [
+        "FC Goa"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-goa-mohun-bagan-sg-2:7939233",
+      "manual_evidence": [
+        {
+          "variant": "FC Goa",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-goa-mohun-bagan-sg-2:7939233",
+          "registered_at_utc": "2026-12-22T00:59:31.179222+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "ATK Mohun Bagan",
+      "variants": [
+        "Mohun Bagan SG Super League Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-goa-mohun-bagan-sg-2:7939233",
+      "manual_evidence": [
+        {
+          "variant": "Mohun Bagan SG Super League Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-goa-mohun-bagan-sg-2:7939233",
+          "registered_at_utc": "2026-12-22T00:59:31.301354+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Asyut Petrol",
+      "variants": [
+        "Asyut Petroleum SC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/asyut-petroleum-sc-al-sharqiya-enppi-2:7939085",
+      "manual_evidence": [
+        {
+          "variant": "Asyut Petroleum SC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/asyut-petroleum-sc-al-sharqiya-enppi-2:7939085",
+          "registered_at_utc": "2026-12-22T00:59:32.406983+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "National Bank of Egypt",
+      "variants": [
+        "National Bank of Egypt SC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/national-bank-of-egypt-sc-el-qanah-2:7939005",
+      "manual_evidence": [
+        {
+          "variant": "National Bank of Egypt SC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/national-bank-of-egypt-sc-el-qanah-2:7939005",
+          "registered_at_utc": "2026-12-22T01:22:49.870349+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Olympic El Qanah",
+      "variants": [
+        "El Qanah Premier League Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/national-bank-of-egypt-sc-el-qanah-2:7939005",
+      "manual_evidence": [
+        {
+          "variant": "El Qanah Premier League Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/national-bank-of-egypt-sc-el-qanah-2:7939005",
+          "registered_at_utc": "2026-12-22T01:22:50.019840+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "PAOK",
+      "variants": [
+        "PAOK Salónica"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/paok-salónica-ae-larissa-fc-2:7939323",
+      "manual_evidence": [
+        {
+          "variant": "PAOK Salónica",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/paok-salónica-ae-larissa-fc-2:7939323",
+          "registered_at_utc": "2026-12-22T12:17:03.318621+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Larisa",
+      "variants": [
+        "AE Larissa FC Copa de Grecia Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/paok-salónica-ae-larissa-fc-2:7939323",
+      "manual_evidence": [
+        {
+          "variant": "AE Larissa FC Copa de Grecia Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/paok-salónica-ae-larissa-fc-2:7939323",
+          "registered_at_utc": "2026-12-22T12:17:03.428087+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Renaissance Berkane",
+      "variants": [
+        "Rsb Berkane"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/rsb-berkane-wydad-temara-2:7939338",
+      "manual_evidence": [
+        {
+          "variant": "Rsb Berkane",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/rsb-berkane-wydad-temara-2:7939338",
+          "registered_at_utc": "2026-12-22T12:17:34.059986+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Widad Témara",
+      "variants": [
+        "Wydad Temara Botola Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/rsb-berkane-wydad-temara-2:7939338",
+      "manual_evidence": [
+        {
+          "variant": "Wydad Temara Botola Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/rsb-berkane-wydad-temara-2:7939338",
+          "registered_at_utc": "2026-12-22T12:17:34.184972+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Ittihad",
+      "variants": [
+        "Al Ittihad Alexandria Club"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-ittihad-alexandria-club-zed-fc-2:7939439",
+      "manual_evidence": [
+        {
+          "variant": "Al Ittihad Alexandria Club",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-ittihad-alexandria-club-zed-fc-2:7939439",
+          "registered_at_utc": "2026-12-23T14:02:04.192602+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Masr",
+      "variants": [
+        "ZED FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-ittihad-alexandria-club-zed-fc-2:7939439",
+      "manual_evidence": [
+        {
+          "variant": "ZED FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-ittihad-alexandria-club-zed-fc-2:7939439",
+          "registered_at_utc": "2026-12-23T14:02:04.308731+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Maccabi Bnei Raina",
+      "variants": [
+        "Maccabi Bnei Reina Copa Israel Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/ironi-nesher-maccabi-bnei-reina-2:7939531",
+      "manual_evidence": [
+        {
+          "variant": "Maccabi Bnei Reina Copa Israel Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/ironi-nesher-maccabi-bnei-reina-2:7939531",
+          "registered_at_utc": "2026-12-23T14:06:13.892790+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Maccabi Kiryat Malachi",
+      "variants": [
+        "Maccabi Ironi Kiryat Malakhi"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/maccabi-ironi-kiryat-malakhi-ironi-tiberias-2:7939530",
+      "manual_evidence": [
+        {
+          "variant": "Maccabi Ironi Kiryat Malakhi",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/maccabi-ironi-kiryat-malakhi-ironi-tiberias-2:7939530",
+          "registered_at_utc": "2026-12-23T14:06:34.784360+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Ironi Tiberias",
+      "variants": [
+        "Ironi Tiberias Copa Israel Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/maccabi-ironi-kiryat-malakhi-ironi-tiberias-2:7939530",
+      "manual_evidence": [
+        {
+          "variant": "Ironi Tiberias Copa Israel Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/maccabi-ironi-kiryat-malakhi-ironi-tiberias-2:7939530",
+          "registered_at_utc": "2026-12-23T14:06:34.901879+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Petrojet",
+      "variants": [
+        "Petrojet FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/petrojet-fc-modern-sport-fc-2:7939466",
+      "manual_evidence": [
+        {
+          "variant": "Petrojet FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/petrojet-fc-modern-sport-fc-2:7939466",
+          "registered_at_utc": "2026-12-23T14:07:35.845434+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Future FC",
+      "variants": [
+        "Modern Sport FC Premier League Fútbol"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/petrojet-fc-modern-sport-fc-2:7939466",
+      "manual_evidence": [
+        {
+          "variant": "Modern Sport FC Premier League Fútbol",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/petrojet-fc-modern-sport-fc-2:7939466",
+          "registered_at_utc": "2026-12-23T14:07:35.957475+00:00"
         }
       ]
     }

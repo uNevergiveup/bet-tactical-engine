@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -16,7 +16,7 @@ from bet_engine.markets.bwin_catalog import COLLECTIVE_COUNT_METRICS, extract_bw
 from bet_engine.markets.tactical_market_comparator import build_comparison_option, evaluate_price_validity
 
 CAPTURE_MIN_LEAD = 45
-FINAL_CAPTURE_MIN_LEAD = 30
+FINAL_CAPTURE_MIN_LEAD = 5  # 2026-12-20: antes 30 (igual que ANALYSIS_MIN_LEAD_MINUTES)
 # Modo prueba (decisión del usuario, 2026-12-11): `--prueba-sin-margen` baja los márgenes a TEST_MIN_LEAD
 # para probar el flujo con un partido suelto al vuelo. No escribe en el ledger ni vale para apostar.
 TEST_MIN_LEAD = 8
@@ -55,6 +55,19 @@ FINAL_PRICE_AGE = 20
 KICKOFF_MATCH_TOLERANCE_MINUTES = 5
 BWIN_START_OBSERVATION_MAX_AGE_MINUTES = 180
 MAX_PREFINALISTS = 4
+# Candidatos solo en papel (decisión del usuario, 2026-12-18): hasta dos más, del 5.º al 6.º, sin research,
+# refresh ni stake. Se validan, se guardan en el ledger con `role = paper` y se miden como el resto
+# (`shortlist_candidates` + `v_resultados_completos`) para saber si el tope de 3 + 1 deja fuera valor.
+MAX_PAPER_CANDIDATES = 2
+# Lotes grandes (decisión del usuario, 2026-12-23): con más de BIG_BATCH_FIXTURES partidos caben hasta dos
+# candidatos más (`role = extra`) si están al nivel del cuarto. Pasan por research, refresh y cierre como los
+# demás; su respaldo queda en papel (`llm_pivots.paper_backup_fixtures`) hasta tener muestra.
+BIG_BATCH_FIXTURES = 10
+MAX_EXTRA_CANDIDATES = 2
+# Desde esta jornada: ventana 12:00–04:00, rejilla fija de lotes de 2 h y tope ampliado. Las corridas de
+# jornadas anteriores conservan sus lotes por hora y su bloque desde las 23:00.
+FIXED_GRID_FROM = date(2026, 12, 24)
+BATCH_SPAN = timedelta(hours=2)
 # Un único candidato (prefinalista o suplente) por partido: el cupo de investigación se gasta por
 # evento, no por mercado, así que dos candidatos del mismo partido serían dos búsquedas o una
 # tesis partida. Los mercados alternativos del partido se razonan dentro del encargo.
@@ -64,6 +77,14 @@ MAX_CANDIDATES_PER_FIXTURE = 1
 RESEARCH_NEED_VALUES = ("OBLIGATORIA", "OPCIONAL", "NO_NECESARIA")
 RESEARCH_NEED_DEFAULT = "OPCIONAL"
 RESEARCH_NEED_PRIORITY = {"OBLIGATORIA": 0, "OPCIONAL": 1, "NO_NECESARIA": 2}
+# Regla de herramienta por etiqueta (2026-12-21): qué IA conviene para cada nivel de necesidad. Es una
+# recomendación para el usuario; no bloquea nada y el informe se acepta venga de la fuente que venga.
+RESEARCH_NEED_RULES = {
+    "OBLIGATORIA": "Gemini Deep Research (o, en su defecto, otra IA con búsqueda en la web)",
+    "OPCIONAL": "cualquier IA con búsqueda en la web",
+    "NO_NECESARIA": "sin búsqueda; se acepta informe si ya lo tienes",
+}
+RESEARCH_REASON_MAX_CHARS = 400
 OUTSIDE_ENGINE_SHORTLIST_REASON = (
     "FUERA_DEL_SHORTLIST_DEL_MOTOR: elegido por el LLM entre las opciones del bloque; "
     "el motor no lo preseleccionó: solo recibe stake si su familia está calibrada y el refresh lo autoriza."
@@ -95,6 +116,24 @@ def _window_bounds(run, steps):
     return civil("start_madrid"), civil("end_madrid")
 
 
+def batch_grid(begin, end):
+    """Inicios de los lotes de 2 h de la ventana; el último (22:00 si empieza a las 12:00) llega hasta el
+    cierre. None en jornadas anteriores a FIXED_GRID_FROM (lotes por hora, como siempre)."""
+    if begin.date() < FIXED_GRID_FROM:
+        return None
+    slots = [begin.replace(minute=0, second=0, microsecond=0)]
+    while (following := slots[-1] + BATCH_SPAN) < end and following.date() == begin.date():
+        slots.append(following)
+    return slots
+
+
+def extra_candidates_allowed(packet):
+    """Cuántos `role = extra` admite el lote (0 salvo en lotes grandes desde FIXED_GRID_FROM)."""
+    day = datetime.fromisoformat(packet["hour_madrid"]).date()
+    big = len(packet.get("fixtures") or []) > BIG_BATCH_FIXTURES
+    return MAX_EXTRA_CANDIDATES if big and day >= FIXED_GRID_FROM else 0
+
+
 def _scope(args, steps, now):
     root, run, _, _ = steps._resolve_eval_dir(args, now)
     begin, end = _window_bounds(run, steps)
@@ -110,12 +149,18 @@ def _scope(args, steps, now):
     if len(days) != 1:
         raise ValueError("HOUR_OUTSIDE_OR_AMBIGUOUS_IN_RUN: comprueba --hour y, si procede, --date Madrid")
     slot = days[0]
+    grid = batch_grid(begin, end)
+    if grid is not None and slot not in grid:
+        raise ValueError(f"HOUR_NOT_IN_BATCH_GRID: lotes de esta ventana: {', '.join(s.strftime('%H:%M') for s in grid)}")
     return root, run, slot, run / "hour_batches" / slot.strftime("%Y-%m-%d_%H%M")
 
 
 def _batch_end(run, steps, slot):
     """Return the exclusive end of the lot inside the original civil window."""
-    _, window_end = _window_bounds(run, steps)
+    window_begin, window_end = _window_bounds(run, steps)
+    grid = batch_grid(window_begin, window_end)
+    if grid is not None:
+        return window_end if slot >= grid[-1] else slot + BATCH_SPAN
     # Late-night runs intentionally cover the remainder of the original window.
     # In the usual 15:00–03:00 run, 23:00, 00:00, 01:00 and 02:00 all end at 03:00.
     if slot.hour >= 23 or (slot.date() == window_end.date() and slot < window_end):
@@ -907,10 +952,16 @@ def _market_review_rules():
         "Los props enlazados solo se pueden incluir como prefinalistas exploratorios mientras falte acreditar "
         "la liquidación o la estimación probabilística.",
         "Selecciona hasta tres prefinalistas y un suplente del cruce cuando proceda, como máximo UN candidato por partido "
-        "(si dos mercados del mismo partido compiten, elige el mejor y explica el otro en `case_for`). Cada candidato lleva "
+        "(si dos mercados del mismo partido compiten, elige el mejor y explica el otro en `case_for`); en lotes grandes, además, "
+        "los `extra` que permita el formato de salida. Cada candidato lleva "
         "`research_need`: OBLIGATORIA si la tesis depende de algo táctico o cualitativo que ni la ficha ni los datos responden "
         "(entrenador, bajas, motivación, rol real); OPCIONAL si está calibrada pero hay una pregunta de contexto concreta; "
-        "NO_NECESARIA si la familia está calibrada y la ficha con los datos basta. Usa solo fixture_id y selection_id de priced_and_linked_options "
+        "NO_NECESARIA si la familia está calibrada y la ficha con los datos basta. La etiqueta nace del análisis de este "
+        "candidato, no de una plantilla: añade `research_reason` (1–2 frases, máx. 400 caracteres) con la PREGUNTA concreta que "
+        "la ficha y los datos no responden y cuánta profundidad pide (p. ej. «¿Quién sustituye al lateral lesionado y cambia "
+        "el sistema? Pide scouting profundo de ambos equipos»); en NO_NECESARIA di por qué la ficha basta. Reglas: OBLIGATORIA "
+        "= Gemini Deep Research (o en su defecto otra IA), OPCIONAL = cualquier IA con búsqueda, NO_NECESARIA = sin búsqueda "
+        "(se acepta informe si existe). Usa solo fixture_id y selection_id de priced_and_linked_options "
         "en fixtures REVISABLE (un fixture DATOS_INSUFICIENTES nunca aporta prefinalistas). Las demás cuotas quedan en el inventario. "
         "Reserva PICK, NO BET y stake para el cierre.",
         "En cada candidato añade `evidence_refs`: lista de textos que identifiquen los partidos o señales de la ficha que "
@@ -1178,6 +1229,23 @@ def _export_gemini(steps, output, packet, response):
     print(f"  guarda el bloque JSON de Gemini en: {response}")
 
 
+def _additional_candidates_line(packet):
+    """Qué puede añadir el analista tras los 3 prefinalistas y la reserva, según el tamaño del lote."""
+    extra = extra_candidates_allowed(packet)
+    if extra:
+        return (
+            f"**Lote grande ({len(packet['fixtures'])} partidos): hasta {extra} candidatos más.** Si tras los tres "
+            "prefinalistas y el suplente queda un quinto o un sexto partido **al nivel del cuarto** (empate técnico), "
+            "añádelo con `role: \"extra\"` (un candidato por partido) y explica en `case_for` por qué no es peor que el "
+            "suplente. Pasa por research, refresh y cierre como los demás. Solo se admite con los tres prefinalistas y el "
+            "suplente puestos. No es obligatorio: si el siguiente partido es claramente peor, no lo pongas.")
+    return (
+        "**Candidatos solo en papel (prueba desde 2026-12-18):** si quedan, tras los tres prefinalistas y el "
+        f"suplente, hasta {MAX_PAPER_CANDIDATES} partidos más con una tesis que también cumpla la regla de `pp_max_preseleccion`, "
+        "añádelos con `role: \"paper\"` (un candidato por partido, igual que el resto). No reciben research, refresh ni stake: "
+        "solo se registran en el ledger para medir si el tope de 3 + 1 deja fuera valor. No rellenes por rellenar: sin tesis propia, no los pongas.")
+
+
 def _build_auto_quant_shortlist(packet):
     """Genera un prefinalistas_quant_auto.json determinista y libre de fugas (<1s)
     para operar cuando no hay margen horario para esperar DeepSearch o pase LLM de Fase 1.
@@ -1436,8 +1504,23 @@ def prepare(args, steps):
     }
     ranked_sources = (ranked.get("sources") or {}) if rank_matches_history else {}
     player_history = load_player_history(preselection, ranked_sources, historical_ids, now) if historical_ids else {}
-    packet_id = uuid4().hex
-    output = folder / "packets" / packet_id
+    into_packet = getattr(args, "into_packet", None)
+    kept_fixtures = []
+    if into_packet:
+        if not args.fixture_id:
+            raise ValueError("INTO_PACKET_REQUIRES_FIXTURE_ID: indica --fixture-id del partido a reintentar")
+        packet_id = str(into_packet)
+        output = folder / "packets" / packet_id
+        if not (output / "lote.json").is_file():
+            raise ValueError(f"INTO_PACKET_NOT_FOUND:{output / 'lote.json'}")
+        previous = steps._read_json(output / "lote.json")
+        retried = {int(f) for f in args.fixture_id}
+        kept_fixtures = [f for f in previous.get("fixtures") or [] if int(f["fixture_id"]) not in retried]
+        print(f"[hour-batch-prepare] Reintento dentro del lote {packet_id}: {sorted(retried)} "
+              f"({len(kept_fixtures)} partidos del lote se conservan)")
+    else:
+        packet_id = uuid4().hex
+        output = folder / "packets" / packet_id
     results = []
     from bet_engine.acquisition.deep_api import api_client
 
@@ -1478,6 +1561,7 @@ def prepare(args, steps):
         if row.get("status") == "REVISABLE":
             row["analysis_interest"] = _analysis_interest(row)
             _attach_preselection_numbers(row)
+    results.extend(kept_fixtures)
     results.sort(key=lambda row: (
         row["status"] != "REVISABLE",
         -((row.get("analysis_interest") or {}).get("score") or 0.0),
@@ -1585,7 +1669,9 @@ def prepare(args, steps):
         f"Escribe el resumen de cobertura en `{output / 'revision_mercados.md'}`.",
         f"Escribe directamente `{response}` como JSON sin Markdown. Selecciona de cero a tres prefinalistas "
         "y, si aporta valor, un suplente. Usa los fixture_id y selection_id de lote.json.",
-        "Incluye en cada objeto fixture_id, selection_id, role (prefinalist o reserve), case_for, lineup_condition, requires_confirmed_xi, "
+        _additional_candidates_line(packet),
+        "Incluye en cada objeto fixture_id, selection_id, role (prefinalist, reserve"
+        + (", extra" if extra_candidates_allowed(packet) else " o, solo en papel, paper") + "), case_for, lineup_condition, requires_confirmed_xi, "
         "evidence_refs (lista de textos) y watch_players (opcional, lista de nombres o IDs en texto: **nombres propios de "
         "jugadores tal como salen en la ficha o en el catálogo, p. ej. \"Ricardo Horta\", nunca roles genéricos como "
         "\"Portero titular de X\" o \"Centrales de X\"**, que el refresh no puede comprobar contra el XI). Opcionales: min_odd (número), "
@@ -1641,7 +1727,7 @@ def prepare(args, steps):
     return 0
 
 
-def _read_shortlist(steps, run, slot, folder, path):
+def _read_shortlist(steps, run, slot, folder, path, paper_out=None):
     """Lee el shortlist de `--shortlist` (Paso 5, docs/PLAN_CORRECCION_FLUJO.md: el motor es el
     selector por defecto; desde 2026-12-04 el LLM de Fase 1 puede elegir cualquier opción del bloque y
     las que el motor no preseleccionó entran como exploratorias, con el stake decidido en el refresh).
@@ -1705,7 +1791,7 @@ def _read_shortlist(steps, run, slot, folder, path):
     if packet["eval_dir"] != str(run) or packet["hour_madrid"] != slot.isoformat() or packet["packet_id"] != packet_id:
         raise ValueError("HOUR_PACKET_RUN_OR_WINDOW_MISMATCH")
     candidates = response["candidates"]
-    if not isinstance(candidates, list) or len(candidates) > MAX_PREFINALISTS:
+    if not isinstance(candidates, list) or len(candidates) > MAX_PREFINALISTS + MAX_PAPER_CANDIDATES:
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
     if auto_keys and resolved != auto_path:
         # El LLM puede elegir cualquier selección del bloque (priced_and_linked_options de una
@@ -1745,8 +1831,9 @@ def _read_shortlist(steps, run, slot, folder, path):
         )
         if (not isinstance(item, dict) or not keys <= item.keys()
                 or item.keys() - keys - {"watch_players", "requires_confirmed_xi", "min_odd", "exploratory", "exploratory_reason",
-                                         "evidence_refs", "research_need"}
+                                         "evidence_refs", "research_need", "research_reason"}
                 or item.get("research_need", RESEARCH_NEED_DEFAULT) not in RESEARCH_NEED_VALUES
+                or not _valid_research_reason(item.get("research_reason"))
                 or not isinstance(item.get("evidence_refs", []), list)
                 or any(not isinstance(r, str) or not r.strip() for r in item.get("evidence_refs", []))
                 or not valid_min_odd
@@ -1755,7 +1842,7 @@ def _read_shortlist(steps, run, slot, folder, path):
                 or type(item.get("exploratory", False)) is not bool
                 or type(item["fixture_id"]) is not int
                 or any(not isinstance(item[k], str) or not item[k].strip() for k in keys - {"fixture_id"})
-                or item["role"] not in {"prefinalist", "reserve"}
+                or item["role"] not in {"prefinalist", "reserve", "extra", "paper"}
                 or not isinstance(item.get("watch_players", []), list)
                 or any(not isinstance(p, str) or not p.strip() for p in item.get("watch_players", []))):
             raise ValueError("INVALID_HOUR_CANDIDATE")
@@ -1764,15 +1851,25 @@ def _read_shortlist(steps, run, slot, folder, path):
             raise ValueError(f"HOUR_CANDIDATE_OUTSIDE_PACKET_OR_DUPLICATE:{key}")
         selected[key] = (item, *offered[key])
     roles = [item[0]["role"] for item in selected.values()]
-    if roles.count("prefinalist") > 3 or roles.count("reserve") > 1:
+    if (roles.count("prefinalist") > 3 or roles.count("reserve") > 1
+            or roles.count("paper") + roles.count("extra") > MAX_PAPER_CANDIDATES):
         raise ValueError("HOUR_SHORTLIST_MAX_3_PLUS_RESERVE")
+    if roles.count("extra") > extra_candidates_allowed(packet):
+        raise ValueError(f"HOUR_SHORTLIST_EXTRA_ONLY_IN_BIG_BATCH: más de {BIG_BATCH_FIXTURES} partidos en el lote")
+    if "extra" in roles and (roles.count("prefinalist") < 3 or roles.count("reserve") < 1):
+        raise ValueError("HOUR_SHORTLIST_EXTRA_REQUIRES_3_PLUS_RESERVE")
     per_fixture = defaultdict(int)
     for fid, _ in selected:
         per_fixture[fid] += 1
     if any(n > MAX_CANDIDATES_PER_FIXTURE for n in per_fixture.values()):
         raise ValueError("HOUR_SHORTLIST_MAX_1_PER_FIXTURE")
-    _warn_out_of_reach(selected.values())
-    return packet_id, list(selected.values()), hashlib.sha256(raw).hexdigest()
+    # Los candidatos `paper` (5.º–6.º) no se investigan, refrescan ni reciben stake: se apartan del
+    # resultado y solo se entregan a quien los pida (`paper_out`) para registrarlos en el ledger.
+    main = [entry for entry in selected.values() if entry[0]["role"] != "paper"]
+    if paper_out is not None:
+        paper_out.extend(entry for entry in selected.values() if entry[0]["role"] == "paper")
+    _warn_out_of_reach(main)
+    return packet_id, main, hashlib.sha256(raw).hexdigest()
 
 
 def _warn_out_of_reach(selected):
@@ -2046,6 +2143,23 @@ def _link_prefinalist_events(packet_root, rows, fixture_ids):
         return None
 
 
+def _valid_research_reason(value):
+    """`research_reason` es opcional: ausente/None vale; si viene, texto no vacío y corto."""
+    return value is None or (isinstance(value, str) and bool(value.strip()) and len(value.strip()) <= RESEARCH_REASON_MAX_CHARS)
+
+
+def _research_reason_of(candidates):
+    """Motivo del candidato que fija la etiqueta del partido (el más exigente); None si no lo declaró."""
+    best = None
+    for item, _ in candidates:
+        need = item.get("research_need", RESEARCH_NEED_DEFAULT)
+        reason = (item.get("research_reason") or "").strip() or None
+        if best is None or RESEARCH_NEED_PRIORITY[need] < RESEARCH_NEED_PRIORITY[best[0]] or (
+                need == best[0] and best[1] is None and reason):
+            best = (need, reason)
+    return best[1] if best else None
+
+
 def _research_need_of(candidates):
     """Marca de necesidad de investigación del partido: la más exigente de sus candidatos."""
     needs = [item.get("research_need", RESEARCH_NEED_DEFAULT) for item, _ in candidates]
@@ -2058,12 +2172,16 @@ def research(args, steps):
 
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
-    packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist)
+    paper_entries = []
+    packet_id, selections, _ = _read_shortlist(steps, run, slot, folder, args.shortlist, paper_out=paper_entries)
     packet_root = folder / "packets" / packet_id
     packet = steps._read_json(packet_root / "lote.json")
+    if paper_entries:
+        print(f"[hour-batch-research] {len(paper_entries)} candidato(s) solo en papel (sin research ni stake): "
+              + ", ".join(f"{item['fixture_id']}/{item['selection_id']}" for item, _, _ in paper_entries))
     _ledger_sync_shortlist(
         packet,
-        [item for item, _, _ in selections],
+        [item for item, _, _ in selections + paper_entries],
         args.shortlist,
         root=root,
         now_utc=now.isoformat(),
@@ -2092,6 +2210,8 @@ def research(args, steps):
         "fixture_id": fid, "home": rows[fid].get("home"), "away": rows[fid].get("away"),
         "kickoff_madrid": rows[fid].get("kickoff_madrid"),
         "research_need": _research_need_of(cands),
+        "research_reason": _research_reason_of(cands),
+        "research_rule": RESEARCH_NEED_RULES[_research_need_of(cands)],
         "selection_ids": [item.get("selection_id") for item, _ in cands],
     } for fid, cands in sorted(grouped.items(), key=lambda kv: (RESEARCH_NEED_PRIORITY[_research_need_of(kv[1])], kv[0]))]
     needs_path = packet_root / "research_needs.json"
@@ -2099,6 +2219,8 @@ def research(args, steps):
     print(f"[hour-batch-research] research_needs_json: {needs_path}")
     for r in needs_rows:
         print(f"[hour-batch-research] NECESIDAD_GEMINI {r['research_need']:<13} | {r['fixture_id']} | {r['home']} – {r['away']} | {r['kickoff_madrid']}")
+        if r.get("research_reason"):
+            print(f"    motivo: {r['research_reason']} | herramienta: {r['research_rule']}")
     generated = 0
     labels = []
     for fid, candidates in sorted(grouped.items(), key=lambda kv: (RESEARCH_NEED_PRIORITY[_research_need_of(kv[1])], kv[0])):
@@ -2665,20 +2787,37 @@ def _previous_close_lines(previous: dict) -> list[str]:
     ]
 
 
+def _refresh_number(refresh_root: Path) -> int:
+    """Correlativo del siguiente refresh del lote horario: 1, 2, 3… (2026-12-23, pedido del usuario).
+
+    Se cuenta en todos los paquetes y corridas del mismo lote (`…/hour_batches/<lote>/packets/*/refresh`), no
+    solo en este paquete: el ledger identifica el cierre por (fixture_id, refresh_id) y un paquete rehecho no
+    puede volver a empezar en 1. Las carpetas antiguas (con la hora en el nombre) cuentan como ya usadas."""
+    roots = [refresh_root]
+    parents = refresh_root.resolve().parents
+    if len(parents) > 5 and parents[1].name == "packets" and parents[3].name == "hour_batches":
+        slot, discovery = parents[2].name, parents[5]
+        roots = list(discovery.glob(f"*/hour_batches/{slot}/packets/*/refresh"))
+    names = [d.name for root in roots if root.is_dir() for d in root.iterdir() if d.is_dir()]
+    used = [int(m.group(1)) for m in (re.match(r"\d{4}-\d{2}-\d{2}_r(\d+)_", n) for n in names) if m]
+    return max([len(names), *used]) + 1
+
+
 def _refresh_output_dir(refresh_root: Path, now_utc: datetime, lineup_mode: str, tz) -> Path:
+    """Carpeta nueva `AAAA-MM-DD_rNN_<modo>`: fecha de Madrid y correlativo, sin hora. La «r» hace que
+    ordene por nombre después de las carpetas antiguas del mismo día."""
     refresh_root.mkdir(parents=True, exist_ok=True)
     local_now = now_utc.astimezone(tz)
     mode_slug = re.sub(r"[^a-z0-9-]+", "-", (lineup_mode or "refresh").lower()).strip("-") or "refresh"
-    base = f"{local_now:%Y-%m-%d_%H-%M-%S}_{mode_slug}"
-    for idx in range(1, 1000):
-        name = base if idx == 1 else f"{base}_{idx:02d}"
-        candidate = refresh_root / name
+    first = _refresh_number(refresh_root)
+    for number in range(first, first + 1000):
+        candidate = refresh_root / f"{local_now:%Y-%m-%d}_r{number:02d}_{mode_slug}"
         try:
             candidate.mkdir(parents=False, exist_ok=False)
             return candidate
         except FileExistsError:
             continue
-    raise RuntimeError(f"REFRESH_DIR_COLLISION:{base}")
+    raise RuntimeError(f"REFRESH_DIR_COLLISION:{refresh_root}")
 
 
 def _attach_placed_bets(portfolio, fixture_id, *, db_path=None, now_utc=None):
@@ -3687,7 +3826,12 @@ def settle(args, steps):
     resp = (payload or {}).get("response") or []
     if not resp:
         raise ValueError(f"FIXTURE_API_EMPTY_RESPONSE:{args.fixture_id}")
-    fx = resp[0]
+    # API-Football puede invertir local/visitante tras el partido (sede neutral): orden prepartido.
+    from bet_engine.ledger import match_orientation, store as ledger_store
+    reference = match_orientation.reference_ids(ledger_store.default_db_path(root), [args.fixture_id])
+    fx = match_orientation.orient_api_fixture(resp[0], reference.get(args.fixture_id))
+    if fx is None:
+        raise ValueError(f"FIXTURE_TEAMS_MISMATCH:{args.fixture_id}")
     status = ((fx.get("fixture") or {}).get("status") or {}).get("short")
     if status not in ("FT", "AET", "PEN"):
         raise ValueError(f"FIXTURE_NOT_FINISHED:{status}")
@@ -3860,11 +4004,28 @@ def _ledger_sync_settlement(settlement_path, *, root=None):
 # partidos con picks pendientes en el ledger, y deja el CLV provisional; `settle-paper` lo confirma.
 CLOSE_CAPTURE_MAX_LEAD = 30
 CLOSE_CAPTURE_MIN_LEAD = 2
+# Margen para ofrecer «volver a ejecutar este partido» si la casa retiró un pick (refresh sin-xi + cierre del LLM +
+# llm-import): el refresh admite hasta T-5 y el LLM tarda unos minutos, así que por debajo de esto no se ofrece.
+REPICK_MIN_LEAD = 15
 CLOSE_CAPTURE_STAGE = "CIERRE_MERCADO"
 
 
 def close_capture(args, steps):
-    from bet_engine.ledger import llm_pivots, store, sync
+    """Captura de cierre con un único proceso a la vez: el botón de la consola y la tarea automática
+    (`tools/close_auto.py`) pueden coincidir y ambos escriben en el ledger; el segundo espera."""
+    import fcntl
+
+    from bet_engine.ledger import store
+
+    db = args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(args.root)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    with (db.parent / ".close_capture.lock").open("w") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        return _close_capture(args, steps)
+
+
+def _close_capture(args, steps):
+    from bet_engine.ledger import llm_pivots, placed_bets, store, sync
 
     now = steps._now_utc()
     root, run, slot, folder = _scope(args, steps, now)
@@ -3900,6 +4061,7 @@ def close_capture(args, steps):
         print("  sin --confirm-external no se abre la casa: vuelve a lanzarlo con --confirm-external")
         return 0
     out_dir = folder / "close_capture" / now.strftime("%Y-%m-%d_%H-%M-%S")
+    withdrawn: list[dict] = []
     for row in plan:
         fid = int(row["fixture_id"])
         try:
@@ -3914,8 +4076,55 @@ def close_capture(args, steps):
         sync.ingest_catalog_snapshot(fid, str(row["bwin_event_id"]), snapshot, catalog_path, db,
                                      stage=CLOSE_CAPTURE_STAGE)
         print(f"  {fid} {row.get('home')} – {row.get('away')}: captura {snapshot.get('captured_at_utc')}")
+        # Picks que la casa ya no ofrece (Al Riyadh–Al Hilal 2026-12-21: «Hándicap 1X2 (1)» desapareció):
+        # se marcan antes del CLV, que de otro modo los dejaba en «sin cuota de cierre» sin explicar por qué.
+        recon = llm_pivots.reconcile_close_catalog(db, fid, catalog, snapshot.get("captured_at_utc"))
+        if recon["captura_incompleta"]:
+            print("    AVISO: la captura trae muy pocas selecciones; no se marca ningún pick como retirado")
+        lead_now = _lead(steps, row, steps._now_utc())
+        for r in recon["restaurados"]:
+            print(f"    {r['kind']:<15} {r.get('selection_literal')} VUELVE a estar ofrecido: se restaura")
+        for r in recon["retirados"]:
+            print(f"    {r['kind']:<15} {r.get('selection_literal')} @ {r['odd_at_pivot']} → RETIRADO POR LA CASA "
+                  f"(ya no figura en la captura de cierre)")
+            withdrawn.append({"fixture_id": fid, "home": row.get("home"), "away": row.get("away"),
+                              "kind": r["kind"], "selection_id": r.get("selection_id"),
+                              "mercado": r.get("market_header_literal"), "seleccion": r.get("selection_literal"),
+                              "cuota_al_elegir": r.get("odd_at_pivot"), "captura_cierre_utc": snapshot.get("captured_at_utc"),
+                              "minutos_al_inicio": round(lead_now, 1), "rehacer_posible": lead_now >= REPICK_MIN_LEAD})
         for r in llm_pivots.apply_close_odds(db, fid):
             clv = f"{r['clv_pct'] * 100:+.1f} %" if r.get("clv_pct") is not None else "sin cuota de cierre"
             print(f"    {r['kind']:<15} {r.get('selection_literal')} @ {r['odd_at_pivot']} → cierre "
                   f"{r.get('odd_close')} · CLV {clv}")
+        for b in placed_bets.apply_close_odds(db, fid, kickoff_utc=_kickoff(steps, row).isoformat()):
+            print(f"    APUESTA #{b['id']} {b.get('selection_literal')} @ {b['odd_taken']} → cierre "
+                  f"{b['odd_last_seen']} · CLV {b['clv_pct'] * 100:+.1f} %")
+    _record_close_capture(args, folder, plan, withdrawn)
     return 0
+
+
+def _record_close_capture(args, folder, plan, withdrawn) -> None:
+    """Resultado estructurado para la consola (`--json`): qué picks retiró la casa y si hay margen para rehacer
+    el partido. Lo que el front pinta con el botón «Volver a ejecutar este partido»."""
+    import prematch_console
+
+    reruns = []
+    for item in withdrawn:
+        if item["rehacer_posible"] and item["fixture_id"] not in {r["fixture_id"] for r in reruns}:
+            reruns.append({"fixture_id": item["fixture_id"],
+                           "command": (f"hour-batch-refresh --eval-dir RUN --hour HH:00 --shortlist PREFINALISTAS "
+                                       f"--fixture-id {item['fixture_id']} --lineup-mode sin-xi"),
+                           "then": [f"llm-export --eval-dir RUN --hour HH:00 --fixture-id {item['fixture_id']} --stage cierre",
+                                    f"llm-import --eval-dir RUN --hour HH:00 --fixture-id {item['fixture_id']} --stage cierre --file RESPUESTA"]})
+    next_action = None
+    if reruns:
+        next_action = {"command": reruns[0]["command"],
+                       "hint": ("La casa retiró un pick: aún hay margen para volver a lanzar el refresh y el cierre de "
+                                "este partido (no hace falta repetir preselección ni research).")}
+    elif withdrawn:
+        next_action = {"command": None, "hint": "La casa retiró un pick y ya no hay margen para rehacer el partido: "
+                                                "queda marcado como retirado en el histórico."}
+    prematch_console.record(
+        "hour-batch-close-capture", "COMPLETED", "PICKS_RETIRADOS_POR_LA_CASA" if withdrawn else "CLOSE_CAPTURED",
+        {"capturados": len(plan), "retirados": len(withdrawn)}, {}, next_action=next_action,
+        data={"retirados": withdrawn, "rehacer": reruns, "margen_minimo_min": REPICK_MIN_LEAD})

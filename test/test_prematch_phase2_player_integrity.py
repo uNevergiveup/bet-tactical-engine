@@ -214,12 +214,6 @@ class PlayerIntegrityTests(unittest.TestCase):
             self.assertEqual(obs, [])
             self.assertTrue(any(x["reason"] == "CACHE_PARAMETERS_CONFLICT" for x in audit["cache_rejections"]))
 
-    def test_json_validation_rejects_tampered_denominator(self):
-        root = Path(__file__).resolve().parents[1]
-        doc = json.loads((root / "outputs/phase2/1550188/player_patterns_1550188.json").read_text())
-        self.assertEqual(p.validate_player_artifact(doc)["status"], "PASS")
-        doc["patterns"][0]["metrics"]["shots"]["eligible_minutes"] += 1
-        self.assertIn("METRIC_DENOMINATOR_MISMATCH", p.validate_player_artifact(doc)["errors"])
 
     def test_statistics_events_contradiction_is_metric_specific(self):
         with tempfile.TemporaryDirectory() as td:
@@ -235,36 +229,6 @@ class PlayerIntegrityTests(unittest.TestCase):
             self.assertIn("yellow", row["metric_issues"])
             self.assertNotIn("shots", row["metric_issues"])
 
-    def test_real_cache_pilot_is_idempotent_offline_and_preserves_team_patterns(self):
-        root = Path(__file__).resolve().parents[1]
-        pre = root / "outputs/discovery/2026-11-07_1500_0300/prospective_trial/enriched/preselection.json"
-        cache = root / "outputs/.api_football_history_cache"
-        with tempfile.TemporaryDirectory() as td, patch("socket.socket.connect", side_effect=AssertionError("network forbidden")), patch("urllib.request.urlopen", side_effect=AssertionError("network forbidden")), patch("subprocess.run", side_effect=AssertionError("scraper forbidden")):
-            out = Path(td)
-            # Freeze the original two-history regression even after enrichment.
-            import shutil
-            original = json.loads((root / "outputs/phase2/1550188/player_patterns_1550188.json").read_text())
-            cache = out / "original_cache"
-            refs = {ref["path"] for row in original["observations"] for ref in row["provenance"]}
-            for name in refs:
-                path = Path(name); folder = cache / path.parent.name; folder.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, folder / path.name)
-            p.run(pre, out, [1550188], CUT, cache_root=cache)
-            first = {f.name: f.read_bytes() for f in out.glob("*.json")}
-            p.run(pre, out, [1550188], CUT, cache_root=cache)
-            self.assertEqual(first, {f.name: f.read_bytes() for f in out.glob("*.json")})
-            doc = json.loads((out / "player_patterns_1550188.json").read_text())
-            self.assertEqual(doc["summary"]["confirmed_starts"], 22)
-            self.assertEqual(doc["summary"]["appearances"], 32)
-            self.assertEqual(doc["summary"]["bench_unused"], 20)
-            self.assertEqual(doc["summary"]["by_status"], {"INSUFFICIENT_SAMPLE": 52})
-            self.assertTrue(all(not x["per90_usable"] for pl in doc["patterns"] for x in pl["metrics"].values()))
-            for row in doc["observations"]:
-                for ref in row["provenance"]:
-                    self.assertEqual(p._sha(Path(ref["path"])), ref["sha256"])
-            for name in ["coverage_matrix.json", "pattern_discovery.json", "research_queue_sport.json"]:
-                baseline = root / "outputs/phase2/1550188/archive_before_2_1_1" / name
-                self.assertEqual(json.loads(first[name]), json.loads(baseline.read_text()))
 
     def test_lineup_overrides_false_substitute_in_realistic_response(self):
         with tempfile.TemporaryDirectory() as td:

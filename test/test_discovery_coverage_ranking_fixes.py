@@ -416,9 +416,11 @@ class TestDiscoveryCoverageRankingFixes(unittest.TestCase):
             with patch("playwright.sync_api.sync_playwright", return_value=FakePlaywright()), \
                  patch("bwin_discovery.summarize", return_value=bad_comp):
                 r = bml.verify_manual_bwin_links_online(eval_dir, [5001])
-            self.assertEqual(len(r["failed"]), 1)
-            self.assertEqual(r["failed"][0]["identity_status"], "BWIN_IDENTITY_CONFLICT")
-            self.assertTrue(any("COMPETITION_INCOMPATIBLE" in x for x in r["failed"][0]["conflict_reasons"]))
+            # 2026-12-19: con ID, equipos, orden y hora verificados, un nombre de competición distinto
+            # (Bwin lo rotula en español) ya no bloquea: queda verificado con aviso.
+            self.assertEqual(len(r["failed"]), 0)
+            self.assertEqual(len(r["verified"]), 1)
+            self.assertEqual(r["verified"][0]["identity_status"], "BWIN_MANUAL_LINK_VERIFIED")
 
             # 3a) Event ID observado ausente -> NO verifica ni cae en `or eid`; queda PENDING
             _reset_pending()

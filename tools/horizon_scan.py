@@ -58,7 +58,7 @@ def estimate_day_api_calls(fixtures: int = EST_FIXTURES_PER_DAY) -> int:
 
 
 def batch_hours(start: str = DEFAULT_WINDOW[0]) -> list[str]:
-    """Rejilla de lotes de 2 h desde el inicio de la ventana hasta el lote de las 23:00."""
+    """Rejilla de lotes de 2 h desde el inicio de la ventana; el último (22:00 o 23:00) cubre hasta el cierre."""
     hour = int(start.split(":")[0])
     hours = []
     while hour <= LAST_BATCH_HOUR:
@@ -67,13 +67,21 @@ def batch_hours(start: str = DEFAULT_WINDOW[0]) -> list[str]:
     return hours
 
 
+def window_start(day: date) -> str:
+    """Inicio de la ventana de esa jornada según `config/prematch_windows.json`."""
+    import prematch_prospective_trial as trial
+
+    _, start, _ = trial.resolve_window(trial.load_window_config(_ROOT)[0], day=day)
+    return start.strftime("%H:%M")
+
+
 def day_commands(day: date, run_dir: str = "<RUN>") -> dict[str, Any]:
     d = day.isoformat()
     return {
         "phase1": [PYTHON, "prematch_steps.py", "phase1-run", "--date", d, "--confirm-external"],
         "locate_run": [PYTHON, "prematch_steps.py", "phase1-list", "--first-run", "--date", d, "--show-run"],
         "prepare": [[PYTHON, "prematch_steps.py", "hour-batch-prepare", "--eval-dir", run_dir, "--hour", h,
-                     "--date", d, "--confirm-external"] for h in batch_hours()],
+                     "--date", d, "--confirm-external"] for h in batch_hours(window_start(day))],
     }
 
 

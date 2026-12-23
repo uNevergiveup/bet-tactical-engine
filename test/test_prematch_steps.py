@@ -25,7 +25,8 @@ class TemporalIdentityTests(unittest.TestCase):
         )
         major = {"fixtures": [fixture]}
         args = Namespace(fixture_id=1575221, event_id="7906958")
-        now = datetime.fromisoformat("2026-11-20T19:13:00+00:00")
+        # 2026-12-20: ANALYSIS_MIN_LEAD_MINUTES bajó de 30 a 5 (el cierre con Claude Code ya es rápido).
+        now = datetime.fromisoformat("2026-11-20T19:27:00+00:00")
         links = {"links": {"1575221": {
             "identity_status": "BWIN_MANUAL_LINK_VERIFIED",
             "extracted_event_id": "7906958",
@@ -41,23 +42,23 @@ class TemporalIdentityTests(unittest.TestCase):
             self.assertEqual(recon["temporal_blocked"][0]["identity_state"], "VERIFIED")
             with self.assertRaisesRegex(ps.StepError, "LEAD_BELOW"):
                 ps._resolve_target_rec_from_eval(folder, args, now)
-            self.assertEqual(ps.ANALYSIS_MIN_LEAD_MINUTES, 30)
+            self.assertEqual(ps.ANALYSIS_MIN_LEAD_MINUTES, 5)
             self.assertEqual(
                 ps._resolve_target_rec_from_eval(
-                    folder, args, datetime.fromisoformat("2026-11-20T19:00:00+00:00")
+                    folder, args, datetime.fromisoformat("2026-11-20T19:25:00+00:00")
                 )["fixture_id"],
                 args.fixture_id,
             )
             with self.assertRaisesRegex(ps.StepError, "LEAD_BELOW_MIN_PREMATCH"):
                 ps._resolve_target_rec_from_eval(
-                    folder, args, datetime.fromisoformat("2026-11-20T19:00:00.100000+00:00")
+                    folder, args, datetime.fromisoformat("2026-11-20T19:25:00.100000+00:00")
                 )
             self.assertEqual(ps._resolve_target_rec_from_eval(
-                folder, args, now, min_lead_minutes=5
+                folder, args, now, min_lead_minutes=2
             )["fixture_id"], args.fixture_id)
             with self.assertRaises(ps.StepError):
                 ps._resolve_target_rec_from_eval(
-                    folder, Namespace(fixture_id=123, event_id=args.event_id), now, min_lead_minutes=5
+                    folder, Namespace(fixture_id=123, event_id=args.event_id), now, min_lead_minutes=2
                 )
             self.assertTrue(ps._resolve_target_rec_from_eval(
                 folder, args, datetime.fromisoformat("2026-11-20T19:25:00+00:00"),

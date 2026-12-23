@@ -25,11 +25,11 @@ Fecha con ‹ › y «Hoy», selector de casa, y a la derecha «Actualizado hh:m
    Datos: `respaldo.acierto`, `respaldo.exige`, `respaldo.clv_medio`, `respaldo.clv_n`, `respaldo.carril` (`balance_units`, `drawdown_units`, `stop_loss_units`). **En pausa = `drawdown_units >= stop_loss_units`.** Quita el recuadro rojo grande actual.
 2. **Tarjeta «Mejor del día»** (una sola, la más grande): partido, hora, mercado legible («Más de 0,5 goles · 1.ª parte»), cuota y la puntuación en grande, nivel como punto de color. Un botón «Registrar apuesta» **solo si el carril está jugable**; si está en pausa, el botón se sustituye por la etiqueta gris «En papel (carril en pausa)».
 3. **Lista compacta de partidos** (una fila por partido, tipo tabla limpia): hora · partido · liga · top pick (mercado + cuota) · puntuación · estado (✓ ✕ ∅ / pendiente). Ordenada por `ranking_dia`. Sin colores de fondo, solo el punto de nivel.
-   - Al pulsar una fila se abre un **panel lateral (Sheet)** con el detalle del partido: top pick con sus ajustes traducidos a texto, respaldo, secundario (marcado «papel»), propuesta del motor, decisión final y la trazabilidad plegada. Ahí van los botones ✓ ✕ ∅ y «Confirmar».
+   - Al pulsar una fila se abre un **panel lateral (Sheet)** con el detalle del partido: top pick con sus ajustes traducidos a texto, respaldo, secundario (marcado «papel»), propuesta del motor, veredicto de valor y la trazabilidad plegada. Ahí van los botones ✓ ✕ ∅ y «Confirmar».
 4. Contador del día («acierto del día ✓ 0 ✕ 0 · 6 sin marcar») como una línea pequeña encima de la lista, no como tarjeta.
 
 ### Pestaña «Todos los picks»
-La vista actual con todas las secciones, pero con filtros tipo chips (Decisión final, Respaldo, Secundario, Motor) en vez de las 4 píldoras de colores. Por defecto filtrado a «Respaldo».
+La vista actual con todas las secciones, pero con filtros tipo chips (Veredicto de valor, Respaldo, Secundario, Motor) en vez de las 4 píldoras de colores. Por defecto filtrado a «Respaldo».
 
 ### Pestaña «Carril y estadísticas»
 Lo que hoy está en el recuadro rojo, ampliado: saldo acumulado del respaldo en un **gráfico de línea** (como «Evolución de facturación»), con una línea horizontal en el freno (máximo − 6 u); acierto vs exigido por casa (Bwin / YoSports) como barras de progreso horizontales (como «Pulso del negocio»); CLV; acierto por nivel del ranking (`picks-ranking-report`).

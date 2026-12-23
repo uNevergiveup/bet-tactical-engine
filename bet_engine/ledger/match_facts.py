@@ -22,6 +22,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterable
 
+from bet_engine.ledger import match_orientation
+from bet_engine.ledger.half_stats import has_data
 from bet_engine.markets import player_settlement
 from bet_engine.markets.stats_settlement import MatchFacts
 
@@ -58,7 +60,8 @@ def team_stats_from_detail(fx: dict) -> dict[str, dict[str, int | None]] | None:
         tid = (block.get("team") or {}).get("id")
         stats = block.get("statistics") or []
         side = next((s for s, i in ids.items() if i is not None and i == tid), None)
-        if side is None or not stats:
+        # Un bloque con todo a null es «sin estadísticas», no cero córners y cero tarjetas (2026-12-23).
+        if side is None or not stats or all(st.get("value") is None for st in stats):
             continue
         out[side] = {"corners": _stat_value(stats, "Corner Kicks"),
                      "yellow": _stat_value(stats, "Yellow Cards"), "red": _stat_value(stats, "Red Cards"),
@@ -150,7 +153,8 @@ def _stats_from_ledger(db_path: Path | str | None, fixture_id: int,
         return None
     try:
         with closing(sqlite3.connect(str(db_path))) as conn:
-            rows = conn.execute("SELECT team_id, corner_kicks, yellow_cards, red_cards, goalkeeper_saves "
+            rows = conn.execute("SELECT team_id, corner_kicks, yellow_cards, red_cards, goalkeeper_saves, "
+                                "total_shots, fouls, ball_possession_pct "
                                 "FROM api_fixture_stats WHERE fixture_id = ?", (fixture_id,)).fetchall()
     except sqlite3.Error:
         return None
@@ -158,7 +162,8 @@ def _stats_from_ledger(db_path: Path | str | None, fixture_id: int,
     out = {}
     for side, tid in team_ids.items():
         row = by_team.get(tid)
-        if row is None:
+        # Tarjetas a null son 0 solo si la fila trae alguna estadística; con todo a null no hay datos.
+        if row is None or all(v is None for v in row[1:]):
             return None
         out[side] = {"corners": row[1], "yellow": row[2] or 0, "red": row[3] or 0, "saves": row[4]}
     return out
@@ -192,7 +197,7 @@ def half_from_rows(rows: dict[int, dict[int, dict]] | None, team_ids: dict[str, 
                    ) -> tuple[dict[int, tuple[int, int]] | None, dict[int, tuple[int, int, int, int]] | None]:
     """(córners por mitad, tarjetas por mitad) desde `half_stats.half_rows` de un partido."""
     hid, aid = team_ids.get("home"), team_ids.get("away")
-    if not rows or hid not in rows or aid not in rows:
+    if not rows or hid not in rows or aid not in rows or not has_data(rows):
         return None, None
     h, a = rows[hid], rows[aid]
     corners = cards = None
@@ -243,13 +248,16 @@ class FactsLookup:
         self.db_path = db_path
         self.observations = observations_by_fixture or {}
         ids = {int(f) for f in fixture_ids}
+        # Todo en el orden local/visitante prepartido, aunque API-Football lo invierta después (2026-12-23).
+        self.reference = match_orientation.reference_ids(db_path, ids)
         self.summaries = self._from_final_scores(ids)
         missing = ids - set(self.summaries)
         # Resúmenes de final_scores anteriores a P8 fase 2 no traen la línea de goles: se completa
         # desde la caché si el marcador coincide.
         # Igual con goleadores y tarjetas por jugador (2026-12-07).
         no_goals = {f for f, s in self.summaries.items() if "goals" not in s or "players" not in s}
-        cached = scan_cache(self.outputs_root, missing | no_goals)
+        cached = {f: oriented for f, s in scan_cache(self.outputs_root, missing | no_goals).items()
+                  if (oriented := match_orientation.orient_summary(s, self.reference.get(f))) is not None}
         for fid in no_goals:
             extra = cached.pop(fid, None)
             if extra and extra.get("fulltime") == self.summaries[fid].get("fulltime"):
@@ -258,14 +266,16 @@ class FactsLookup:
         self.summaries.update({f: s for f, s in cached.items() if f in missing})
 
     def _from_final_scores(self, ids: set[int]) -> dict[int, dict[str, Any]]:
+        from bet_engine.ledger import artifact_store
+
         out = {}
+        db = artifact_store.default_db_for_outputs(self.outputs_root)
         for fid in ids:
             path = self.outputs_root / "ledger" / "final_scores" / str(fid) / "liquidacion.json"
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            doc = artifact_store.read_json(path, db)
+            if not isinstance(doc, dict):
                 continue
-            summary = doc.get("match_summary")
+            summary = match_orientation.orient_summary(doc.get("match_summary"), self.reference.get(fid))
             if isinstance(summary, dict) and summary.get("fulltime"):
                 out[fid] = summary
         return out

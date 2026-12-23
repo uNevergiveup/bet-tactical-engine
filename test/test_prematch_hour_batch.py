@@ -302,6 +302,54 @@ class HourBatchTests(TestCase):
         self.assertIn(f"instruccion_analista_cuotas: {instruction}", final_stdout)
         self.assertIn(f"## Instrucción para enviar al agente local\n\n```text\n{instruction}", instructions)
 
+    def test_prepare_into_packet_retries_one_fixture_in_same_packet(self):
+        seen = []
+
+        def capture(_, root, run, target):
+            fid = target["fixture_id"]
+            seen.append(fid)
+            if fid == self.fid and seen.count(fid) == 1:
+                raise steps.StepError("BWIN_TEST_RETRY")
+            return self.local_capture(target)
+
+        with patch.object(batch, "_capture", side_effect=capture):
+            self.cli("hour-batch-prepare", "--confirm-external")
+            first_path, first = self.packet()
+            self.assertEqual({r["fixture_id"]: r["status"] for r in first["fixtures"]}[self.fid], "ERROR_REINTENTABLE")
+            self.cli("hour-batch-prepare", "--confirm-external", "--fixture-id", str(self.fid),
+                     "--into-packet", first["packet_id"])
+        self.assertEqual(seen, [self.fid, 202, 303, self.fid])
+        self.assertEqual(len(list(self.folder.glob("packets/*/lote.json"))), 1)
+        again = steps._read_json(first_path / "lote.json")
+        self.assertEqual(again["packet_id"], first["packet_id"])
+        self.assertEqual({r["fixture_id"]: r["status"] for r in again["fixtures"]},
+                         {self.fid: "REVISABLE", 202: "REVISABLE", 303: "REVISABLE"})
+
+    def test_prepare_into_packet_adds_fixture_linked_later_and_keeps_the_rest(self):
+        """Un partido enlazado después de preparar el lote se suma al mismo paquete (consola, 2026-12-22)."""
+        seen = []
+
+        def capture(_, root, run, target):
+            seen.append(target["fixture_id"])
+            return self.local_capture(target)
+
+        with patch.object(batch, "_capture", side_effect=capture):
+            self.cli("hour-batch-prepare", "--confirm-external", "--fixture-id", "202", "--fixture-id", "303")
+            path, first = self.packet()
+            self.assertEqual({r["fixture_id"] for r in first["fixtures"]}, {202, 303})
+            (path / "prefinalistas.json").write_text('{"sin": "tocar"}', encoding="utf-8")
+            self.cli("hour-batch-prepare", "--confirm-external", "--fixture-id", str(self.fid),
+                     "--into-packet", first["packet_id"])
+        self.assertEqual(seen, [202, 303, self.fid])
+        self.assertEqual(len(list(self.folder.glob("packets/*/lote.json"))), 1)
+        again = steps._read_json(path / "lote.json")
+        self.assertEqual({r["fixture_id"]: r["status"] for r in again["fixtures"]},
+                         {self.fid: "REVISABLE", 202: "REVISABLE", 303: "REVISABLE"})
+        before = {r["fixture_id"]: r for r in first["fixtures"]}
+        self.assertEqual([r for r in again["fixtures"] if r["fixture_id"] == 202], [before[202]])
+        self.assertEqual((path / "prefinalistas.json").read_text(encoding="utf-8"), '{"sin": "tocar"}')
+        self.assertIn(str(self.fid), (path / "encargo_analista_codex_argon.md").read_text(encoding="utf-8"))
+
     def test_prepare_discards_event_withdrawn_by_bwin_without_retry_status(self):
         def capture(_, root, run, target):
             if target["fixture_id"] == self.fid:
@@ -880,10 +928,19 @@ class HourBatchTests(TestCase):
         refresh_root = self.root / "refresh_names"
         t1 = datetime(2026, 11, 25, 19, 23, 2, tzinfo=steps.timezone.utc)
         t2 = datetime(2026, 11, 25, 19, 31, 12, tzinfo=steps.timezone.utc)
-        d1 = batch._refresh_output_dir(refresh_root, t1, "xi-confirmado", steps.trial.TZ)
-        d1_dup = batch._refresh_output_dir(refresh_root, t1, "xi-confirmado", steps.trial.TZ)
-        d2 = batch._refresh_output_dir(refresh_root, t2, "xi-confirmado", steps.trial.TZ)
-        self.assertEqual(d1.name, "2026-11-25_20-23-02_xi-confirmado")
-        self.assertEqual(d1_dup.name, "2026-11-25_20-23-02_xi-confirmado_02")
-        self.assertEqual(d2.name, "2026-11-25_20-31-12_xi-confirmado")
-        self.assertEqual(sorted(p.name for p in refresh_root.iterdir()), [d1.name, d1_dup.name, d2.name])
+        (refresh_root / "2026-11-25_19-00-00_auto").mkdir(parents=True)  # carpeta antigua: cuenta como la 1
+        d2 = batch._refresh_output_dir(refresh_root, t1, "xi-confirmado", steps.trial.TZ)
+        d3 = batch._refresh_output_dir(refresh_root, t2, "auto", steps.trial.TZ)
+        self.assertEqual(d2.name, "2026-11-25_r02_xi-confirmado")
+        self.assertEqual(d3.name, "2026-11-25_r03_auto")
+        self.assertEqual(sorted(p.name for p in refresh_root.iterdir()),
+                         ["2026-11-25_19-00-00_auto", d2.name, d3.name])
+
+    def test_refresh_number_continues_across_packets_and_runs_of_the_batch(self):
+        base = self.root / "discovery"
+        slot = Path("hour_batches") / "2026-11-25_2100"
+        (base / "run_a" / slot / "packets" / "p1" / "refresh" / "2026-11-25_r01_auto").mkdir(parents=True)
+        now = datetime(2026, 11, 25, 19, 23, 2, tzinfo=steps.timezone.utc)
+        made = batch._refresh_output_dir(base / "run_b" / slot / "packets" / "p2" / "refresh", now, "auto",
+                                         steps.trial.TZ)
+        self.assertEqual(made.name, "2026-11-25_r02_auto")

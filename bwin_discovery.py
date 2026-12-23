@@ -177,6 +177,18 @@ VERIFIED_COMPETITION_LABEL_ALIASES = {
                      "conference league"),
     (330, "kuwait"): ("liga de kuwait", "kuwait premier league", "premier league kuwait"),
     (90, "netherlands"): ("knvb beker", "copa knvb", "copa de holanda", "copa de paises bajos", "knvb cup"),
+    # Bwin titula la MLS por sus siglas: "Vancouver Whitecaps FC - New England Revolution MLS Fútbol" (evento 7937572).
+    (253, "usa"): ("mls", "major league soccer"),
+    # Nombres en español de Bwin distintos al de API-Football (2026-12-19). Se busca por league_id.
+    (209, "switzerland"): ("swiss cup", "copa de suiza"),
+    (207, "switzerland"): ("superliga", "super league"),
+    (321, "cyprus"): ("copa de chipre",),
+    (94, "portugal"): ("liga portugal", "primeira liga"),
+    (383, "israel"): ("premier league", "ligat haal", "ligat ha al"),
+    (826, "saudi arabia"): ("supercopa", "super cup"),
+    (517, "argentina"): ("trofeo de campeones",),
+    (20, "world"): ("copa confederaciones caf", "caf confederation cup"),
+    (327, "georgia"): ("liga nacional", "erovnuli liga"),
 }
 
 
@@ -622,7 +634,7 @@ def competition_similarity(competition: str, evidence: str, *, league_id=None,
     if not expected or not observed:
         return 0.0
     aliases = VERIFIED_COMPETITION_LABEL_ALIASES.get((league_id, norm(country)))
-    if not aliases and league_id in (848, 90):
+    if not aliases and league_id is not None:
         # El país de la liga varía entre fuentes (World/Europe/Mundo); el id basta.
         aliases = next((v for (lid, _c), v in VERIFIED_COMPETITION_LABEL_ALIASES.items() if lid == league_id), None)
     if aliases and any(re.search(rf'(?<![a-z0-9]){re.escape(norm(alias))}(?![a-z0-9])', observed)
@@ -636,6 +648,10 @@ def competition_similarity(competition: str, evidence: str, *, league_id=None,
     if verified_bwin_competition_alias({'league_id':league_id,'league':competition,
             'country':country,'season':season},evidence):
         return 1.0
+    if league_id == 200 and norm(country) == 'morocco':
+        # Bwin titula la liga marroquí sin "Pro" ("... Botola Fútbol", evento 7938986). El texto de la
+        # página no siempre trae "Fútbol" detrás, así que vale "botola" salvo la segunda división (Botola 2).
+        return 1.0 if re.search(r'(?<![a-z0-9])botola(?: pro)?(?! (?:pro )?(?:2|ii)\b)(?![a-z0-9])', observed) else 0.0
     if expected == 'wsl cup':
         return 1.0 if re.search(r'\bfa league cup f\b',observed) else 0.0
     if expected == 'uefa europa cup women':
@@ -1544,8 +1560,12 @@ def inspect_event(browser, result: dict, fixture: dict, navigation_timeout: int,
         observation["market_heading_families"] = sum(x["status"].startswith("HEADING_")
                                                      for x in observation["market_headings"].values())
         if fixture.get("league"):
-            observation["competition_match_score"] = competition_similarity(fixture["league"], body,
-                league_id=fixture.get('league_id'),country=fixture.get('country'),season=fixture.get('season'))
+            # El título ("<local> - <visitante> <competición> Fútbol | bwin") es la etiqueta de
+            # competición del propio evento; el cuerpo puede no repetirla. Vale la mejor de las dos.
+            observation["competition_match_score"] = max(
+                competition_similarity(fixture["league"], text, league_id=fixture.get('league_id'),
+                                       country=fixture.get('country'), season=fixture.get('season'))
+                for text in (body, observation.get("page_title") or ""))
         # The global header often advertises 'Live'. Only inspect close to event header.
         # The event page can display OTHER ongoing fixtures in sidebars.
         # Never infer the current event is live from global body text.

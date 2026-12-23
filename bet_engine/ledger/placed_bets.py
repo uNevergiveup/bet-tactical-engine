@@ -16,7 +16,7 @@ Tabla aditiva `placed_bets` (CREATE TABLE IF NOT EXISTS); no toca otras tablas.
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,11 @@ from bet_engine.ledger import store
 
 MAX_STAKE_PCT = 3.0  # tope por partido del motor; un registro por encima es casi seguro un error
 FLAT_MOVE = 0.005  # |movimiento| < 0,5 % se considera sin cambio
+# Cuota de cierre = captura a <= 30 min del inicio (misma ventana que `hour-batch-close-capture`, que ya no
+# captura a menos de 2 min).
+CLOSE_WINDOW_MIN = 30
+CLOSE_LAST_CALL_MIN = 2
+CLOSE_STAGE = "CIERRE_MERCADO"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS placed_bets (
@@ -138,6 +143,86 @@ def clv_pct(odd_taken: float | None, odd_now: float | None) -> float | None:
     if not odd_taken or not odd_now:
         return None
     return round(float(odd_taken) / float(odd_now) - 1.0, 4)
+
+
+def _parse(stamp: Any) -> datetime | None:
+    try:
+        value = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _has_pivots(conn) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_pivots'").fetchone() is not None
+
+
+def _kickoff(conn, fixture_id: int) -> datetime | None:
+    if not _has_pivots(conn):
+        return None
+    row = conn.execute("SELECT kickoff_utc FROM llm_pivots WHERE fixture_id = ? AND kickoff_utc IS NOT NULL "
+                       "ORDER BY id DESC LIMIT 1", (int(fixture_id),)).fetchone()
+    return _parse(row[0]) if row else None
+
+
+def _is_close(seen: datetime | None, kickoff: datetime | None) -> bool:
+    return bool(seen and kickoff and kickoff - timedelta(minutes=CLOSE_WINDOW_MIN) <= seen <= kickoff)
+
+
+def apply_close_odds(db_path: Path | str, fixture_id: int, *, kickoff_utc: str | None = None) -> list[dict[str, Any]]:
+    """CLV de las apuestas registradas de un partido con su última captura de cierre (2026-12-23: la captura solo
+    escribía el CLV del pick y ninguna de las 28 apuestas tenía el suyo).
+
+    Vale aunque la apuesta se registrara después de la captura: el CLV compara la cuota tomada con la de cierre,
+    no con el orden en que se apuntó. Devuelve solo las filas actualizadas."""
+    if not _table_exists(db_path):
+        return []
+    out = []
+    with closing(store._connect(db_path)) as conn:
+        kickoff = _parse(kickoff_utc) if kickoff_utc else _kickoff(conn, fixture_id)
+        bets = [dict(r) for r in conn.execute("SELECT * FROM placed_bets WHERE fixture_id = ?", (int(fixture_id),))]
+        for bet in bets:
+            quotes = conn.execute(
+                """SELECT q.odd, s.captured_at_utc FROM bwin_quotes q
+                   JOIN bwin_snapshots s ON s.txt_sha256 = q.snapshot_sha256 AND s.fixture_id = q.fixture_id
+                   WHERE q.fixture_id = ? AND q.selection_id = ? AND s.stage = ? AND q.odd > 1
+                   ORDER BY s.captured_at_utc DESC""", (int(fixture_id), bet["selection_id"], CLOSE_STAGE)).fetchall()
+            found = next((q for q in quotes if _is_close(_parse(q[1]), kickoff)), None)
+            if found is None:
+                continue
+            row = {"odd_last_seen": float(found[0]), "odd_last_seen_at_utc": found[1],
+                   "clv_pct": clv_pct(bet["odd_taken"], found[0])}
+            conn.execute("UPDATE placed_bets SET odd_last_seen = ?, odd_last_seen_at_utc = ?, clv_pct = ? WHERE id = ?",
+                         (*row.values(), bet["id"]))
+            out.append({**bet, **row})
+        conn.commit()
+    return out
+
+
+def with_close_state(db_path: Path | str, bets: list[dict[str, Any]], *, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Añade `cierre_estado` a cada apuesta (solo lectura, para la consola): `CAPTURADO` (su última cuota es de
+    la ventana de cierre), `RETIRADO` (la casa quitó ese pick), `EN_ESPERA` o `NO_CAPTURADO`. None sin hora de inicio."""
+    if not bets:
+        return []
+    now = now or datetime.now(timezone.utc)
+    out = []
+    with closing(store._connect(db_path)) as conn:
+        pivots = _has_pivots(conn)
+        for bet in bets:
+            kickoff = _kickoff(conn, bet["fixture_id"])
+            last = conn.execute(
+                "SELECT settlement_status FROM llm_pivots WHERE fixture_id = ? AND selection_id = ? "
+                "ORDER BY id DESC LIMIT 1", (bet["fixture_id"], bet["selection_id"])).fetchone() if pivots else None
+            if _is_close(_parse(bet.get("odd_last_seen_at_utc")), kickoff):
+                state = "CAPTURADO"
+            elif last and last[0] == "WITHDRAWN":
+                state = "RETIRADO"
+            elif kickoff is None:
+                state = None
+            else:
+                state = "EN_ESPERA" if now <= kickoff - timedelta(minutes=CLOSE_LAST_CALL_MIN) else "NO_CAPTURADO"
+            out.append({**bet, "cierre_estado": state})
+    return out
 
 
 def review_placed(bets: list[dict[str, Any]], *, odd_now: float | None, engine_authorized: bool,

@@ -438,7 +438,11 @@ def extract_bwin_catalog(
             continue
         names = [str(sel.get("name") or sel.get("selection") or "").strip() for sel in (block.get("selections") or [])]
         if len(names) == 3 and _norm(names[1]) == "x":
-            for lit, keys in ((names[0], home_keys), (names[2], away_keys)):
+            # Sede neutral con el orden al revés: el extremo reconocido está en el lado contrario.
+            inverted = (_match_team_key(names[0], away_keys) and not _match_team_key(names[0], home_keys)) or (
+                _match_team_key(names[2], home_keys) and not _match_team_key(names[2], away_keys))
+            first, last = (away_keys, home_keys) if inverted else (home_keys, away_keys)
+            for lit, keys in ((names[0], first), (names[2], last)):
                 if lit and not _match_team_key(lit, home_keys) and not _match_team_key(lit, away_keys):
                     keys |= _expand_team_keys(lit, ())
         break

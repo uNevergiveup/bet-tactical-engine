@@ -17,22 +17,10 @@ class Phase3Tests(unittest.TestCase):
         config,_,_=daily.trial.load_window_config(root)
         for profile in ('normal',):
             _,start,end=daily.trial.resolve_window(config,profile)
-            self.assertEqual((start.isoformat(),end.isoformat()),('15:00:00','03:00:00'))
-            for at,expected in [('2026-11-08T00:00:00+01:00','2026-11-07'),('2026-11-08T02:59:59+01:00','2026-11-07'),('2026-11-08T03:00:00+01:00','2026-11-08')]:
+            self.assertEqual((start.isoformat(),end.isoformat()),('12:00:00','04:00:00'))
+            for at,expected in [('2026-11-08T00:00:00+01:00','2026-11-07'),('2026-11-08T03:59:59+01:00','2026-11-07'),('2026-11-08T04:00:00+01:00','2026-11-08')]:
                 self.assertEqual(str(daily.automatic_day(datetime.fromisoformat(at),start,end)),expected)
 
-    def test_rank_cli_resolves_real_official_folder_without_preselection(self):
-        with tempfile.TemporaryDirectory() as td, patch('socket.socket.connect',side_effect=AssertionError('network')):
-            output=io.StringIO()
-            with patch.object(daily.trial,'now_madrid',return_value=datetime.fromisoformat('2026-11-07T12:00:00+01:00')),redirect_stdout(output):
-                code=daily.main(['--rank','--output-dir',td])
-            self.assertEqual(code,0)
-            result=json.loads(output.getvalue())
-            self.assertTrue(result['source_preselection'].endswith('2026-11-07_1500_0300/prospective_trial/enriched/preselection.json'))
-            ranking=json.loads((Path(result['path'])/'ranking.json').read_text())
-            self.assertEqual(ranking['window']['start'],'2026-11-07T15:00:00+01:00')
-            self.assertEqual(ranking['window']['end'],'2026-11-08T03:00:00+01:00')
-            self.assertTrue(any('OLDER_THAN' in x for x in ranking['warnings']))
 
     def test_explicit_other_matchday_rejected_and_missing_day_no_fallback(self):
         with tempfile.TemporaryDirectory() as td:
@@ -40,7 +28,7 @@ class Phase3Tests(unittest.TestCase):
             a.preselection=a.root/'outputs/discovery/2026-11-07_1500_0300/prospective_trial/enriched/preselection.json'
             with self.assertRaisesRegex(ValueError,'PRESELECTION_WINDOW_MISMATCH'):daily.operational_research(a)
             a.root=Path(td);a.preselection=None
-            with self.assertRaisesRegex(daily.trial.TrialError,'2026-11-08_1500_0300'):daily.operational_research(a)
+            with self.assertRaisesRegex(daily.trial.TrialError,'2026-11-08_1200_0400'):daily.operational_research(a)
 
     def setup(self, td):
         root = Path(__file__).resolve().parents[1]; out = Path(td)

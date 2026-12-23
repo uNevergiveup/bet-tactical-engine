@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from bet_engine.ledger import store
+from bet_engine.ledger import artifact_store, match_orientation, store
 from bet_engine.ledger.sync import _map_outcome
 from bet_engine.ledger.match_facts import FactsLookup, detail_summary
 from bet_engine.markets.goal_grid_settlement import NOT_SUPPORTED, PUSH
@@ -47,7 +47,7 @@ def final_scores_dir(outputs_root: Path) -> Path:
 
 
 def pending_fixture_ids(db_path: Path | str, *, now_utc: str | None = None,
-                        min_hours_after_kickoff: int = 3, outputs_root: Path | str | None = None) -> list[int]:
+                        min_hours_after_kickoff: float = 2.25, outputs_root: Path | str | None = None) -> list[int]:
     """Fixtures con observaciones sin liquidar, ya jugados (kickoff + holgura) y sin marcador local."""
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     now = _parse_iso(now_utc) or datetime.now(timezone.utc)
@@ -59,7 +59,7 @@ def pending_fixture_ids(db_path: Path | str, *, now_utc: str | None = None,
         if (kickoff is None or now < kickoff + timedelta(hours=min_hours_after_kickoff)
                 or not isinstance(fid, int) or fid in out):
             continue
-        if _find_final_score(root, fid) is None:
+        if _find_final_score(root, fid, db_path) is None:
             out.append(fid)
     return sorted(out)
 
@@ -72,7 +72,10 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
     Bwin), nunca `goals` (incluye prórroga). Append-only: no reescribe un marcador ya guardado."""
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     folder = final_scores_dir(root)
+    # Un marcador ya guardado no se vuelve a pedir (p. ej. el que se descarta por equipos distintos).
+    fixture_ids = [f for f in fixture_ids if not (folder / str(f) / "liquidacion.json").is_file()]
     counters = {"requested": len(fixture_ids), "written": 0, "not_finished": 0, "missing": 0, "errors": []}
+    written: list[tuple[Path, int]] = []
     for start in range(0, len(fixture_ids), 20):
         batch = fixture_ids[start:start + 20]
         try:
@@ -106,22 +109,41 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
             with path.open("x", encoding="utf-8") as fh:
                 json.dump(doc, fh, ensure_ascii=False, indent=2)
             counters["written"] += 1
+            written.append((path, fid))
         counters["missing"] += len(set(batch) - seen)
+    # 2026-12-18: copia en el ledger (`artifact_store`), para leerlo aunque se limpie outputs/.
+    db = artifact_store.default_db_for_outputs(root)
+    if written and db.is_file():
+        artifact_store.store_files(db, [(path, "FINAL_SCORE", fid) for path, fid in written])
     return counters
 
 
-def _find_final_score(outputs_root: Path, fixture_id: int) -> dict[str, int] | None:
-    """Busca un `liquidacion.json` ya escrito para `fixture_id`. Solo lectura, sin red."""
+def _final_score_doc(outputs_root: Path, fixture_id: int) -> Any:
+    return artifact_store.read_json(final_scores_dir(outputs_root) / str(fixture_id) / "liquidacion.json",
+                                    artifact_store.default_db_for_outputs(outputs_root))
+
+
+def teams_mismatch(outputs_root: Path, fixture_id: int, db_path: Path | str) -> bool:
+    """El marcador guardado es de otros equipos que los del partido analizado: no se puede liquidar."""
+    ref = match_orientation.reference_ids(db_path, [fixture_id]).get(fixture_id)
+    return match_orientation.doc_state(_final_score_doc(outputs_root, fixture_id), ref) == match_orientation.MISMATCH
+
+
+def _find_final_score(outputs_root: Path, fixture_id: int, db_path: Path | str | None = None) -> dict[str, int] | None:
+    """Busca un `liquidacion.json` ya escrito para `fixture_id`. Solo lectura, sin red. El marcador sale en el
+    orden local/visitante prepartido (`match_orientation`), aunque API-Football lo haya invertido después."""
     if not outputs_root.is_dir():
         return None
-    direct = final_scores_dir(outputs_root) / str(fixture_id) / "liquidacion.json"
-    if direct.is_file():
-        try:
-            score = (json.loads(direct.read_text(encoding="utf-8")).get("final_score") or {})
-            if isinstance(score.get("hg"), int) and isinstance(score.get("ag"), int):
-                return {"hg": score["hg"], "ag": score["ag"]}
-        except (OSError, ValueError):
-            pass
+    doc = _final_score_doc(outputs_root, fixture_id)
+    if isinstance(doc, dict):
+        ref_db = db_path if db_path is not None else artifact_store.default_db_for_outputs(outputs_root)
+        doc = match_orientation.orient_final_doc(
+            doc, match_orientation.reference_ids(ref_db, [fixture_id]).get(fixture_id))
+        if doc is None:  # otros equipos: mejor sin liquidar que un resultado dudoso
+            return None
+        score = doc.get("final_score") or {}
+        if isinstance(score.get("hg"), int) and isinstance(score.get("ag"), int):
+            return {"hg": score["hg"], "ag": score["ag"]}
     for path in outputs_root.rglob("liquidacion.json"):
         if path.parent.name != str(fixture_id):
             continue
@@ -147,7 +169,7 @@ def settle_paper_observations(
     db_path: Path | str,
     *,
     now_utc: str | None = None,
-    min_hours_after_kickoff: int = 3,
+    min_hours_after_kickoff: float = 2.25,
     outputs_root: Path | str | None = None,
 ) -> dict[str, int]:
     """Liquida contra datos ya conocidos localmente (nunca de red) las observaciones del
@@ -183,7 +205,9 @@ def settle_paper_observations(
             continue
         fid = row["fixture_id"]
         if fid not in score_cache:
-            score_cache[fid] = _find_final_score(root, fid)
+            score_cache[fid] = _find_final_score(root, fid, db_path)
+            if score_cache[fid] is None and teams_mismatch(root, fid, db_path):
+                counters.setdefault("equipos_no_coinciden", []).append(fid)
         score = score_cache[fid]
         if score is None:
             counters["sin_marcador"] += 1
