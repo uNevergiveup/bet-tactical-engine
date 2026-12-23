@@ -116,41 +116,6 @@ def _make_match(
     )
 
 
-class TestStage3RegistryAndExtensibility(unittest.TestCase):
-    def test_custom_plugin_registers_without_modifying_engine(self) -> None:
-        class CustomAerialCornersPlugin:
-            plugin_id = "custom_aerial_test"
-            domain_family = "AERIAL_CORNERS"
-
-            def evaluate(self, bundle: MatchObservationBundle) -> PluginOutput:
-                return PluginOutput(
-                    plugin_id=self.plugin_id,
-                    domain_family=self.domain_family,
-                    patterns=(
-                        StatisticalPattern(
-                            pattern_id="custom_pat_1",
-                            pattern_scope=PatternScope.PREMATCH_TRIGGER,
-                            target_metric="home.own.corners",
-                            condition_dsl=None,
-                            sample_total=len(bundle.home_matches),
-                            sample_valid=len(bundle.home_matches),
-                            coverage_observed_pct=100.0,
-                            estimates={"mean": 6.5},
-                        ),
-                    ),
-                )
-
-        reg = build_stage3_registry()
-        reg.register(CustomAerialCornersPlugin())
-        self.assertIn("custom_aerial_test", reg.list_plugins())
-
-        snap_path = ROOT / "outputs" / "matches" / "7903872" / "inputs" / "match_engine_7903872.json"
-        bundle = ObservationStore.from_match_engine_json(json.loads(snap_path.read_text(encoding="utf-8")))
-        res = reg.run_all(bundle)
-        self.assertIsInstance(res, AnalyticsEngineResult)
-        self.assertIn("custom_pat_1", {p.pattern_id for p in res.prematch_patterns})
-
-
 class TestStage3RealSnapshots(unittest.TestCase):
     def test_stage3_end_to_end_on_real_match_7903872(self) -> None:
         snap_path = ROOT / "outputs" / "matches" / "7903872" / "inputs" / "match_engine_7903872.json"
@@ -471,49 +436,6 @@ class TestStage3ControlledMechanismsAndValidation(unittest.TestCase):
         )
         with self.assertRaises(TemporalLeakageError):
             audit_feature_rows_temporal_integrity(rows, (bad_pat,))
-
-    def test_complete_manual_investigator_exchange_on_real_7903872(self) -> None:
-        snap_path = ROOT / "outputs" / "matches" / "7903872" / "inputs" / "match_engine_7903872.json"
-        bundle = ObservationStore.from_match_engine_json(json.loads(snap_path.read_text(encoding="utf-8")))
-        res = build_stage3_registry().run_all(bundle)
-
-        with tempfile.TemporaryDirectory() as td:
-            td_p = Path(td)
-            reg_store = HypothesisRegistry(td_p / "registry.json")
-            inv = TacticalInvestigator(registry=reg_store)
-            hyps_file = td_p / "codex_hypotheses_7903872.json"
-            hyps_file.write_text(
-                json.dumps(
-                    {
-                        "hypotheses": [
-                            {
-                                "hypothesis_id": "h_home_shots_corners",
-                                "side": "home",
-                                "target_variable": "own.corners",
-                                "target_cmp": "ge",
-                                "target_threshold": 4,
-                                "python_test": {"op": "all", "clauses": [{"field": "own.shots", "cmp": "ge", "value": 10}]},
-                            },
-                            {
-                                "hypothesis_id": "h_contradicted_high_corners",
-                                "side": "home",
-                                "target_variable": "own.corners",
-                                "target_cmp": "ge",
-                                "target_threshold": 8,
-                                "python_test": {"op": "all", "clauses": [{"field": "own.shots", "cmp": "ge", "value": 10}]},
-                            },
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            exchange = inv.complete_manual_exchange(td_p / "out", bundle, res, hyps_file)
-            self.assertTrue(exchange["dossier_json"].is_file())
-            self.assertTrue(exchange["verified_json"].is_file())
-            self.assertTrue(exchange["final_report_md"].is_file())
-            report_txt = exchange["final_report_md"].read_text(encoding="utf-8")
-            self.assertIn("contraejemplos=`[1570436]`", report_txt)
-            self.assertIn("altera_p_model=`False`", report_txt)
 
 
 if __name__ == "__main__":

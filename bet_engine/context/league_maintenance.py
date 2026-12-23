@@ -177,6 +177,28 @@ def _group(entries: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
     return grouped
 
 
+def catalog_leagues(root: Path) -> dict[int, dict[str, Any]]:
+    """Ligas que el filtro admite por el catálogo fijo de `filter_major_leagues.CATALOG_BY_COUNTRY` (sin entrada
+    en el registro). Solo las que ya salieron en alguna corrida, porque el nombre exacto de la competición sale
+    de ahí (el registro casa por país + id + nombre). Ejemplo: Mauritania · Premier League (762)."""
+    try:
+        from filter_major_leagues import CATALOG_BY_COUNTRY
+    except Exception:  # noqa: BLE001 - sin el catálogo no hay nada que añadir
+        return {}
+    wanted = {lid: country for country, ids in CATALOG_BY_COUNTRY.items() for lid in ids}
+    found: dict[int, dict[str, Any]] = {}
+    for path in sorted(root.glob(DISCOVERY_GLOB)):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for row in doc.get("all") or []:
+            lid = row.get("league_id")
+            if lid in wanted and row.get("country") == wanted[lid] and row.get("league"):
+                found[lid] = {"country": row["country"], "name": row["league"], "gender": row.get("gender") or "M"}
+    return found
+
+
 def build_overview(root: Path) -> dict[str, Any]:
     """Una fila por competición (league_id) con su estado, tipo, cobertura medida y sugerencia."""
     registry_path = root / REGISTRY_RELATIVE
@@ -201,7 +223,20 @@ def build_overview(root: Path) -> dict[str, Any]:
             "tipo_label": TYPE_LABELS.get(main["type"] if live else "DISCARDED", main["type"]),
             "nivel_nacional": main.get("national_tier"), "temporadas": seasons, "estado": estado,
             "evidencia": main.get("evidence"), "mantenimiento": maintenance,
-            "restaurable": bool(restore), "cobertura": st, "sugerencia": sug, "motivo_sugerencia": motivo,
+            "restaurable": bool(restore) or any(e.get("catalog_origin") for e in discarded), "cobertura": st, "sugerencia": sug, "motivo_sugerencia": motivo,
+        })
+    registered = {r["league_id"] for r in rows}
+    for lid, info in catalog_leagues(root).items():
+        if lid in registered:
+            continue
+        st = stats.get(lid)
+        sug, motivo = _suggestion("ACTIVA", st, None)
+        rows.append({
+            "league_id": lid, "pais": info["country"], "nombre": info["name"], "nombres": [info["name"]],
+            "genero": info["gender"], "tipo": "LEAGUE", "tipo_label": "Liga (catálogo fijo)",
+            "nivel_nacional": 1, "temporadas": [], "estado": "ACTIVA",
+            "evidencia": "Admitida por el catálogo fijo de primeras divisiones, sin entrada en el registro",
+            "mantenimiento": None, "restaurable": False, "cobertura": st, "sugerencia": sug, "motivo_sugerencia": motivo,
         })
     order = {"SUGERIR_DESCARTE": 0, "REVISAR": 1, "SIN_DATOS": 2, "OK": 3, "CONSERVADA": 4, "DESCARTADA": 5}
     rows.sort(key=lambda r: (order[r["sugerencia"]], -(r["cobertura"] or {}).get("fixtures_vistos", 0), r["pais"], r["nombre"]))
@@ -257,7 +292,39 @@ def apply_action(registry_path: Path, league_ids: list[int], action: str, *, evi
     for lid in dict.fromkeys(league_ids):
         idx = [i for i, e in enumerate(entries) if e["league_id"] == lid]
         if not idx:
-            raise ValueError(f"LEAGUE_ID_NOT_IN_REGISTRY:{lid}")
+            info = catalog_leagues(registry_path.parent.parent).get(lid) if action in ("descartar", "conservar") else None
+            if not info:
+                raise ValueError(f"LEAGUE_ID_NOT_IN_REGISTRY:{lid}")
+            if action == "conservar":
+                # «La quiero»: entrada explícita de primera división (la misma admisión que daba el catálogo)
+                # con la marca KEEP, para que deje de sugerirse.
+                mark = {"decision": "KEEP", "at": _now_iso()}
+                if evidence:
+                    mark["note"] = evidence
+                entry = {
+                    "provider": "API_FOOTBALL", "league_id": lid, "country": info["country"], "names": [info["name"]],
+                    "gender": info["gender"], "season": None, "type": "LEAGUE", "national_tier": 1, "level": "SENIOR",
+                    "evidence": "Kept in league maintenance (catalog-admitted first division)",
+                    "catalog_origin": True, "maintenance": mark,
+                }
+                blocks.append(_render(entry))
+                entries.append(entry)
+                results.append({"league_id": lid, "competicion": f"{info['country']} · {info['name']}", "accion": action,
+                                "entradas_antes": 0, "entradas_despues": 1})
+                continue
+            # Liga admitida solo por el catálogo fijo: se descarta con una entrada DISCARDED (el filtro la
+            # mira antes que el catálogo). `catalog_origin` permite «reactivar» quitándola sin más.
+            entry = {
+                "provider": "API_FOOTBALL", "league_id": lid, "country": info["country"], "names": [info["name"]],
+                "gender": info["gender"], "season": None, "type": "DISCARDED", "national_tier": None, "level": None,
+                "evidence": f"User-discarded in league maintenance (all seasons): {evidence}",
+                "discarded_at": _now_iso(), "catalog_origin": True, "restore": [],
+            }
+            blocks.append(_render(entry))
+            entries.append(entry)
+            results.append({"league_id": lid, "competicion": f"{info['country']} · {info['name']}", "accion": action,
+                            "entradas_antes": 0, "entradas_despues": 1})
+            continue
         group = [entries[i] for i in idx]
         if len({e["country"] for e in group}) != 1:
             raise ValueError(f"LEAGUE_ID_AMBIGUOUS:{lid}")
@@ -282,7 +349,9 @@ def apply_action(registry_path: Path, league_ids: list[int], action: str, *, evi
             if not discarded:
                 raise ValueError(f"NOT_DISCARDED:{lid}")
             restore = next((e["restore"] for e in discarded if e.get("restore")), None)
-            if tier:
+            if not tier and any(e.get("catalog_origin") for e in discarded):
+                new_entries = []  # volvía a admitirla el catálogo fijo: basta con quitar la entrada
+            elif tier:
                 if not (season or restore):
                     season = datetime.now(timezone.utc).year
                 seasons = [season] if season else sorted({e["season"] for e in restore or [] if e.get("season")}, reverse=True)[:1]

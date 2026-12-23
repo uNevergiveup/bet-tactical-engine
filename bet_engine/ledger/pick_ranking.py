@@ -79,7 +79,8 @@ NARROW_GAP = 0.03                      # por debajo de esta ventaja sobre el sig
 # Umbrales medidos con 236 picks liquidados (99 partidos, 2026-12-13): >= 0,58 acertó 76 % (exigía 70 %),
 # 0,50–0,58 77 % (exigía 65 %), < 0,50 39 % (exigía 47 %). ROJO = «no es un pick fiable».
 LEVELS = ((0.58, "VERDE"), (0.50, "AMARILLO"), (0.0, "ROJO"))
-RANKED_TYPES = {"FINALISTA", "PICK_LLM", "RESPALDO", "PREFINALISTA", "RESERVA", "SECUNDARIO", "PIVOTE", "AUTO_MOTOR"}
+RANKED_TYPES = {"FINALISTA", "PICK_LLM", "RESPALDO", "PREFINALISTA", "RESERVA", "EXTRA", "SECUNDARIO", "PIVOTE",
+                "AUTO_MOTOR"}
 _TYPE_ADJUSTMENT = {"RESPALDO": "TIPO_RESPALDO", "PICK_LLM": "TIPO_PICK_LLM", "SECUNDARIO": "TIPO_SECUNDARIO",
                     "PIVOTE": "TIPO_PIVOTE"}
 # Sin el catálogo del cierre en disco, estas familias se tratan como de liquidación no verificada.
@@ -249,7 +250,8 @@ def rank_match(picks: list[dict[str, Any]], signals: dict[str, dict[str, Any]] |
     scored = []
     for p in picks:
         p["ranking"] = None
-        if not p.get("vigente"):
+        # Retirado por la casa (2026-12-21): ya no se puede jugar, así que no puntúa ni puede ser el top.
+        if not p.get("vigente") or p.get("estado") == "RETIRADA":
             continue
         s = score_pick(p, (signals or {}).get(p.get("selection_id")), record, light_fn, decision=decision)
         if s is None:
@@ -306,6 +308,19 @@ def rank_matches(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def rank_playable(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Como `rank_matches`, pero por la puntuación de lo que se juega (`pick_jugable`), no del `top_pick` en papel."""
+    rows = []
+    for m in matches:
+        play = m.get("pick_jugable")
+        if not play or play.get("puntuacion") is None or play.get("estado") not in (None, "PENDIENTE", "CANDIDATO", "SIN_APUESTA"):
+            continue
+        rows.append({"fixture_id": m["fixture_id"], "kickoff_madrid": m.get("kickoff_madrid"),
+                     "puntuacion": play["puntuacion"], "nivel": play.get("nivel")})
+    rows.sort(key=lambda r: (-r["puntuacion"], str(r.get("kickoff_madrid") or "")))
+    return rows
+
+
 def rank_batches(matches: list[dict[str, Any]], created: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Un lote (packet_id) es lo ejecutable: dentro de cada uno se ordena sus partidos por la puntuación de su
     top y el mejor es el de mayor puntuación entre los que se han analizado hasta ahora (dinámico: si un partido
@@ -326,7 +341,11 @@ def rank_batches(matches: list[dict[str, Any]], created: dict[str, str] | None =
             if rp is not None:
                 rp["es_mejor_del_lote"] = rp.pop("es_mejor_del_dia")
             m["lote"] = packet
-        batches.append({"packet_id": packet, "hour_madrid": next((m.get("hour_madrid") for m in ms if m.get("hour_madrid")), None),
+        playable = rank_playable(ms)
+        batches.append({"ranking_jugable": playable,
+                        # Lo que la consola pinta como «mejor del lote»: el mejor de lo que se juega.
+                        "mejor_jugable_del_lote": next((r for r in playable if r["nivel"] != "ROJO"), None),
+                        "packet_id": packet, "hour_madrid": next((m.get("hour_madrid") for m in ms if m.get("hour_madrid")), None),
                         "creado_utc": created.get(packet), "partidos": len(ms), "pendientes": len(rows),
                         "estado": "ABIERTO" if rows else "CERRADO", "ranking": rows, "mejor_del_lote": best})
     batches.sort(key=lambda b: (b["estado"] != "ABIERTO", _neg(b.get("creado_utc") or b.get("hour_madrid"))))

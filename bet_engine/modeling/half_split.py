@@ -3,7 +3,8 @@
 Lee `api_fixture_stats_half` (ver `bet_engine/ledger/half_stats.py`) para los partidos del
 historial del bundle y devuelve, por métrica, la fracción esperada en la 1.ª parte de cada equipo
 (`half_stats_markets.team_share`): lo que saca el propio equipo y lo que concede el rival, hasta
-10 partidos con datos, encogido hacia la media de todos los partidos de la tabla.
+10 partidos con datos, encogido hacia la media de todos los partidos de la tabla. Un partido con todas
+las estadísticas a 0 es un bloque vacío de API-Football: no cuenta ni ocupa sitio (2026-12-23).
 
 Vive fuera de distributions.py/observation_store.py a propósito (hash de calibración).
 """
@@ -16,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from bet_engine.ledger.half_stats import ensure_table, half_rows
+from bet_engine.ledger.half_stats import _FIELDS, ensure_table, half_rows, has_data
 from bet_engine.markets.half_stats_markets import HISTORY, SHRINK_K, team_share
 
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "outputs" / "ledger" / "ledger.sqlite"
@@ -37,12 +38,15 @@ def _ok(row: dict, metric: str) -> bool:
 @lru_cache(maxsize=8)
 def _league_share_cached(db_path: str, mtime: float) -> dict[str, tuple[float, int]]:
     out = {}
+    any_stat = " + ".join(f"COALESCE({f}, 0)" for f in _FIELDS)
     with closing(sqlite3.connect(db_path)) as conn:
         for metric, ok, expr in (("corners", "corners_ok", "corner_kicks"),
                                  ("cards", "cards_ok", "yellow_cards + 2 * red_cards")):
             h1, h2, n = conn.execute(
                 f"SELECT SUM(CASE WHEN half = 1 THEN {expr} END), SUM(CASE WHEN half = 2 THEN {expr} END), "
-                f"COUNT(DISTINCT fixture_id) FROM api_fixture_stats_half WHERE {ok} = 1").fetchone()
+                f"COUNT(DISTINCT fixture_id) FROM api_fixture_stats_half WHERE {ok} = 1 AND fixture_id IN "
+                f"(SELECT fixture_id FROM api_fixture_stats_half GROUP BY fixture_id HAVING SUM({any_stat}) > 0)"
+            ).fetchone()
             if n and n >= MIN_FIXTURES_FOR_LEAGUE_SHARE and (h1 or 0) + (h2 or 0) > 0:
                 out[metric] = (h1 / (h1 + h2), int(n))
     return out
@@ -63,6 +67,8 @@ def _team_rows(history: Any, rows: dict, metric: str) -> tuple[list[tuple[int, i
     own, conceded = [], []
     for m in sorted(history, key=lambda x: str(x.kickoff_utc), reverse=True):
         teams = rows.get(m.fixture_id) or {}
+        if not has_data(teams):
+            continue
         mine, theirs = teams.get(m.team_id), teams.get(m.opponent_id)
         if not mine or not theirs or not all(_ok(mine[n], metric) and _ok(theirs[n], metric) for n in (1, 2)):
             continue

@@ -179,6 +179,16 @@ VERIFIED_COMPETITION_LABEL_ALIASES = {
     (90, "netherlands"): ("knvb beker", "copa knvb", "copa de holanda", "copa de paises bajos", "knvb cup"),
     # Bwin titula la MLS por sus siglas: "Vancouver Whitecaps FC - New England Revolution MLS Fútbol" (evento 7937572).
     (253, "usa"): ("mls", "major league soccer"),
+    # Nombres en español de Bwin distintos al de API-Football (2026-12-19). Se busca por league_id.
+    (209, "switzerland"): ("swiss cup", "copa de suiza"),
+    (207, "switzerland"): ("superliga", "super league"),
+    (321, "cyprus"): ("copa de chipre",),
+    (94, "portugal"): ("liga portugal", "primeira liga"),
+    (383, "israel"): ("premier league", "ligat haal", "ligat ha al"),
+    (826, "saudi arabia"): ("supercopa", "super cup"),
+    (517, "argentina"): ("trofeo de campeones",),
+    (20, "world"): ("copa confederaciones caf", "caf confederation cup"),
+    (327, "georgia"): ("liga nacional", "erovnuli liga"),
 }
 
 
@@ -624,7 +634,7 @@ def competition_similarity(competition: str, evidence: str, *, league_id=None,
     if not expected or not observed:
         return 0.0
     aliases = VERIFIED_COMPETITION_LABEL_ALIASES.get((league_id, norm(country)))
-    if not aliases and league_id in (848, 90):
+    if not aliases and league_id is not None:
         # El país de la liga varía entre fuentes (World/Europe/Mundo); el id basta.
         aliases = next((v for (lid, _c), v in VERIFIED_COMPETITION_LABEL_ALIASES.items() if lid == league_id), None)
     if aliases and any(re.search(rf'(?<![a-z0-9]){re.escape(norm(alias))}(?![a-z0-9])', observed)

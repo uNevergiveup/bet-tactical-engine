@@ -104,6 +104,7 @@ _CANDIDATE_COLUMNS = (
     "ev_model", "p_model", "requires_confirmed_xi", "case_for", "lineup_condition",
     "cierre_status", "effective_lineup_mode", "quant_decision", "allocation_decision",
     "stake_pct_bank", "source_file", "created_at_utc", "updated_at_utc", "analyst", "analyst_origin",
+    "research_need", "research_reason",
 )
 
 _CANDIDATE_UPDATE_COLUMNS = (
@@ -112,6 +113,7 @@ _CANDIDATE_UPDATE_COLUMNS = (
     "odd_close", "min_odd", "ev_model", "p_model", "requires_confirmed_xi", "case_for",
     "lineup_condition", "cierre_status", "effective_lineup_mode", "quant_decision",
     "allocation_decision", "stake_pct_bank", "source_file", "updated_at_utc", "analyst", "analyst_origin",
+    "research_need", "research_reason",
 )
 
 _RUN_COLUMNS = (
@@ -340,6 +342,8 @@ CREATE TABLE IF NOT EXISTS shortlist_candidates (
     updated_at_utc TEXT,
     analyst TEXT,
     analyst_origin TEXT,
+    research_need TEXT,
+    research_reason TEXT,
     UNIQUE(packet_id, origin, fixture_id, selection_id)
 );
 CREATE TABLE IF NOT EXISTS api_cache_index (
@@ -596,6 +600,12 @@ def init_db(db_path: Path | str) -> None:
             for col_name in ("analyst", "analyst_origin"):
                 if col_name not in have:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} TEXT")
+        # Migración aditiva (2026-12-21): etiqueta de necesidad de research y su motivo por candidato
+        # (columnas opcionales; las filas anteriores quedan en NULL).
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(shortlist_candidates)")}
+        for col_name in ("research_need", "research_reason"):
+            if col_name not in have:
+                conn.execute(f"ALTER TABLE shortlist_candidates ADD COLUMN {col_name} TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_obs_kickoff ON observations(kickoff_utc)")
         # 2026-12-18: contenido de informes, cierres y marcadores (`artifact_store`), para poder
         # comprimir las corridas viejas sin que el back deje de leerlos.
@@ -952,9 +962,19 @@ def set_result(
         return cur.rowcount > 0
 
 
+def _init_for_read(db_path: Path | str) -> None:
+    """`init_db` para funciones de lectura: si la conexión es de solo lectura (exportación pública,
+    2026-12-23) el ledger ya existe y no hay nada que crear."""
+    try:
+        init_db(db_path)
+    except sqlite3.OperationalError as exc:
+        if "readonly" not in str(exc):
+            raise
+
+
 def fetch_rows(db_path: Path | str, where_sql: str = "", params: tuple = ()) -> list[dict[str, Any]]:
     """Lectura de `observations`. `where_sql` lo construye el código propio (nunca texto externo)."""
-    init_db(db_path)
+    _init_for_read(db_path)
     query = "SELECT * FROM observations" + (f" WHERE {where_sql}" if where_sql else "") + " ORDER BY id"
     with closing(_connect(db_path)) as conn:
         return [dict(r) for r in conn.execute(query, params).fetchall()]
@@ -962,7 +982,7 @@ def fetch_rows(db_path: Path | str, where_sql: str = "", params: tuple = ()) -> 
 
 def fetch_shortlist_candidates(db_path: Path | str, where_sql: str = "", params: tuple = ()) -> list[dict[str, Any]]:
     """Lectura de `shortlist_candidates`. `where_sql` lo construye el código propio."""
-    init_db(db_path)
+    _init_for_read(db_path)
     query = "SELECT * FROM shortlist_candidates" + (f" WHERE {where_sql}" if where_sql else "") + " ORDER BY id"
     with closing(_connect(db_path)) as conn:
         return [dict(r) for r in conn.execute(query, params).fetchall()]

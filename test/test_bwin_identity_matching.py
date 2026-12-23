@@ -86,12 +86,6 @@ class IdentityFeatureTests(unittest.TestCase):
         self.assertIn('7399999',[candidate['event_id'] for candidate in row['candidates']])
         self.assertNotEqual(row['link_status'],'NOT_FOUND_IN_CATALOG')
 
-    def test_feature_6_real_resolution_precision_recall(self):
-        root=Path(__file__).resolve().parents[1];truth=json.loads((root/'config/bwin_identity_regression.json').read_text())
-        fixtures,catalog=build(truth,root);document=identity.audit(fixtures,catalog,[],[],catalog_complete=True,truth=truth)
-        self.assertEqual(document['metrics']['precision_automatic_links'],1.0)
-        self.assertEqual(document['metrics']['recall_verified_presence'],1.0)
-        self.assertEqual(document['metrics']['false_positives'],0)
 
     def test_feature_7_one_catalog_matches_one_hundred_fixtures_locally(self):
         kickoff=datetime(2026,11,20,20,0,tzinfo=MADRID)

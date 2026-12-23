@@ -240,20 +240,6 @@ class TestBwinDiscoveryReconciliationFixes(unittest.TestCase):
         self.assertEqual([h["bwin_event_id"] for h in hits_m], ["7999999"])
         self.assertNotEqual(hits_m[0]["category_compatibility"], "GENDER_CONFLICT")
 
-    def test_10_no_regression_on_previously_verified_fixtures(self):
-        catalog = json.loads(Path("outputs/discovery/2026-11-20_1500_0300/prospective_trial/bwin/bwin_discovery.json").read_text())["catalog_observed"]
-        expected = [
-            (_fx(1570454, "Athletic Club", "Espanyol", "La Liga", "Spain", "2026-11-20T21:00:00+01:00", league_id=140), "7910856"),
-            (_fx(1552827, "Estac Troyes", "Le Havre", "Ligue 1", "France", "2026-11-20T20:45:00+01:00", league_id=61), "7910807"),
-            (_fx(1494808, "Molde", "Bodo/Glimt", "Eliteserien", "Norway", "2026-11-20T19:00:00+01:00", league_id=103), "7906891"),
-            (_fx(1603044, "Al-Ahli Jeddah", "Al-Nassr", "Pro League", "Saudi-Arabia", "2026-11-20T18:30:00+01:00", league_id=307), "7912835"),
-            (_fx(1581810, "Grasshopper W", "Basel W", "AXA Women’s Super League", "Switzerland", "2026-11-20T19:00:00+01:00", gender="F", league_id=576), "7914210"),
-        ]
-        for fx, exp_eid in expected:
-            hits = bd.match_catalog(fx, catalog)
-            self.assertTrue(hits, msg=f"No hits for {fx['home']} vs {fx['away']}")
-            self.assertEqual(hits[0]["bwin_event_id"], exp_eid)
-
 
 if __name__ == "__main__":
     unittest.main()

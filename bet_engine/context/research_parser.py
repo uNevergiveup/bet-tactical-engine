@@ -69,6 +69,31 @@ def _canonical_key(raw_key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", _norm_ascii(cleaned)).strip("_")
 
 
+# Cabecera pegada desde el chat de Perplexity/DeepSeek: los saltos de línea se pierden y los datos salen en negrita.
+_MERGED_HEADER_KEYS = (
+    r"(?:fixture_id|event_id(?:_bwin)?|bwin_event_id|analysis_cutoff_utc|generated_at_utc"
+    r"|provider|research_mode|fuente_real|fuente)\s*:"
+)
+_MERGED_HEADER_SPLIT = re.compile(r"\s+(?=" + _MERGED_HEADER_KEYS + r")")
+
+
+def normalize_identity_header(raw: str, *, max_chars: int = 2000) -> str:
+    """Quita la negrita y devuelve cada dato a su línea en las líneas de cabecera que empiezan por una clave
+    conocida (`fixture_id: **1** event_id: **2** …`). El resto del informe no se toca."""
+    out: list[str] = []
+    pos = 0
+    for line in str(raw or "").splitlines(keepends=True):
+        in_header = pos < max_chars
+        pos += len(line)
+        if in_header:
+            content = line.rstrip("\r\n")
+            clean = content.replace("**", "").strip()
+            if re.match(r"(?:fixture_id|event_id|bwin_event_id)\s*:", clean):
+                line = "\n".join(_MERGED_HEADER_SPLIT.split(clean)) + line[len(content):]
+        out.append(line)
+    return "".join(out)
+
+
 def _extract_scalar_pairs(raw: str, *, max_chars: int = 8000) -> list[tuple[str, str]]:
     """Extrae pares clave->valor de cabecera Markdown y declaraciones explícitas de ID en todo el informe."""
     pairs: list[tuple[str, str]] = []
@@ -291,6 +316,7 @@ def parse_research_identity_and_metadata(
     club_matcher: Any = None,
 ) -> dict[str, Any]:
     """Extrae identidad verificable, fechas ISO 8601, autoría/proveniencia y XI paralelos."""
+    raw = normalize_identity_header(raw)
     pairs = _extract_scalar_pairs(raw)
     event_ids: list[str] = []
     fixture_ids: list[str] = []

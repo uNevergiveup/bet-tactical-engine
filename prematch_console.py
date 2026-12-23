@@ -602,7 +602,7 @@ def _batch_state(folder: Path) -> dict[str, Any]:
 
 
 def list_batches(steps, run: Path, now: datetime) -> list[dict[str, Any]]:
-    from prematch_hour_batch import _batch_end, _kickoff, _window_bounds
+    from prematch_hour_batch import _batch_end, _kickoff, _window_bounds, batch_grid
 
     begin, end = _window_bounds(run, steps)
     _, major = steps._load_major_doc(run)
@@ -610,12 +610,14 @@ def list_batches(steps, run: Path, now: datetime) -> list[dict[str, Any]]:
     timed = [(r, _kickoff(steps, r).astimezone(steps.trial.TZ)) for r in rows
              if r.get("kickoff_utc") or r.get("kickoff_madrid")]
     slot = begin.replace(minute=0, second=0, microsecond=0)
+    grid = batch_grid(begin, end)
     batches = []
     while slot < end:
         batch_end = _batch_end(run, steps, slot)
-        inside = [(r, k) for r, k in timed if slot <= k < batch_end]
+        # Como en `prepare`: el último lote incluye un partido a la hora exacta de cierre de la ventana.
+        inside = [(r, k) for r, k in timed if slot <= k < batch_end or k == batch_end == end]
         folder = run / "hour_batches" / slot.strftime("%Y-%m-%d_%H%M")
-        if inside or folder.is_dir():
+        if (inside and (grid is None or slot in grid)) or folder.is_dir():
             verified = [r for r, _ in inside if r["identity_state"] == "VERIFIED"]
             first = min((k for _, k in inside), default=None)
             batches.append({
@@ -629,6 +631,8 @@ def list_batches(steps, run: Path, now: datetime) -> list[dict[str, Any]]:
                 "first_kickoff_madrid": first.isoformat() if first else None,
                 "lead_minutes_first": round((first - now).total_seconds() / 60, 1) if first else None,
                 "past": batch_end <= now,
+                # Rejilla fija: el lote sigue visible mientras le quede un partido por empezar.
+                "open_until": max(k for _, k in inside).isoformat() if grid is not None and inside else None,
                 "folder": str(folder),
                 "fixture_ids": [r["fixture_id"] for r, _ in sorted(inside, key=lambda x: x[1])],
                 **_batch_state(folder),
@@ -653,7 +657,7 @@ def _mark_hidden(batches: list[dict[str, Any]], now: datetime) -> None:
         if b["state"] != "SIN_PREPARAR":
             continue
         start = datetime.fromisoformat(b["from_madrid"])
-        if start + timedelta(hours=1) <= now:
+        if (datetime.fromisoformat(b["open_until"]) if b.get("open_until") else start + timedelta(hours=1)) <= now:
             b["hidden"], b["hidden_reason"] = True, "HORA_PASADA"
         elif any(ps < start < pe for ps, pe in prepared):
             b["hidden"], b["hidden_reason"] = True, "CUBIERTO_POR_LOTE"
@@ -811,6 +815,8 @@ def cmd_results_settle(args: argparse.Namespace, steps) -> int:
     piv = settled.get("pivots") or {}
     _human([f"Liquidadas {settled.get('settled', 0)} selecciones (nulas {settled.get('void', 0)}) y "
             f"{piv.get('settled', 0)} pivotes · sin marcador {settled.get('sin_marcador', 0)}"])
+    for fid in settled.get("equipos_no_coinciden") or []:
+        _human([f"AVISO partido {fid}: el marcador guardado es de otros equipos; no se liquida"])
     counts = {"scores_requested": (fetched or {}).get("requested", 0), "scores_new": (fetched or {}).get("written", 0),
               "settled": settled.get("settled", 0), "void": settled.get("void", 0),
               "resettled": settled.get("resettled", 0), "pivots_settled": piv.get("settled", 0),
@@ -949,6 +955,46 @@ def _research_header(dest: Path) -> str:
     return ""
 
 
+def _research_rejection(body: str, target: dict[str, Any], dest: Path) -> dict[str, str] | None:
+    """Motivo por el que el refresh descartaría este informe (mismas reglas), o None si lo aceptaría."""
+    from bet_engine.analytics.early_tactical_scout import evaluate_external_reports
+
+    fid = int(target["fixture_id"])
+    provider, event_id = dest.stem.split("_")[:2]
+    lot = json.loads((Path(target["packet_dir"]) / "lote.json").read_text(encoding="utf-8"))
+    row = next((f for f in lot.get("fixtures") or [] if f.get("fixture_id") == fid), {})
+    kickoff = row.get("kickoff_utc") or row.get("kickoff_madrid")
+    audit = evaluate_external_reports(
+        [{"source": provider, "raw_text": body, "discovered": True}],
+        fixture_id=fid, event_id=event_id,
+        home=str(row.get("home") or ""), away=str(row.get("away") or ""),
+        kickoff_utc=datetime.fromisoformat(str(kickoff).replace("Z", "+00:00")) if kickoff else None,
+    )
+    if audit["accepted"]:
+        return None
+    reason = (audit["rejected"] or audit["ignored"] or [{}])[0].get("reason") or "SIN_CONTENIDO"
+    hints = {
+        "IDENTITY_MISMATCH": (
+            f"El informe no se ha guardado: no se reconoce como de este partido. Comprueba que has elegido el partido "
+            f"correcto y que arriba están, cada uno en su línea, «fixture_id: {fid}» y «event_id: {event_id}»."),
+        "POST_KICKOFF_CONTAMINATION": "El informe no se ha guardado: declara una hora posterior al inicio del partido.",
+        "REPORT_WITHOUT_FINDINGS": "El informe no se ha guardado: solo trae la cabecera, sin contenido.",
+    }
+    return {"reason": reason, "hint": hints.get(reason, f"El informe no se ha guardado: {reason}.")}
+
+
+def _research_other_match(body: str, target: dict[str, Any]) -> dict[str, Any] | None:
+    """Aviso si el texto habla de otro partido (los IDs no bastan: la cabecera la antepone la propia consola)."""
+    from bet_engine.context import research_match_check
+
+    fid = int(target["fixture_id"])
+    lot = json.loads((Path(target["packet_dir"]) / "lote.json").read_text(encoding="utf-8"))
+    row = next((f for f in lot.get("fixtures") or [] if f.get("fixture_id") == fid), None)
+    if not row or not row.get("home") or not row.get("away"):
+        return None
+    return research_match_check.check_match(body, row, research_match_check.run_fixtures(Path(target["eval_dir"])))
+
+
 def _install_file(source: Path, dest: Path) -> None:
     """Copia `source` a `dest` sobrescribiendo la respuesta anterior, sin dejar copias `.bak` (decisión del usuario, 2026-12-09)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1005,9 +1051,11 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
     if stage == "research":
         from bet_engine.analytics import research_text
 
+        from bet_engine.context.research_parser import normalize_identity_header
+
         header = _research_header(dest)
-        body = source.read_text(encoding="utf-8")
-        if header and not _has_research_header(source):
+        body = normalize_identity_header(source.read_text(encoding="utf-8-sig"))
+        if header and "fixture_id" not in re.findall(r"^([a-z_]+):", _leading_header(body), re.M):
             # El informe pegado no trae la cabecera del encargo: se antepone la del archivo que sustituye.
             body = header + "\n\n" + body.lstrip("\n")
         # Solo texto: fuera las imágenes (Gemini las incrusta en base64 y pueden ser el 90 % del archivo).
@@ -1017,12 +1065,31 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
         chosen = getattr(args, "source", None)
         real_source = research_text.normalize_source(chosen) if chosen else (declared or research_text.SOURCE_UNDECLARED)
         body = research_text.set_source_header(body, real_source)
+        rejection = _research_rejection(body, target, dest)
+        if rejection:
+            # No se guarda: el refresh lo descartaría y el cierre se haría sin el research sin que nadie lo vea.
+            print(f"INFORME_NO_ACEPTADO {rejection['reason']}: {rejection['hint']}")
+            record("llm-import", NEEDS_MANUAL, "INFORME_NO_ACEPTADO", {}, {"file": source},
+                   next_action={"command": "llm-import … --file INFORME_CORREGIDO", "hint": rejection["hint"]},
+                   data={"stage": stage, "validation": rejection["reason"]})
+            return 0
+        other = _research_other_match(body, target)
+        if other and not getattr(args, "confirmar_partido", False):
+            seems = f"parece de {other['parece']}" if other["parece"] else "no parece de este partido"
+            hint = (f"Has elegido {other['esperado']}, pero el informe {seems}. No se ha guardado: "
+                    "comprueba el partido y el texto, o confirma que es correcto.")
+            print(f"INFORME_DE_OTRO_PARTIDO {hint}")
+            record("llm-import", NEEDS_MANUAL, "INFORME_DE_OTRO_PARTIDO", {}, {"file": source},
+                   next_action={"command": "llm-import … --confirmar-partido", "hint": hint},
+                   data={"stage": stage, "validation": "EQUIPOS_NO_COINCIDEN", "aviso_partido": other})
+            return 0
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(body, encoding="utf-8")
         print(f"[llm-import] informe de research guardado en {dest} · fuente: {real_source}"
               + (f" · {removed['imagenes']} imágenes quitadas ({removed['caracteres']} caracteres)" if removed["imagenes"] else ""))
         record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {"fuente_real": real_source, **removed}, paths,
-               data={"stage": stage, "fuente_real": real_source, "imagenes_quitadas": removed["imagenes"]})
+               data={"stage": stage, "fuente_real": real_source, "imagenes_quitadas": removed["imagenes"],
+                     "aviso_partido": other})
         return 0
 
     # cierre: copiar y validar con la comprobación existente (check-cierre-decision).
@@ -1147,6 +1214,8 @@ def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
             p.add_argument("--source", default=None,
                            help="Fuente real del informe de research (gemini, perplexity, deepseek...). "
                                 "Si falta, se lee `fuente:` de la cabecera del informe; si tampoco está, `no_declarada`.")
+            p.add_argument("--confirmar-partido", action="store_true",
+                           help="Guardar el informe de research aunque sus equipos no parezcan los del partido elegido")
             p.add_argument("--analyst", default=None,
                            help="Quién analizó la preselección o el cierre: gemini_carbon, deepseek_api o claude_code "
                                 "(selector de la consola). Si falta, manda lo que declare la respuesta (`analista`); "

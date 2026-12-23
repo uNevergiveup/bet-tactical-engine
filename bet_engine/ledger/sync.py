@@ -679,6 +679,8 @@ def sync_shortlist_to_db(
             "updated_at_utc": stamp,
             "analyst": analyst,
             "analyst_origin": analyst_origin,
+            "research_need": _scalar_str(cand.get("research_need")),
+            "research_reason": (str(cand.get("research_reason") or "").strip() or None),
         }
         status = store.upsert_shortlist_candidate(resolved_db, row)
         counters[status] += 1

@@ -130,3 +130,58 @@ def lines(report: dict[str, Any]) -> list[str]:
     out += ["", f"Sin declarar: {report['sin_declarar']} informes (cierra la laguna eligiendo la fuente al pegar).",
             f"Partidos con 2+ fuentes: {len(report['solapes'])}", report["veredicto"]]
     return out
+
+
+NEED_ORDER = ("OBLIGATORIA", "OPCIONAL", "NO_NECESARIA", "sin_etiqueta")
+
+
+def research_need_by_source(db_path: Path | str) -> dict[str, Any]:
+    """Cruza la etiqueta de necesidad de research (`shortlist_candidates.research_need`, origen LLM) con la
+    fuente real del informe aceptado (`research_reports.source`) y con el resultado del pick de respaldo.
+
+    Sirve para medir con el tiempo si OBLIGATORIA rinde más que OPCIONAL y qué fuente aporta más en cada
+    etiqueta. Un partido con varios candidatos cuenta con la etiqueta más exigente; uno sin informe aceptado
+    cuenta como `sin_informe`. Con menos de `MIN_N` respaldos liquidados por celda no hay veredicto.
+    """
+    store.init_db(db_path)
+    llm_pivots.ensure_table(db_path)
+    prio = {n: i for i, n in enumerate(NEED_ORDER)}
+    need_by_fixture: dict[int, str] = {}
+    reason_by_fixture: dict[int, str | None] = {}
+    for r in _rows(db_path, "SELECT fixture_id, research_need, research_reason FROM shortlist_candidates "
+                            "WHERE origin = 'LLM' ORDER BY id"):
+        need = r["research_need"] or "sin_etiqueta"
+        cur = need_by_fixture.get(r["fixture_id"])
+        if cur is None or prio.get(need, 9) <= prio.get(cur, 9):
+            need_by_fixture[r["fixture_id"]] = need
+            reason_by_fixture[r["fixture_id"]] = r["research_reason"]
+    sources: dict[int, set[str]] = {}
+    for r in _rows(db_path, "SELECT fixture_id, COALESCE(NULLIF(source, ''), 'no_declarada') AS source "
+                            "FROM research_reports WHERE audit_status = 'ACCEPTED'"):
+        sources.setdefault(r["fixture_id"], set()).add(r["source"])
+    backup: dict[int, dict[str, Any]] = {}
+    for row in _rows(db_path, "SELECT * FROM llm_pivots WHERE kind = 'RESPALDO' ORDER BY id"):
+        backup[row["fixture_id"]] = row
+
+    cells: dict[tuple[str, str], list[int]] = {}
+    for fid, need in need_by_fixture.items():
+        for src in sorted(sources.get(fid) or {"sin_informe"}):
+            cells.setdefault((need, src), []).append(fid)
+    out = []
+    for (need, src), fids in sorted(cells.items(), key=lambda kv: (prio.get(kv[0][0], 9), kv[0][1])):
+        settled = [backup[f] for f in fids if f in backup and backup[f].get("result") in (0, 1)
+                   and (backup[f].get("odd_at_pivot") or 0) > 1.0]
+        wins = sum(int(b["result"]) for b in settled)
+        out.append({
+            "etiqueta": need, "fuente_real": src, "partidos": len(fids),
+            "con_motivo": sum(1 for f in fids if reason_by_fixture.get(f)),
+            "respaldo_liquidados": len(settled),
+            "respaldo_acierto": _pct(wins, len(settled)),
+            "respaldo_exigido": (round(sum(1.0 / float(b["odd_at_pivot"]) for b in settled) / len(settled), 4)
+                                 if settled else None),
+        })
+    enough = [c for c in out if c["respaldo_liquidados"] >= MIN_N]
+    verdict = ("HAY_DATOS_PARA_COMPARAR" if len({c["etiqueta"] for c in enough}) >= 2
+               else f"SIN_VEREDICTO (hace falta >= {MIN_N} respaldos liquidados en dos etiquetas)")
+    return {"celdas": out, "sin_etiqueta": sum(1 for n in need_by_fixture.values() if n == "sin_etiqueta"),
+            "veredicto": verdict}

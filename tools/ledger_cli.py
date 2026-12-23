@@ -91,7 +91,7 @@ def settle_paper(db_path: Path | str, *, now_utc: str | None = None) -> dict[str
             observations.setdefault(row["fixture_id"], []).append(row)
     facts = FactsLookup(root, db_path, fids, observations)
     out["pivots"] = llm_pivots.settle_pivots(
-        db_path, lambda fid: paper_settlement._find_final_score(root, fid), now_utc=now_utc, facts_lookup=facts)
+        db_path, lambda fid: paper_settlement._find_final_score(root, fid, db_path), now_utc=now_utc, facts_lookup=facts)
     return out
 
 
@@ -103,7 +103,7 @@ def fetch_scores(db_path: Path | str, *, max_api_calls: int = 10, now_utc: str |
     pending = paper_settlement.pending_fixture_ids(db_path, now_utc=now_utc, outputs_root=_ROOT / "outputs")
     pending = sorted(set(pending) | {
         r["fixture_id"] for r in llm_pivots.pivots(db_path, "settlement_status IS NULL")
-        if paper_settlement._find_final_score(_ROOT / "outputs", r["fixture_id"]) is None})
+        if paper_settlement._find_final_score(_ROOT / "outputs", r["fixture_id"], db_path) is None})
     if not pending:
         return {"requested": 0, "written": 0}
     with api_client(_ROOT, confirm_external=True, max_calls=max_api_calls) as client:
@@ -384,6 +384,22 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--nota", default=None, help="Fuente del resultado (p. ej. acta, Opta, crónica)")
     sv.add_argument("--db", type=Path, default=None)
 
+    bp = sub.add_parser("batch-review-prompt", help="Genera el prompt de revisión del lote (orden de estabilidad por un analista)")
+    bp.add_argument("--packet-id", required=True)
+    bp.add_argument("--db", type=Path, default=None)
+    bp.add_argument("--out", type=Path, default=None, help="Archivo de salida (por defecto, imprime)")
+    bi = sub.add_parser("batch-review-import", help="Valida e importa la respuesta del analista (tabla batch_rankings)")
+    bi.add_argument("--packet-id", required=True)
+    bi.add_argument("--db", type=Path, default=None)
+    bi.add_argument("--file", type=Path, required=True)
+    bi.add_argument("--analista", default=None, help="claude_code_opus|claude_code_sonnet|claude_code_haiku|gemini_carbon|deepseek_api")
+    bi.add_argument("--modelo", default=None)
+    bv = sub.add_parser("batch-review-view", help="Orden del motor frente al de cada analista para un lote (JSON)")
+    bv.add_argument("--packet-id", required=True)
+    bv.add_argument("--db", type=Path, default=None)
+    br = sub.add_parser("batch-review-report", help="¿Acierta más el primero del motor o el del LLM? (≥30 lotes liquidados)")
+    br.add_argument("--format", choices=["table", "json"], default="json")
+    br.add_argument("--db", type=Path, default=None)
     ar = sub.add_parser("analysts-report",
                         help="Quién analiza mejor (Gemini Carbon, DeepSeek API, Claude Code): preselección, cierres, "
                              "picks por tipo y lagunas sin marca")
@@ -544,6 +560,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Liquidado a mano id={row['id']}: {row.get('market_header_literal')} → {row.get('selection_literal')} "
               f"@ {row.get('odd_at_pivot')} = {args.result} ({row['profit_units']:+g} u, CLV {row.get('clv_pct')})")
         return 0
+    if args.command in ("batch-review-prompt", "batch-review-import", "batch-review-view", "batch-review-report"):
+        from bet_engine.ledger import batch_review
+
+        db_path = args.db or store.default_db_path(_ROOT)
+        try:
+            if args.command == "batch-review-prompt":
+                text = batch_review.build_prompt(db_path, args.packet_id)
+                if args.out:
+                    args.out.write_text(text, encoding="utf-8")
+                    print(f"Prompt escrito en {args.out}")
+                else:
+                    print(text)
+            elif args.command == "batch-review-import":
+                print(json.dumps(batch_review.import_response(db_path, args.packet_id, args.file, analyst=args.analista,
+                                                              model=args.modelo), ensure_ascii=False, indent=2))
+            elif args.command == "batch-review-view":
+                print(json.dumps(batch_review.comparison_view(db_path, args.packet_id), ensure_ascii=False, indent=2))
+            else:
+                print(json.dumps(batch_review.report(db_path), ensure_ascii=False, indent=2))
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
+            return 1
+        return 0
     if args.command in ("analysts-report", "set-analyst", "analyst-backfill"):
         from bet_engine.ledger import analyst_report
 
@@ -619,7 +658,10 @@ def main(argv: list[str] | None = None) -> int:
             lane = bk["lane"]
             print(f"Carril jugable: {lane['status']} · saldo {lane['balance_units']} u · máximo {lane['peak_units']} u · "
                   f"peor caída {lane['max_drawdown_units']} u")
-            print(f"Estado: {bk['gate']}\n")
+            print(f"Estado: {bk['gate']}")
+            ex = bk["extra_big_batches"]
+            print(f"Extra de lotes grandes (en papel, aparte): liquidados {ex['settled']} · acierto {ex['hit_rate']} · "
+                  f"exige la cuota {ex['implied_by_odds']} · beneficio {ex['profit_units_flat']} · {ex['gate']}\n")
             for line in _review_checkpoint_lines(db, bk):
                 print(line)
         return 0
@@ -672,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "placed-bets":
         rows = placed_bets.placed_bets(db, fixture_id=args.fixture_id)
         if args.format == "json":
-            print(json.dumps({"bets": rows, "clv": placed_bets.clv_summary(db)}, ensure_ascii=False, indent=2))
+            print(json.dumps({"bets": placed_bets.with_close_state(db, rows), "clv": placed_bets.clv_summary(db)}, ensure_ascii=False, indent=2))
             return 0
         if not rows:
             print("No hay apuestas colocadas registradas.")

@@ -28,7 +28,7 @@ from prematch_execution_control import require_external_confirmation
 
 SCHEMA_VERSION = "1.0-prematch-steps"
 DEFAULT_POLICY = "top-tier-and-senior-cups"
-ANALYSIS_MIN_LEAD_MINUTES = 30
+ANALYSIS_MIN_LEAD_MINUTES = 5  # 2026-12-20: antes 30; el cierre con Claude Code ya es rápido
 EARLY_SCOUT_MIN_LEAD_MINUTES = 10
 PHASE1_INITIAL_LEAD_MINUTES = 45
 PHASE1_SECOND_LEAD_MINUTES = 120
@@ -98,6 +98,7 @@ def _resolve_eval_dir(args: argparse.Namespace, now_utc: datetime) -> tuple[Path
     cfg, _, _ = trial.load_window_config(root)
     _, start_t, end_t = trial.resolve_window(cfg, getattr(args, "window", None), getattr(args, "start", None), getattr(args, "end", None))
     day = df.parse_day(args.date) if getattr(args, "date", None) else trial.automatic_day(now_utc, start_t, end_t)
+    _, start_t, end_t = trial.resolve_window(cfg, getattr(args, "window", None), getattr(args, "start", None), getattr(args, "end", None), day=day)
     begin, end = df.build_window(day, start_t, end_t)
     eval_dir = (
         args.eval_dir.expanduser().resolve()
@@ -2939,8 +2940,16 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
     if reasons:
         print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason={','.join(reasons)}")
         return 1, ""
-    anchor = numbers["ancla"]
     pick = resolved[0]
+    if backup_pick.prop_row(numbers) or str(pick.get("market_family") or "").startswith("PLAYER"):
+        # 2026-12-20: un prop de respaldo exige titular (o titular probable sin XI; si no sale, la casa anula).
+        entry = next((e for e in _read_json(catalog_path).get("entries") or []
+                      if e.get("selection_id") == backup["selection_id"]), {})
+        role = _prop_starter_status(row, entry.get("target_entity") or pick.get("selection_literal"))
+        if role not in {"TITULAR", "SIN_XI_CONFIRMADO"}:
+            print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=RESPALDO_PROP_JUGADOR_NO_TITULAR({role})")
+            return 1, ""
+    anchor = numbers["ancla"]
     p_llm = adjusted_probability(anchor["p"], backup.get("context_factors") or [])
     pick.update({"p_model": None if numbers.get("aviso_motor") else numbers.get("p_motor"),
                  "p_llm": p_llm, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
@@ -3056,9 +3065,13 @@ def build_parser() -> argparse.ArgumentParser:
         batch.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
         batch.add_argument("--eval-dir", required=True, type=Path, help="Corrida existente")
         batch.add_argument("--hour", required=True, type=df.parse_hour,
-                           help="Inicio Madrid: dos horas; desde 23:00 cubre el resto de la ventana hasta su cierre")
+                           help="Inicio Madrid: dos horas; el último lote (22:00 desde la jornada del 2026-12-24, antes 23:00) llega hasta el cierre de la ventana")
         batch.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
         batch.add_argument("--confirm-external", action="store_true", help="Autorizar capturas Bwin y, en el cierre, consulta de XI")
+        if command == "hour-batch-prepare":
+            batch.add_argument("--into-packet", metavar="PACKET_ID", default=None,
+                               help="Reintentar partidos (exige --fixture-id) dentro de un lote ya creado: reutiliza "
+                                    "su carpeta y packet_id y reemplaza solo esas entradas de lote.json")
         if command in ("hour-batch-prepare", "hour-batch-refresh"):
             batch.add_argument("--prueba-sin-margen", action="store_true",
                                help="PRUEBA con un partido suelto (exige --fixture-id): baja los márgenes a 8 min y no escribe en el ledger. No apostar")

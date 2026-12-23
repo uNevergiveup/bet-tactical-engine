@@ -22,7 +22,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from bet_engine.ledger import epoch, store
 
@@ -265,8 +265,112 @@ def apply_close_odds(db_path: Path | str, fixture_id: int) -> list[dict[str, Any
         conn.commit()
     return out
 
+STATUS_WITHDRAWN = "WITHDRAWN"
+WITHDRAWN_SOURCE = "CLOSE_CAPTURE"
+# Una captura con menos de esta fracción de las selecciones de la mejor captura previa del partido se
+# considera incompleta (scraper cortado): no se puede decir que la casa retiró nada.
+WITHDRAWN_MIN_CATALOG_RATIO = 0.8
+WITHDRAWN_MIN_SELECTIONS = 50
+
+
+def _offered_ids(catalog: dict[str, Any]) -> set[str]:
+    """Selecciones con cuota viva en un catálogo de captura."""
+    out = set()
+    for entry in (catalog or {}).get("entries") or []:
+        sid = entry.get("selection_id")
+        try:
+            live = sid and entry.get("odd") is not None and float(entry["odd"]) > 1.0
+        except (TypeError, ValueError):
+            live = False
+        if live:
+            out.add(str(sid))
+    return out
+
+
+def reconcile_close_catalog(db_path: Path | str, fixture_id: int, catalog: dict[str, Any],
+                            captured_at_utc: str | None = None) -> dict[str, Any]:
+    """Compara los picks sin liquidar de un partido con la captura de cierre (2026-12-21; Al Riyadh–Al Hilal:
+    el respaldo «Al Hilal -1 @ 1,36» existía a las 13:31 y a las 14:27 la casa ya había quitado todo el
+    mercado «Hándicap 1X2 (1)»).
+
+    Un pick que ya no figura con cuota viva pasa a `WITHDRAWN` («retirado por la casa»): no cuenta como
+    ganada, perdida ni nula, no entra en acierto ni ROI y conserva su razonamiento (`settle_pivots` puntúa
+    después el resultado sin dinero). Si en otra captura posterior vuelve a estar, se restaura. No actúa sobre
+    una captura incompleta (`captura_incompleta`) ni sobre los AJUSTE_LLM (no son apuestas).
+    Devuelve `{retirados, restaurados, captura_incompleta}`; cada fila lleva `sustituto_posible` = misma
+    fecha, otro refresh posterior (lo resuelve la vista)."""
+    out: dict[str, Any] = {"retirados": [], "restaurados": [], "captura_incompleta": False}
+    if not _table_exists(db_path):
+        return out
+    offered = _offered_ids(catalog)
+    total = len(offered)
+    stamp = captured_at_utc or (catalog or {}).get("captured_at_utc") or _now()
+    with closing(store._connect(db_path)) as conn:
+        best = conn.execute("SELECT MAX(total_selections) FROM bwin_snapshots WHERE fixture_id = ?",
+                            (int(fixture_id),)).fetchone()
+        best_n = int(best[0]) if best and best[0] else 0
+        if total < WITHDRAWN_MIN_SELECTIONS or (best_n and total < WITHDRAWN_MIN_CATALOG_RATIO * best_n):
+            out["captura_incompleta"] = True
+            return out
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM llm_pivots WHERE fixture_id = ? AND kind != ? "
+            "AND (settlement_status IS NULL OR (settlement_status = ? AND result IS NULL))",
+            (int(fixture_id), KIND_ADJUSTMENT, STATUS_WITHDRAWN))]
+        for row in rows:
+            present = str(row.get("selection_id")) in offered
+            if row.get("settlement_status") == STATUS_WITHDRAWN and present:
+                conn.execute("UPDATE llm_pivots SET settlement_status = NULL, settlement_source = NULL, "
+                             "settlement_note = NULL, settled_utc = NULL WHERE id = ?", (row["id"],))
+                out["restaurados"].append(row)
+            elif row.get("settlement_status") is None and not present:
+                note = (f"RETIRADA_POR_LA_CASA: sin cuota en la captura de cierre de {stamp} "
+                        f"(última cuota {row.get('odd_at_pivot')} a las {row.get('captured_at_utc')})")
+                conn.execute("UPDATE llm_pivots SET settlement_status = ?, settlement_source = ?, "
+                             "settlement_note = ?, settled_utc = ? WHERE id = ?",
+                             (STATUS_WITHDRAWN, WITHDRAWN_SOURCE, note, stamp, row["id"]))
+                out["retirados"].append({**row, "settlement_status": STATUS_WITHDRAWN, "settlement_note": note})
+        conn.commit()
+    return out
+
+
+def _score_withdrawn(db_path, score_lookup, now, min_hours_after_kickoff, facts_lookup, counters) -> None:
+    """Puntúa el razonamiento de los picks retirados por la casa (sin dinero): guarda `result` 1/0 y el
+    marcador, pero el estado sigue `WITHDRAWN` y `profit_units` queda vacío, así que no entra en ROI ni en
+    acierto de apuestas. Sirve para saber si el análisis habría acertado."""
+    from datetime import timedelta
+
+    from bet_engine.markets.goal_grid_settlement import PUSH
+    from bet_engine.markets.stats_settlement import settle_any
+
+    rows = pivots(db_path, "settlement_status = ? AND result IS NULL AND final_hg IS NULL", (STATUS_WITHDRAWN,))
+    if not rows:
+        return
+    with closing(store._connect(db_path)) as conn:
+        for row in rows:
+            try:
+                kickoff = datetime.fromisoformat(str(row.get("kickoff_utc")).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if now < kickoff + timedelta(hours=min_hours_after_kickoff):
+                continue
+            score = score_lookup(row["fixture_id"])
+            if score is None:
+                continue
+            outcome = settle_any(row.get("market_family"), row.get("canonical_key"), hg=score["hg"], ag=score["ag"],
+                                 facts=facts_lookup(row["fixture_id"], score) if facts_lookup else None,
+                                 header=row.get("market_header_literal"), literal=row.get("selection_literal"))
+            if outcome is True or outcome is False:
+                conn.execute("UPDATE llm_pivots SET result = ?, final_hg = ?, final_ag = ? WHERE id = ?",
+                             (1 if outcome is True else 0, score["hg"], score["ag"], row["id"]))
+                counters["withdrawn_scored"] += 1
+            elif outcome != PUSH:
+                conn.execute("UPDATE llm_pivots SET final_hg = ?, final_ag = ? WHERE id = ?",
+                             (score["hg"], score["ag"], row["id"]))
+        conn.commit()
+
+
 def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = None,
-                  min_hours_after_kickoff: int = 3, facts_lookup=None) -> dict[str, int]:
+                  min_hours_after_kickoff: float = 2.25, facts_lookup=None) -> dict[str, int]:
     """Liquida pivotes pendientes con `score_lookup(fixture_id) -> {"hg", "ag"} | None` (marcadores
     locales, sin red) y les añade el CLV. Misma liquidación que `settle-paper`: goles FT y, con
     `facts_lookup(fixture_id, score) -> MatchFacts | None` (P7), córners y tarjetas FT y mitades.
@@ -276,10 +380,11 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
     from bet_engine.markets.goal_grid_settlement import PUSH
     from bet_engine.markets.stats_settlement import SUPPORTED_FAMILIES, settle_any
 
-    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0}
+    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0, "withdrawn_scored": 0}
     if not _table_exists(db_path):
         return counters
     now = datetime.fromisoformat((now_utc or _now()).replace("Z", "+00:00"))
+    _score_withdrawn(db_path, score_lookup, now, min_hours_after_kickoff, facts_lookup, counters)
     pending = pivots(db_path, "settlement_status IS NULL")
     retry = [r for r in pivots(db_path, "settlement_status = 'NOT_SUPPORTED'")
              if str(r.get("market_family") or "").upper() in SUPPORTED_FAMILIES] if facts_lookup else []
@@ -326,7 +431,7 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
 MANUAL_RESULTS = {"ganada": (1, "SETTLED"), "perdida": (0, "SETTLED"), "nula": (None, "VOID")}
 
 
-def pending_manual(db_path: Path | str, *, now_utc: str | None = None, min_hours_after_kickoff: int = 3
+def pending_manual(db_path: Path | str, *, now_utc: str | None = None, min_hours_after_kickoff: float = 2.25
                    ) -> list[dict[str, Any]]:
     """Picks y pivotes ya jugados que `settle-paper` no sabe liquidar (NOT_SUPPORTED o sin liquidar),
     para cerrarlos a mano con `settle_manual`. Solo lectura."""
@@ -356,12 +461,15 @@ def settle_manual(db_path: Path | str, pivot_id: int, result: str, *, note: str 
     if not rows:
         raise ValueError(f"no hay pick o pivote con id {pivot_id}")
     row = rows[0]
-    if row.get("settlement_status") not in (None, "NOT_SUPPORTED"):
+    if row.get("settlement_status") not in (None, "NOT_SUPPORTED", STATUS_WITHDRAWN):
         raise ValueError(f"el id {pivot_id} ya está liquidado ({row['settlement_status']}, "
                          f"{row.get('settlement_source') or 'AUTO'})")
     value, status = MANUAL_RESULTS[result]
     profit = round(float(row["odd_at_pivot"]) - 1.0, 4) if value == 1 else (-1.0 if value == 0 else 0.0)
     ensure_table(db_path)
+    if row.get("settlement_status") == STATUS_WITHDRAWN and row.get("settlement_note"):
+        # Jugado antes de que la casa lo retirara: se liquida con su resultado y se conserva el aviso.
+        note = f"{note or 'liquidado a mano'} | antes: {row['settlement_note']}"
     with closing(store._connect(db_path)) as conn:
         odd_close, odd_close_utc = _close_odd(conn, row)
         clv = round(float(row["odd_at_pivot"]) / odd_close - 1.0, 4) if odd_close else None
@@ -444,6 +552,7 @@ def pivots_report(db_path: Path | str, kind: str | None = None, casa: str | None
         fam["profit"] = round(fam["profit"] + float(r["profit_units"] or 0.0), 4)
     return {
         "registered": len(rows), "settled": n, "void": sum(1 for r in rows if r.get("settlement_status") == "VOID"),
+        "withdrawn": sum(1 for r in rows if r.get("settlement_status") == STATUS_WITHDRAWN),
         "pending": sum(1 for r in rows if r.get("settlement_status") is None),
         "hit_rate": round(wins / n, 4) if n else None,
         "avg_odd": round(sum(float(r["odd_at_pivot"]) for r in settled) / n, 3) if n else None,
@@ -494,6 +603,34 @@ def adjustment_report(db_path: Path | str, casa: str | None = None) -> dict[str,
 
 
 KIND_BACKUP = "RESPALDO"
+# Respaldos de los candidatos `extra` de lotes grandes (decisión del usuario, 2026-12-23): se miden aparte y no
+# se juegan hasta tener esta muestra. Al llegar, decide el usuario; nada cambia solo.
+MIN_EXTRA_BACKUPS = 30
+
+
+def paper_backup_fixtures(shortlist_rows: Iterable[dict[str, Any]]) -> set[int]:
+    """Partidos cuyo último candidato del LLM es `role = extra`: su respaldo va en papel."""
+    latest: dict[int, tuple[tuple[str, int], str]] = {}
+    for r in shortlist_rows:
+        if r.get("origin") == "PYTHON" or r.get("role") == "paper":
+            continue
+        stamp = (str(r.get("created_at_utc") or ""), int(r.get("id") or 0))
+        if r["fixture_id"] not in latest or stamp >= latest[r["fixture_id"]][0]:
+            latest[r["fixture_id"]] = (stamp, str(r.get("role") or ""))
+    return {fid for fid, (_, role) in latest.items() if role == "extra"}
+
+
+def _extra_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    settled = [r for r in rows if r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)]
+    n = len(settled)
+    return {
+        "registered": len(rows), "settled": n,
+        "hit_rate": round(sum(int(r["result"]) for r in settled) / n, 4) if n else None,
+        "implied_by_odds": round(sum(1.0 / float(r["odd_at_pivot"]) for r in settled) / n, 4) if n else None,
+        "profit_units_flat": round(sum(float(r["profit_units"] or 0.0) for r in settled), 4),
+        "gate": (f"ACUMULANDO ({n}/{MIN_EXTRA_BACKUPS} liquidados)" if n < MIN_EXTRA_BACKUPS
+                 else "MUESTRA_COMPLETA (decide tú si se juegan)"),
+    }
 
 
 def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any]:
@@ -511,7 +648,14 @@ def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any
         prev = latest.get(r["fixture_id"])
         if prev is None or (r.get("registered_at_utc") or "", r["id"]) > (prev.get("registered_at_utc") or "", prev["id"]):
             latest[r["fixture_id"]] = r
-    rows = list(latest.values())
+    paper = paper_backup_fixtures(store.fetch_shortlist_candidates(db_path))
+    extra_rows = [r for r in latest.values() if r["fixture_id"] in paper]
+    rows = [r for r in latest.values() if r["fixture_id"] not in paper]
+    # Respaldos que la casa retiró antes del inicio (cualquiera, aunque luego hubiera sustituto): se cuentan
+    # aparte y su acierto «de razonamiento» (sin dinero) tampoco entra en el acierto de apuestas.
+    withdrawn_all = [r for r in _rows_for_house(epoch.current_rows(pivots(db_path)), casa)
+                     if (r.get("kind") or "PIVOT") == KIND_BACKUP and r.get("settlement_status") == STATUS_WITHDRAWN]
+    scored_w = [r for r in withdrawn_all if r.get("result") in (0, 1)]
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)]
     n = len(settled)
     wins = sum(int(r["result"]) for r in settled)
@@ -549,12 +693,15 @@ def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any
     return {
         "registered": len(rows), "settled": n,
         "void": sum(1 for r in rows if r.get("settlement_status") == "VOID"),
+        "withdrawn": len(withdrawn_all), "withdrawn_scored": len(scored_w),
+        "withdrawn_hit_rate": (round(sum(int(r["result"]) for r in scored_w) / len(scored_w), 4) if scored_w else None),
         "pending": sum(1 for r in rows if r.get("settlement_status") is None),
         "hit_rate": hit, "implied_by_odds": implied, "mean_anchor": anchor,
         "avg_odd": mean([float(r["odd_at_pivot"]) for r in settled]),
         "profit_units_flat": profit, "roi_flat": roi, "clv_n": len(with_clv), "clv_mean": clv,
         "brier_anchor": brier("p_anchor"), "brier_adjusted": brier("p_llm"),
         "by_family": by_family, "by_house": by_house(settled), "gate": gate,
+        "extra_big_batches": _extra_summary(extra_rows),
         "lane": backup_lane_status(settled),
     }
 

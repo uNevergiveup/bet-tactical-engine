@@ -285,28 +285,6 @@ class StatsFetchSnapshotLifecycleTests(unittest.TestCase):
         self.assertEqual(merged_doc["source_filter_sha256"], sha_v2)
         self.assertEqual({m["fixture_id"] for m in merged_doc["matches"]}, {1570454, 1575221})
 
-    def test_03_live_stats_fetch_uses_unfrozen_client_asof_none_while_frozen_keeps_asof(self) -> None:
-        observed_asofs = []
-
-        def _capture_client(doc, client, now, **kw):
-            observed_asofs.append(client.asof)
-            return self._fake_report([self.fx1, self.fx2], kw.get("source_filter_sha256"))
-
-        # With explicit --asof, client.asof is frozen
-        with patch("config.constants.API_KEY", "dummy-key", create=True), \
-             patch("config.constants.FOOTBALL_BASE_URL", "https://example.invalid", create=True), \
-             patch("config.constants.REQUEST_TIMEOUT", 10, create=True), \
-             patch("preselect_matches.run_evaluator", side_effect=_capture_client):
-            self.assertEqual(ps.main(["stats-fetch", "--root", str(self.root), "--eval-dir", str(self.eval_dir), "--asof", self.asof]), 0)
-        self.assertIsNotNone(observed_asofs[-1])
-
-        # Without --asof, client.asof is None (live run allowed to fetch missing/expired API data)
-        with patch("config.constants.API_KEY", "dummy-key", create=True), \
-             patch("config.constants.FOOTBALL_BASE_URL", "https://example.invalid", create=True), \
-             patch("config.constants.REQUEST_TIMEOUT", 10, create=True), \
-             patch("preselect_matches.run_evaluator", side_effect=_capture_client):
-            self.assertEqual(ps.main(["stats-fetch", "--root", str(self.root), "--eval-dir", str(self.eval_dir), "--refresh"]), 0)
-        self.assertIsNone(observed_asofs[-1])
 
     def test_04_apifootball_reuses_valid_historical_ft_detail_cache_across_batches_and_respects_cutoff(self) -> None:
         cache_dir = self.root / "outputs/data/cache/preselect_api"

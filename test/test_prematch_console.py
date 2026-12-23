@@ -354,7 +354,7 @@ class BatchAndLlmTests(ConsoleTestBase):
         self.assertEqual((code, doc["data"]["stage"]), (0, "research"))
         self.assertEqual(len(doc["data"]["attachments"]), 1)
         report = self.root / "gemini.md"
-        report.write_text("informe", encoding="utf-8")
+        report.write_text("fixture_id: 1003\nevent_id: 701003\n\ninforme", encoding="utf-8")
         code, doc, _ = run_json(self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003",
                                             "--file", str(report)))
         self.assertEqual((code, doc["reason"]), (0, "RESEARCH_IMPORTED"))
@@ -417,15 +417,74 @@ class BatchAndLlmTests(ConsoleTestBase):
         # La cabecera del encargo se conserva y se le añade la fuente real (aquí, no declarada).
         self.assertTrue(text.startswith(header + "\nfuente_real: no_declarada\n\n# Informe pegado"))
         # Un segundo pegado (la cabecera ya está) no la duplica.
-        report.write_text("# Otro informe", encoding="utf-8")
+        report.write_text("# Otro informe\ncon hallazgos", encoding="utf-8")
         run_json(args)
         text = dest.read_text(encoding="utf-8")
         self.assertEqual(text.count("fixture_id: 1003"), 1)
         self.assertIn("# Otro informe", text)
         # Si el informe ya trae su cabecera, se respeta tal cual.
-        report.write_text(header + "\n\n# Con cabecera", encoding="utf-8")
+        report.write_text(header + "\n\n# Con cabecera\ntexto", encoding="utf-8")
         run_json(args)
         self.assertEqual(dest.read_text(encoding="utf-8").count("fixture_id: 1003"), 1)
+
+    def test_llm_research_import_warns_when_text_is_about_another_match(self) -> None:
+        requests = self.packet / "events/1003/research/requests"
+        requests.mkdir(parents=True)
+        (requests / "encargo_gemini_701003_focused.md").write_text("# Investigación\n", encoding="utf-8")
+        dest = self.packet / "events/1003/research/responses/gemini_701003_focused.md"
+        dest.parent.mkdir(parents=True)
+        pending = "fixture_id: 1003\nevent_id: 701003\n\n<!-- PREMATCH: INFORME PENDIENTE -->\n"
+        dest.write_text(pending, encoding="utf-8")
+        lot_path = self.packet / "lote.json"
+        lot = json.loads(lot_path.read_text(encoding="utf-8"))
+        lot["fixtures"] = [f for f in lot["fixtures"] if f["fixture_id"] != 1003]
+        lot["fixtures"].append({"fixture_id": 1003, "home": "Olympiakos Piraeus", "away": "AEK Athens FC"})
+        lot_path.write_text(json.dumps(lot), encoding="utf-8")
+        (self.run / "fixtures_major.json").write_text(json.dumps({"fixtures": [
+            {"fixture_id": 1003, "home": "Olympiakos Piraeus", "away": "AEK Athens FC"},
+            {"fixture_id": 1009, "home": "PAOK", "away": "Larisa"}]}), encoding="utf-8")
+        report = self.root / "informe.md"
+        args = self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003", "--file", str(report))
+        # Sin IDs, como lo devuelve Gemini: la consola antepone los del partido elegido, pero el texto es de otro.
+        report.write_text("# PAOK – Larisa\n" + "PAOK presiona alto y Larissa espera atrás; el Olympiacos ya ganó. " * 20,
+                          encoding="utf-8")
+        _, doc, _ = run_json(args)
+        self.assertEqual(doc["reason"], "INFORME_DE_OTRO_PARTIDO")
+        aviso = doc["data"]["aviso_partido"]
+        self.assertEqual((aviso["esperado"], aviso["parece"]), ("Olympiakos Piraeus – AEK Athens FC", "PAOK – Larisa"))
+        self.assertEqual(dest.read_text(encoding="utf-8"), pending)  # no se guarda
+        # Confirmado por el usuario: se guarda y queda constancia del aviso.
+        _, doc, _ = run_json(args + ["--confirmar-partido"])
+        self.assertEqual(doc["reason"], "RESEARCH_IMPORTED")
+        self.assertEqual(doc["data"]["aviso_partido"]["parece"], "PAOK – Larisa")
+        # El informe bueno, con otra grafía y citando a rivales, entra sin aviso.
+        report.write_text("# Olympiacos – AEK\n" + "El Olympiacos recibe al AEK de Atenas; el PAOK empató con Larisa. " * 20,
+                          encoding="utf-8")
+        _, doc, _ = run_json(args)
+        self.assertEqual(doc["reason"], "RESEARCH_IMPORTED")
+        self.assertIsNone(doc["data"]["aviso_partido"])
+
+    def test_llm_research_import_validates_identity(self) -> None:
+        requests = self.packet / "events/1003/research/requests"
+        requests.mkdir(parents=True)
+        (requests / "encargo_gemini_701003_focused.md").write_text("# Investigación\n", encoding="utf-8")
+        dest = self.packet / "events/1003/research/responses/gemini_701003_focused.md"
+        report = self.root / "informe.md"
+        args = self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003", "--file", str(report))
+        # Informe de otro partido: se avisa al pegar y no se guarda.
+        report.write_text("fixture_id: 9999\nevent_id: 709999\n\nTexto del informe.", encoding="utf-8")
+        _, doc, _ = run_json(args)
+        self.assertEqual(doc["reason"], "INFORME_NO_ACEPTADO")
+        self.assertIn("event_id: 701003", doc["next_action"]["hint"])
+        self.assertFalse(dest.exists())
+        # Cabecera en una sola línea y en negrita (Perplexity/DeepSeek): se acepta y se ordena.
+        report.write_text("fixture_id: **1003** event_id: **701003** fuente: Perplexity\n\nTexto **útil**.",
+                          encoding="utf-8")
+        _, doc, _ = run_json(args)
+        self.assertEqual(doc["reason"], "RESEARCH_IMPORTED")
+        text = dest.read_text(encoding="utf-8")
+        self.assertIn("fixture_id: 1003\nevent_id: 701003\n", text)
+        self.assertIn("Texto **útil**.", text)
 
 
 if __name__ == "__main__":

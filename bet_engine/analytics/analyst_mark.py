@@ -28,6 +28,10 @@ ANALYSTS = {
     "gemini_carbon": "Gemini Carbon",
     "deepseek_api": "DeepSeek API",
     "claude_code": "Claude Code",
+    # 2026-12-19: Claude Code con el modelo declarado (para medir si Opus ordena mejor que Sonnet o Haiku).
+    "claude_code_opus": "Claude Code · Opus",
+    "claude_code_sonnet": "Claude Code · Sonnet",
+    "claude_code_haiku": "Claude Code · Haiku",
 }
 # Analista de las filas que no escribe un LLM (shortlist automático del motor, origin = PYTHON).
 ENGINE = "motor"
@@ -45,6 +49,9 @@ _ALIASES: tuple[tuple[str, str], ...] = (
     ("gemini", "gemini_carbon"), ("google", "gemini_carbon"),
     ("deepseek_api", "deepseek_api"), ("deepseek api", "deepseek_api"), ("deepseek", "deepseek_api"),
     ("deep seek", "deepseek_api"), ("deepseak", "deepseek_api"),
+    ("claude_code_opus", "claude_code_opus"), ("claude code opus", "claude_code_opus"),
+    ("claude_code_sonnet", "claude_code_sonnet"), ("claude code sonnet", "claude_code_sonnet"),
+    ("claude_code_haiku", "claude_code_haiku"), ("claude code haiku", "claude_code_haiku"),
     ("claude_code", "claude_code"), ("claude code", "claude_code"), ("claude", "claude_code"),
     ("anthropic", "claude_code"),
 )

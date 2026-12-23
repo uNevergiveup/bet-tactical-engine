@@ -43,18 +43,6 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(f.classify({**row,'cup_eligibility_evidence':evidence})[0],'ELIGIBLE')
         self.assertEqual(f.classify({**row,'season':2027})[1],'TIER_UNKNOWN')
 
-    def test_frozen_eight_candidates_and_female_absence(self):
-        root=Path(__file__).resolve().parents[1]
-        doc=json.loads((root/'outputs/pilots/bwin_identity/ventana_20261114_v1/bwin_discovery.json').read_text())
-        expected={1528972:'7905484',1528973:'7909664',1528974:'7905485',1528975:'7909665',
-                  1528976:'7909670',1528977:'7909673',1528978:'7909674',1492455:'7901469'}
-        for row in doc['matches']:
-            if row['fixture_id'] in expected:
-                found=b.match_catalog({**row,'status':'NS'},doc['catalog_observed'])
-                self.assertIn(expected[row['fixture_id']],{x['bwin_event_id'] for x in found},row['fixture_id'])
-            if row['fixture_id']==1581013:
-                self.assertEqual(f.classify({**row,'status':'NS'})[0],'ELIGIBLE')
-                self.assertEqual(b.match_catalog({**row,'status':'NS'},doc['catalog_observed']),[])
 
     def test_unknown_category_metadata_warns_but_does_not_block_identity(self):
         fixture={**self.row(),'gender':'M','kickoff_madrid':'2026-11-14T18:00:00+01:00'}

@@ -77,17 +77,28 @@ def load_window_config(root: Path, user_path: Path | None = None):
                 parse_clock(v.get(field, ''))
             except (argparse.ArgumentTypeError, TypeError):
                 raise TrialError(f'Horario inválido en {path}, perfil {name}: {field}') from None
+        try:
+            for old in v.get('anteriores') or []:
+                date.fromisoformat(old['antes_de']); parse_clock(old['start']); parse_clock(old['end'])
+        except (argparse.ArgumentTypeError, TypeError, KeyError, ValueError, AttributeError):
+            raise TrialError(f'Horario anterior inválido en {path}, perfil {name}') from None
     if doc.get('default_profile') not in profiles:
         raise TrialError(f'default_profile no existe en profiles de {path}')
     return doc, True, path
 
 
-def resolve_window(config, selected=None, start_override=None, end_override=None):
+def resolve_window(config, selected=None, start_override=None, end_override=None, day=None):
+    """Horario del perfil. Con `day` (jornada de Madrid) respeta los horarios `anteriores` del perfil:
+    la jornada del 2026-12-23 sigue siendo 15:00–03:00 aunque desde el 24 sea 12:00–04:00."""
     profiles = config['profiles']
     name = selected if selected is not None else config['default_profile']
     if name not in profiles:
         raise TrialError(f'Perfil {name!r} desconocido. Disponibles: {", ".join(profiles)}')
     p = profiles[name]
+    if day is not None:
+        previous = [x for x in p.get('anteriores') or [] if day < date.fromisoformat(x['antes_de'])]
+        if previous:
+            p = min(previous, key=lambda x: x['antes_de'])
     start = start_override if start_override is not None else parse_clock(p['start'])
     end = end_override if end_override is not None else parse_clock(p['end'])
     return name, start, end

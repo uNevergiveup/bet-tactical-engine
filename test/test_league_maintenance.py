@@ -153,6 +153,51 @@ class LeagueMaintenanceTest(unittest.TestCase):
         data = json.loads(self.reg.read_text(encoding="utf-8"))["competitions"]
         self.assertEqual([e["type"] for e in data], ["DISCARDED", "DISCARDED"])
 
+    def _recon_named(self, run: str, rows: list[dict]) -> None:
+        d = self.root / "outputs/discovery" / run
+        (d / "prospective_trial/bwin").mkdir(parents=True)
+        (d / "prospective_trial/bwin/bwin_scan_reconciliation.json").write_text(json.dumps({"all": rows}), encoding="utf-8")
+
+    def test_catalog_only_league_is_listed_and_can_be_discarded_and_reactivated(self):
+        # Mauritania · Premier League (762) solo la admite el catálogo fijo del filtro, no el registro.
+        row = {"league_id": 762, "country": "Mauritania", "league": "Premier League", "gender": "M",
+               "bwin_state": "PENDING_MANUAL", "kickoff_madrid": "2026-12-10T20:00:00+01:00"}
+        self._recon_named("r1", [row, row])
+        self._recon_named("r2", [row])
+        rows = {r["league_id"]: r for r in lm.build_overview(self.root)["competiciones"]}
+        self.assertEqual(rows[762]["pais"], "Mauritania")
+        self.assertEqual(rows[762]["sugerencia"], "SUGERIR_DESCARTE")
+        before = self.reg.read_text(encoding="utf-8")
+        lm.apply_action(self.reg, [762], "descartar", evidence="sin cuotas")
+        entry = json.loads(self.reg.read_text(encoding="utf-8"))["competitions"][-1]
+        self.assertEqual((entry["type"], entry["league_id"], entry["names"], entry["season"]),
+                         ("DISCARDED", 762, ["Premier League"], None))
+        rows = {r["league_id"]: r for r in lm.build_overview(self.root)["competiciones"]}
+        self.assertEqual((rows[762]["estado"], rows[762]["restaurable"]), ("DESCARTADA", True))
+        lm.apply_action(self.reg, [762], "reactivar")
+        self.assertEqual(self.reg.read_text(encoding="utf-8"), before)
+
+    def test_unknown_league_still_rejected(self):
+        with self.assertRaises(ValueError):
+            lm.apply_action(self.reg, [987654], "descartar", evidence="x")
+
+    def test_catalog_only_league_can_be_kept(self):
+        # Hungría · NB I (id 271) la admite el catálogo fijo: «conservar» debe guardarse y dejar de sugerirse.
+        row = {"league_id": 271, "country": "Hungary", "league": "NB I", "gender": "M",
+               "bwin_state": "PENDING_MANUAL", "kickoff_madrid": "2026-12-10T20:00:00+01:00"}
+        self._recon_named("r1", [row, row])
+        self._recon_named("r2", [row])
+        rows = {r["league_id"]: r for r in lm.build_overview(self.root)["competiciones"]}
+        self.assertEqual(rows[271]["sugerencia"], "SUGERIR_DESCARTE")
+        lm.apply_action(self.reg, [271], "conservar", evidence="la quiero")
+        rows = {r["league_id"]: r for r in lm.build_overview(self.root)["competiciones"]}
+        self.assertEqual((rows[271]["estado"], rows[271]["sugerencia"]), ("ACTIVA", "CONSERVADA"))
+        # y se puede descartar después, y reactivar devuelve la entrada de primera división
+        lm.apply_action(self.reg, [271], "descartar", evidence="ya no")
+        lm.apply_action(self.reg, [271], "reactivar")
+        rows = {r["league_id"]: r for r in lm.build_overview(self.root)["competiciones"]}
+        self.assertEqual(rows[271]["estado"], "ACTIVA")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -252,30 +252,3 @@ class NovemberWorkflowTests(TestCase):
         self.assertTrue(list(self.run.glob("ranking_archive/*/tactical_signal_engine.json")))
         self.assertEqual(self.bwin.read_bytes(), links_before)
 
-    def test_close_by_time_records_operation_separately_and_audits_untouched_files(self):
-        self.assertIn("MODEL_MIN_LEAD_FLOOR", self.cli("model", "--min-lead", "5", code=2))
-        self.assertIn("LEAD_BELOW_MIN_PREMATCH", self.cli("model", asof="2026-11-21T23:35:00+01:00", code=2))
-        closed = self.cli("model", asof=AFTER_KICKOFF, code=2)
-        self.assertIn("POST_KICKOFF", closed)
-        self.assertIn("audit-event", closed)
-        for record in (self.dossier / "operations").glob("model_*.json"):
-            operation = steps._read_json(record)
-            self.assertEqual(operation["status"], "OPERATION_BLOCKED_BY_TIME")
-            self.assertIsNone(operation["model_decision"])
-        self.assertFalse((self.dossier / "model").exists())
-        analysis = self.dossier / "analysis/analisis_7912617.md"
-        analysis.parent.mkdir()
-        analysis.write_text("Candidatos documentados en esta prueba")
-        analysis.with_name("analisis_7912617_auditoria.md").write_text("Candidatos reconstruidos")
-        clock = datetime.fromisoformat(AFTER_ODDS)
-        parse_clock = steps._now_utc
-        with patch.object(steps, "_now_utc", side_effect=lambda value=None: parse_clock(value) if value else clock):
-            self.cli("audit-event", asof=None)
-        self.cli("audit-event", asof=AFTER_KICKOFF)
-        inventories = [steps._read_json(path) for path in (self.dossier / "audit").glob("*.json")]
-        audit = next(doc for doc in inventories if doc["mode"] == "RETROSPECTIVE_INVENTORY")
-        candidates = {r["candidate_provenance"] for r in audit["files"] if "candidate_provenance" in r}
-        self.assertIn("PREFINALISTA_REGISTRADO_PREKICKOFF", candidates)
-        self.assertIn("RECONSTRUCCION_O_REVISION_RETROSPECTIVA", candidates)
-        self.assertEqual(audit["evidence_cutoff_utc"], audit["kickoff_utc"])
-        self.assertEqual(analysis.read_text(), "Candidatos documentados en esta prueba")

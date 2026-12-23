@@ -1,6 +1,9 @@
 """Liquidación de props de jugador con la respuesta de API-Football (2026-12-07): goleador y tarjeta
 por eventos; remates, a puerta, faltas (cometidas + recibidas) y asistencias por estadística de jugador.
 
+"Marca o asiste" (2026-12-21): gol por evento y asistencia por el campo `assist` del evento, cruzados con la
+estadística del jugador; si discrepan, NOT_SUPPORTED (liquidación manual).
+
 Datos: `events` y `lineups` de `fixtures?id=…` (ya en la caché local; sin llamadas nuevas).
 
 Reglas Bwin (memoria del proyecto): el prop se anula si el jugador no es titular; solo cuenta el
@@ -32,7 +35,7 @@ PUSH = "PUSH"
 PAIR_FAMILIES = frozenset({"PLAYER_H2H_ON_TARGET", "PLAYER_H2H_GOALS", "PLAYER_EITHER_SCORES"})
 FAMILIES = frozenset({"PLAYER_SCORER", "PLAYER_CARDS", "PLAYER_SHOTS", "PLAYER_ON_TARGET",
                       "PLAYER_FOULS_COMMITTED", "PLAYER_ASSISTS", "PLAYER_TACKLES", "PLAYER_OFFSIDES",
-                      "PLAYER_SCORER_H1"}) | PAIR_FAMILIES
+                      "PLAYER_SCORER_H1", "PLAYER_GOAL_OR_ASSIST"}) | PAIR_FAMILIES
 _KEY_RE = re.compile(r"^player_player_(scorer_h1|scorer|cards|shots|on_target|fouls_committed|assists|tackles|offsides)"
                      r"_(\d+)_plus_")
 # Duelos (Yo Sports, 2026-12-09): player_pair_{on_target|goals}_{a|b|eq}_… y player_pair_either_scores_yes_….
@@ -45,7 +48,9 @@ _PAIR_HEADER_RES = (re.compile(r"(?i)^duelo de jugadores: (.+?) vs (.+?) - "),
 # que cuenta el bloqueado como remate y el palo como no a puerta, igual que Bwin/Opta.
 _STAT_FIELDS = {"shots": (("shots", "total"),), "on_target": (("shots", "on"),),
                 "fouls_committed": (("fouls", "committed"),), "assists": (("goals", "assists"),),
-                "tackles": (("tackles", "total"),), "offsides": (("offsides", None),)}
+                "tackles": (("tackles", "total"),), "offsides": (("offsides", None),),
+                # Solo para cruzar con los eventos en "marca o asiste" (goals.total excluye los goles en propia).
+                "goals_stat": (("goals", "total"),)}
 
 
 def _norm(text: Any) -> str:
@@ -102,7 +107,7 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
                     row[kind] = sum(vals)
             stats[str(pid)] = row
     status = ((fx.get("fixture") or {}).get("status") or {}).get("short")
-    goals, cards, goals_h1 = [], [], []
+    goals, cards, goals_h1, assists = [], [], [], []
     for ev in fx.get("events") or []:
         elapsed = (ev.get("time") or {}).get("elapsed")
         pid = (ev.get("player") or {}).get("id")
@@ -110,13 +115,16 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
             continue
         if ev.get("type") == "Goal" and ev.get("detail") not in ("Own Goal", "Missed Penalty"):
             goals.append(pid)
+            apid = (ev.get("assist") or {}).get("id")
+            if apid is not None:  # el campo `assist` del evento de gol (pasador directo según API-Football)
+                assists.append(apid)
             if elapsed <= 45:  # el descuento de la 1.ª parte va como 45 + extra
                 goals_h1.append(pid)
         elif ev.get("type") == "Card":
             cards.append(pid)
     # Las estadísticas de jugador incluyen la prórroga: solo valen para partidos terminados en 90'.
     return {"starters": starters, "subs": [n for n in subs if n], "goals": goals, "cards": cards,
-            "goals_h1": goals_h1, "played": played, "stats": stats if status == "FT" else {}}
+            "goals_h1": goals_h1, "assist_events": assists, "played": played, "stats": stats if status == "FT" else {}}
 
 
 def _stat(stats: dict, block: str, key: str | None) -> int | None:
@@ -145,6 +153,36 @@ def _player_count(kind: str, name: Any, summary: dict[str, Any]) -> int | str:
     return NOT_SUPPORTED if value is None else value
 
 
+def settle_goal_or_assist(literal: Any, summary: dict[str, Any] | None) -> bool | str:
+    """"Jugador marca o asiste" (1+ gol o asistencia en 90'), cruzando eventos y estadística de jugador.
+
+    - No titular = PUSH (la casa anula); nombre que no casa o ambiguo = NOT_SUPPORTED.
+    - Sí: un gol (evento, sin propia puerta ni penalti fallado) o una asistencia (campo `assist` del
+      evento de gol), confirmado por la estadística del jugador cuando existe (partido a 90').
+    - No: eventos y estadística coinciden en 0 goles y 0 asistencias.
+    - Eventos y estadística discrepan, o no hay estadística para confirmar un "no" (prórroga): NOT_SUPPORTED,
+      para liquidar a mano con `settle-pivot` en vez de arriesgar un veredicto (la asistencia depende del
+      proveedor: Bwin usa Opta/StatsBomb y API-Football puede diferir en casos raros)."""
+    if not isinstance(summary, dict) or "assist_events" not in summary:
+        return NOT_SUPPORTED  # resumen guardado antes del 2026-12-21, sin asistencias por evento
+    hits = [pid for pid, name in summary.get("starters") or [] if same_player(literal, name)]
+    if len(hits) != 1:
+        if not hits and any(same_player(literal, n) for n in summary.get("subs") or []):
+            return PUSH
+        return NOT_SUPPORTED
+    pid = hits[0]
+    g_ev = sum(1 for x in summary.get("goals") or [] if x == pid)
+    a_ev = sum(1 for x in summary.get("assist_events") or [] if x == pid)
+    row = (summary.get("stats") or {}).get(str(pid))
+    g_st, a_st = (row or {}).get("goals_stat"), (row or {}).get("assists")
+    has_stats = g_st is not None and a_st is not None
+    if (g_ev > 0 and (not has_stats or g_st > 0)) or (a_ev > 0 and (not has_stats or a_st > 0)):
+        return True
+    if has_stats and g_ev == a_ev == g_st == a_st == 0:
+        return False
+    return NOT_SUPPORTED
+
+
 def settle_pair(canonical_key: str | None, header: Any, summary: dict[str, Any] | None) -> bool | str:
     """Duelo de dos jugadores (más a puerta / más goles) o "cualquiera de los dos marca". Los dos
     deben ser titulares (si no, nulo, como los props de Kambi/Bwin); los nombres salen del título."""
@@ -168,6 +206,8 @@ def settle(market_family: str | None, canonical_key: str | None, literal: Any,
            summary: dict[str, Any] | None, header: Any = None) -> bool | str:
     if str(market_family or "").upper() in PAIR_FAMILIES:
         return settle_pair(canonical_key, header, summary)
+    if str(market_family or "").upper() == "PLAYER_GOAL_OR_ASSIST":
+        return settle_goal_or_assist(literal, summary)
     m = _KEY_RE.match(str(canonical_key or ""))
     if not m or str(market_family or "").upper() not in FAMILIES or not isinstance(summary, dict):
         return NOT_SUPPORTED

@@ -151,6 +151,23 @@ class ModelTests(unittest.TestCase):
         self.assertGreater(prof["share_home"], prof["share_away"])
         self.assertEqual(prof["matches_home"], 5)
 
+    def test_profile_skips_empty_blocks(self) -> None:
+        # 10 partidos vacíos (todo a 0) más recientes no desplazan a los reales (2026-12-23).
+        zero = {"statistics_1h": stats(0, 0, 0), "statistics_2h": stats(0, 0, 0), "statistics": stats(0, 0, 0)}
+        empty = [{"team": {"id": t}, **{k: [{**i, "value": 0} for i in v] for k, v in zero.items()}} for t in (1, 2)]
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "l.sqlite"
+            for fid in range(1, 21):
+                half_stats.upsert_rows(db, half_stats.extract_half_rows(fid, response() if fid <= 10 else empty))
+            def match(fid):
+                return SimpleNamespace(fixture_id=fid, team_id=1, opponent_id=2, kickoff_utc=f"2026-01-{fid:02d}")
+            real = SimpleNamespace(home_matches=[match(f) for f in range(1, 11)], away_matches=[])
+            mixed = SimpleNamespace(home_matches=[match(f) for f in range(1, 21)], away_matches=[])
+            a, b = half_profile(real, db), half_profile(mixed, db)
+        for metric in ("corners", "cards"):
+            self.assertEqual(a[metric]["share_home"], b[metric]["share_home"])
+            self.assertEqual(b[metric]["matches_home"], 10)
+
 
 class IntegrationTests(unittest.TestCase):
     def test_catalog_evaluator_devig_and_benchmark(self) -> None:

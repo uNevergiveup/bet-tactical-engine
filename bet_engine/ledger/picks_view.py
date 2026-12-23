@@ -31,9 +31,11 @@ MADRID = ZoneInfo("Europe/Madrid")
 
 # Tipo de pick → etiqueta y orden en pantalla.
 TYPES: dict[str, tuple[str, int]] = {
-    "FINALISTA": ("Decisión final", 0),
-    "PICK_LLM": ("Pick LLM", 1),
-    "RESPALDO": ("Respaldo (jugable, 1 u)", 2),
+    # 2026-12-20: «Decisión final» sonaba a «lo que se apuesta»; es el veredicto de valor del cierre sobre el
+    # candidato de la preselección (casi siempre NO_BET). Lo que se juega es el respaldo. La clave no cambia.
+    "FINALISTA": ("Veredicto de valor", 0),
+    "PICK_LLM": ("Pick LLM (con valor)", 1),
+    "RESPALDO": ("Respaldo · pick jugable (1 u)", 2),
     "PREFINALISTA": ("Prefinalista", 3),
     "RESERVA": ("Reserva", 4),
     "SECUNDARIO": ("Secundario (solo papel)", 5),
@@ -41,6 +43,9 @@ TYPES: dict[str, tuple[str, int]] = {
     "AUTO_MOTOR": ("Propuesta del motor", 7),
     "AJUSTE_LLM": ("Ajuste de contexto", 8),
     "PAPEL": ("Prefinalista solo en papel", 9),
+    # 2026-12-23: 5.º y 6.º de un lote grande (`role = extra`) y su respaldo, que aún no se juega.
+    "EXTRA": ("Prefinalista extra (lote grande)", 10),
+    "RESPALDO_PAPEL": ("Respaldo en papel (lote grande)", 11),
 }
 NO_STAKE_DECISIONS = {"NO_BET", "SOLO_CANDIDATO_EXPLORATORIO", "INVALIDO_FORMATO"}
 _PIVOT_KIND_TO_TYPE = {"PICK_LLM": "PICK_LLM", "RESPALDO": "RESPALDO", "PICK_SECUNDARIO": "SECUNDARIO",
@@ -88,6 +93,8 @@ def _state(settlement_status: Any, result: Any) -> str:
         return "GANADA" if result in (1, "1", 1.0) else "PERDIDA" if result in (0, "0", 0.0) else "LIQUIDADA"
     if status == "VOID":
         return "NULA"
+    if status == "WITHDRAWN":
+        return "RETIRADA"  # la casa la quitó antes del inicio: ni ganada, ni perdida, ni nula
     if status == "NOT_SUPPORTED":
         return "SIN_LIQUIDACION"
     return "PENDIENTE"
@@ -103,7 +110,10 @@ def _pick(type_: str, **fields: Any) -> dict[str, Any]:
             # 2026-12-11: qué se juega, en qué casa, con qué historial de familia y qué CLV.
             "es_apuesta": type_ == "RESPALDO", "casa": None, "cuota_cierre": None, "semaforo": None,
             # 2026-12-14: quién eligió el prefinalista o escribió el cierre (`analyst_mark`).
-            "analista": None, "analista_origen": None}
+            "analista": None, "analista_origen": None,
+            # 2026-12-21: la casa retiró la selección antes del inicio (captura de cierre) y su sustituto.
+            "retirado_por_la_casa": False, "nota_retirada": None, "razonamiento": None,
+            "sustituido_por": None, "sustituye_a": None}
     base.update(fields)
     return base
 
@@ -127,20 +137,22 @@ def _team_pair(stats: dict[str, Any], key: str) -> list[int] | None:
     return _pair([(stats.get(side) or {}).get(key) for side in ("home", "away")])
 
 
-def final_scores(outputs_root: Path, fixture_ids: set[int]) -> dict[int, dict[str, Any]]:
+def final_scores(outputs_root: Path, fixture_ids: set[int], db_path: Path | None = None) -> dict[int, dict[str, Any]]:
     """Marcador de cada partido ya guardado en `outputs/ledger/final_scores/<fid>/liquidacion.json`.
     Solo lectura y sin red: final y descanso (90' + descuento, como liquida Bwin) y, si el resumen lo
     trae, córners y tarjetas por equipo."""
     from bet_engine.ledger.paper_settlement import final_scores_dir
 
-    from bet_engine.ledger import artifact_store
+    from bet_engine.ledger import artifact_store, match_orientation
 
     folder = final_scores_dir(outputs_root)
     db = artifact_store.default_db_for_outputs(outputs_root)
+    reference = match_orientation.reference_ids(db_path or db, fixture_ids)
     out: dict[int, dict[str, Any]] = {}
     for fid in fixture_ids:
         # Disco primero; si `outputs/` se limpió, la copia del ledger (2026-12-18).
-        doc = artifact_store.read_json(folder / str(fid) / "liquidacion.json", db)
+        doc = match_orientation.orient_final_doc(
+            artifact_store.read_json(folder / str(fid) / "liquidacion.json", db), reference.get(fid))
         if not isinstance(doc, dict):
             continue
         score = doc.get("final_score") or {}
@@ -255,7 +267,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         if r.get("origin") == "PYTHON":
             type_ = "AUTO_MOTOR"
         else:
-            type_ = {"reserve": "RESERVA", "paper": "PAPEL"}.get(r.get("role"), "PREFINALISTA")
+            type_ = {"reserve": "RESERVA", "paper": "PAPEL", "extra": "EXTRA"}.get(r.get("role"), "PREFINALISTA")
         picks[r["fixture_id"]].append(_pick(
             type_, selection_id=r["selection_id"], mercado=r.get("market_header_literal"),
             seleccion=r.get("selection_literal"), cuota=_num(r.get("odd_close") or r.get("odd_initial")),
@@ -307,6 +319,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
 
     # El respaldo vigente es el último registrado del partido (como en pivots-report).
     last_backup: dict[int, int] = {}
+    paper_backups = llm_pivots.paper_backup_fixtures(shortlist)
     for r in pivots:
         if r.get("kind") == "RESPALDO":
             last_backup[r["fixture_id"]] = r["id"]
@@ -318,6 +331,8 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         vigente = (r["id"] == last_backup.get(fid) if type_ == "RESPALDO"
                    else _base_refresh(r.get("refresh_id")) == latest_refresh.get(fid))
         family = r.get("market_family") or (observed.get((fid, r.get("selection_id"))) or {}).get("market_family")
+        if type_ == "RESPALDO" and fid in paper_backups:
+            type_ = "RESPALDO_PAPEL"  # se mide, no se juega ni se publica
         picks[fid].append(_pick(
             type_, casa=llm_pivots.house_of(r), cuota_cierre=_num(r.get("odd_close")),
             analista=r.get("analyst") or "no_declarado", analista_origen=r.get("analyst_origin"),
@@ -331,9 +346,15 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             estado=_state(r.get("settlement_status"), r.get("result")), profit_units=_num(r.get("profit_units")),
             clv_pct=_num(r.get("clv_pct")), registrado_utc=r.get("registered_at_utc"),
             liquidacion=_settled_state(r.get("settlement_status"), r.get("result")),
+            retirado_por_la_casa=r.get("settlement_status") == "WITHDRAWN",
+            nota_retirada=r.get("settlement_note") if r.get("settlement_status") == "WITHDRAWN" else None,
+            # Sin dinero: ¿habría acertado el razonamiento? (se puntúa tras el partido, `settle_pivots`).
+            razonamiento=(("GANADA" if r.get("result") == 1 else "PERDIDA") if r.get("settlement_status") == "WITHDRAWN"
+                          and r.get("result") in (0, 1) else None),
             familia=r.get("market_family") or (observed.get((fid, r.get("selection_id"))) or {}).get("market_family")))
+    _link_replacements(picks)
 
-    scores = final_scores(outputs_root, {fid for fid in wanted if picks.get(fid)})
+    scores = final_scores(outputs_root, {fid for fid in wanted if picks.get(fid)}, db_path)
     # Sin archivo de marcador, el que quedó en un pivote liquidado (mismo partido) vale igual.
     for r in pivots:
         fid = r["fixture_id"]
@@ -409,9 +430,14 @@ def _playable(items: list[dict[str, Any]], ranking: dict[str, Any]) -> dict[str,
     rotulado «en papel, no se juega» (`top_es_jugable = False`)."""
     pick = next((p for p in items if p.get("vigente") and p.get("es_apuesta")), None)
     top = ranking.get("top_pick") or {}
-    if pick is None:
+    if pick is not None and pick.get("retirado_por_la_casa"):
+        # Sin sustituto: lo que había que jugar ya no está en la casa. Con sustituto este pick no es el vigente.
         return {"pick_jugable": None, "top_es_jugable": False,
-                "sin_pick_jugable_motivo": "SIN_RESPALDO_VIGENTE"}
+                "sin_pick_jugable_motivo": "RESPALDO_RETIRADO_POR_LA_CASA"}
+    if pick is None:
+        paper = any(p.get("vigente") and p.get("tipo") == "RESPALDO_PAPEL" for p in items)
+        return {"pick_jugable": None, "top_es_jugable": False,
+                "sin_pick_jugable_motivo": "RESPALDO_SOLO_EN_PAPEL" if paper else "SIN_RESPALDO_VIGENTE"}
     r = pick.get("ranking") or {}
     from bet_engine.ledger import pick_ranking
 
@@ -429,7 +455,20 @@ def _playable(items: list[dict[str, Any]], ranking: dict[str, Any]) -> dict[str,
 
 
 # Tipos que solo proponen (motor, preselección): el cierre válido decide si siguen siendo un pick.
-_CANDIDATE_TYPES = {"AUTO_MOTOR", "PREFINALISTA", "RESERVA"}
+_CANDIDATE_TYPES = {"AUTO_MOTOR", "PREFINALISTA", "RESERVA", "EXTRA"}
+
+
+def _link_replacements(picks: dict[int, list[dict[str, Any]]]) -> None:
+    """Une el respaldo que la casa retiró con el que lo sustituyó tras volver a ejecutar el partido
+    (2026-12-21): el viejo queda en el histórico («se hizo, la casa lo quitó») y el nuevo pasa arriba."""
+    for items in picks.values():
+        backups = sorted((p for p in items if p["tipo"] in {"RESPALDO", "RESPALDO_PAPEL"}), key=lambda p: p.get("registrado_utc") or "")
+        for old, new in zip(backups, backups[1:]):
+            if old.get("retirado_por_la_casa") and new.get("selection_id") != old.get("selection_id"):
+                old["sustituido_por"] = {"selection_id": new.get("selection_id"), "seleccion": new.get("seleccion"),
+                                         "mercado": new.get("mercado"), "cuota": new.get("cuota")}
+                new["sustituye_a"] = {"selection_id": old.get("selection_id"), "seleccion": old.get("seleccion"),
+                                      "mercado": old.get("mercado"), "cuota": old.get("cuota")}
 
 
 def _split_discarded(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]],
@@ -487,7 +526,7 @@ def veto_summary(matches: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # Tipos que son la misma selección vista desde distintos pasos del flujo (no apuestas distintas).
-_MERGEABLE = {"FINALISTA", "PREFINALISTA", "RESERVA", "AUTO_MOTOR", "AJUSTE_LLM"}
+_MERGEABLE = {"FINALISTA", "PREFINALISTA", "RESERVA", "EXTRA", "AUTO_MOTOR", "AJUSTE_LLM"}
 
 
 def _merge_same_selection(items: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -616,6 +616,7 @@ def evaluate_observed_manual_identity(
     """Evalúa evidencia observada en vivo separando verificación positiva, insuficiencia y conflicto."""
     conflicts: list[str] = []
     pending: list[str] = []
+    warnings: list[str] = []
 
     obs_status = str(obs.get("status") or "").upper()
     if obs_status != "OPENED":
@@ -676,8 +677,10 @@ def evaluate_observed_manual_identity(
         observed_order = str(obs.get("team_order_status"))
 
     if observed_order.endswith("_CONFLICT") and teams_ok:
+        # Solo cambia la localía (sede neutral): es un aviso, no algo pendiente. Las cuotas se casan por
+        # nombre de equipo, así que no se cruzan. Queda en `observed_team_order`.
         order_ok = True
-        pending.append(f"BWIN_HOME_AWAY_INVERTED_VS_API:{observed_order}")
+        warnings.append(f"BWIN_HOME_AWAY_INVERTED_VS_API:{observed_order}")
     elif observed_order.endswith("_CONFLICT"):
         conflicts.append(f"TEAM_ORDER_REVERSED_CONFLICT:{observed_order}")
     elif observed_order in {"HOME_AWAY", "HOME_AWAY_TOKEN", "HOME_AWAY_ALIAS"}:
@@ -710,16 +713,27 @@ def evaluate_observed_manual_identity(
     sup_checks = obs.get("supporting_identity_checks") or {}
     comp_compat_flag = sup_checks.get("competition_compatible")
     comp_ok = False
+    strong_identity = eid_ok and teams_ok and order_ok and kickoff_ok
     unhydrated = not title_hydrated and not (isinstance(comp_score, (int, float)) and float(comp_score) > 0)
     if fixture.get("league"):
         if unhydrated and comp_compat_flag is not True:
             # Página sin hidratar: sin texto no hay evidencia, ni a favor ni en contra.
             pending.append("COMPETITION_NOT_VERIFIABLE_PAGE_NOT_HYDRATED")
         elif comp_compat_flag is False:
-            conflicts.append("COMPETITION_INCOMPATIBLE")
+            if strong_identity:
+                warnings.append("COMPETITION_NAME_DIFFERS_IDENTITY_OTHERWISE_VERIFIED")
+                comp_ok = True
+            else:
+                conflicts.append("COMPETITION_INCOMPATIBLE")
         elif isinstance(comp_score, (int, float)) and not isinstance(comp_score, bool):
             if float(comp_score) < 0.82:
-                conflicts.append(f"COMPETITION_INCOMPATIBLE:score={comp_score}")
+                if strong_identity:
+                    # Bwin rotula la competición en español o con otro nombre; con ID, equipos, orden y hora
+                    # verificados, el nombre solo es un aviso (la categoría se comprueba aparte).
+                    warnings.append(f"COMPETITION_NAME_DIFFERS_IDENTITY_OTHERWISE_VERIFIED:score={comp_score}")
+                    comp_ok = True
+                else:
+                    conflicts.append(f"COMPETITION_INCOMPATIBLE:score={comp_score}")
             else:
                 comp_ok = True
         elif comp_compat_flag is True:
@@ -766,6 +780,7 @@ def evaluate_observed_manual_identity(
         "kickoff_verified": kickoff_ok,
         "competition_compatible": comp_ok,
         "category_compatible": cat_ok,
+        "warnings": warnings,
     }
     if conflicts:
         return "BWIN_IDENTITY_CONFLICT", conflicts, pending, checks

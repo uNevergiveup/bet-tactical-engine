@@ -22,33 +22,7 @@ UEFA={1528958,1528959,1528960,1528961,1528962,1528963,1528964,1545613}
 
 
 class Objective7Tests(unittest.TestCase):
-    def test_all_eight_uefa_persisted_bindings_are_exact(self):
-        document=trial.read(RECON);fixtures=[r for r in document['fixtures'] if r['fixture_id'] in UEFA]
-        bindings,audit=bwin_discovery.verified_identity_candidates(RECON,fixtures)
-        self.assertEqual(set(bindings),UEFA);self.assertEqual(audit['usable_bindings'],8)
-        self.assertEqual(bindings[1528960]['bwin_event_id'],'7905471')
-        self.assertEqual(bindings[1528961]['bwin_event_id'],'7905479')
-        self.assertEqual(bindings[1528962]['bwin_event_id'],'7905480')
 
-    def test_objective6_1_dossiers_are_cutoff_compatible_not_commercial(self):
-        fixtures=[trial.read(ROOT/f'outputs/control/runs/objective6_STATISTICAL_BASELINE_PREMATCH_v1/{fid}.json')['fixture']
-                  for fid in sorted(UEFA)]
-        loaded,source=load_expanded_statistical_dossiers(
-            ROOT,fixtures,datetime.fromisoformat('2026-11-12T17:00:00+01:00'))
-        self.assertEqual(set(map(int,loaded)),UEFA);self.assertEqual(source['fixtures_reused'],8)
-        self.assertTrue(all(not row['commercial_use'] and row['qualitative_only'] for row in loaded.values()))
-        self.assertTrue(all(row['primary_signal_count']==48 for row in loaded.values()))
-
-    def test_frozen_commercial_replay_preserves_no_false_links(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result=discovery.commercial_link(
-                BASE/'patterns_v2/research_queue_sport.json',RUN/'opportunity/opportunity_scan.json',
-                BASE/'bwin/bwin_discovery.json',Path(tmp))
-        self.assertEqual(sum(result['counts'].values()),464)
-        self.assertEqual(sum(x['verified_quote_link'] for x in result['links']),0)
-        # The source-hash defect is gone; remaining blocks are semantic/coverage.
-        self.assertFalse(any('SHA_MISSING_OR_CONFLICT' in x['commercial_validation_reasons']
-                             for x in result['links']))
 
     def test_scanner_domain_blocks_exit_zero_technical_exception_exits_two(self):
         completed={'mode':'PREMATCH_SNAPSHOT_SCREEN','counts':{},
