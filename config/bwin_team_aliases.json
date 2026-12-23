@@ -911,7 +911,7 @@
       "canonical": "Enppi",
       "variants": [
         "Al Sharqiya ENPPI",
-        "Al Sharqiya ENPPI Premier League Fútbol"
+        "Al Sharqiya ENPPI"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
@@ -923,7 +923,7 @@
           "registered_at_utc": "2026-12-16T14:34:00.576660+00:00"
         },
         {
-          "variant": "Al Sharqiya ENPPI Premier League Fútbol",
+          "variant": "Al Sharqiya ENPPI",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/asyut-petroleum-sc-al-sharqiya-enppi-2:7939085",
           "registered_at_utc": "2026-12-22T00:59:32.513582+00:00"
         }
@@ -1507,14 +1507,14 @@
     {
       "canonical": "Reipertswiller",
       "variants": [
-        "US Reipertswille Copa de Francia Fútbol"
+        "US Reipertswille"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lens-us-reipertswille-2:7939411",
       "manual_evidence": [
         {
-          "variant": "US Reipertswille Copa de Francia Fútbol",
+          "variant": "US Reipertswille",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lens-us-reipertswille-2:7939411",
           "registered_at_utc": "2026-12-20T12:02:23.608836+00:00"
         }
@@ -1539,14 +1539,14 @@
     {
       "canonical": "Tru-Juice",
       "variants": [
-        "Tru-Juice FC Liga Premier Fútbol"
+        "Tru-Juice FC"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mount-pleasant-fc-tru-juice-fc-2:7938335",
       "manual_evidence": [
         {
-          "variant": "Tru-Juice FC Liga Premier Fútbol",
+          "variant": "Tru-Juice FC",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mount-pleasant-fc-tru-juice-fc-2:7938335",
           "registered_at_utc": "2026-12-20T12:02:27.748175+00:00"
         }
@@ -1555,14 +1555,14 @@
     {
       "canonical": "Panetolikos",
       "variants": [
-        "Panaitolikos Argos Super League Fútbol"
+        "Panaitolikos"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/olympiacos-panaitolikos-argos-2:7937383",
       "manual_evidence": [
         {
-          "variant": "Panaitolikos Argos Super League Fútbol",
+          "variant": "Panaitolikos",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/olympiacos-panaitolikos-argos-2:7937383",
           "registered_at_utc": "2026-12-20T12:02:34.946815+00:00"
         }
@@ -1587,14 +1587,14 @@
     {
       "canonical": "Fasil Ketema",
       "variants": [
-        "Fasil Kenema SC Premier League Fútbol"
+        "Fasil Kenema SC"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/adama-city-fc-fasil-kenema-sc-2:7938194",
       "manual_evidence": [
         {
-          "variant": "Fasil Kenema SC Premier League Fútbol",
+          "variant": "Fasil Kenema SC",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/adama-city-fc-fasil-kenema-sc-2:7938194",
           "registered_at_utc": "2026-12-20T12:02:39.113683+00:00"
         }
@@ -1617,22 +1617,6 @@
       ]
     },
     {
-      "canonical": "Monza",
-      "variants": [
-        "Monza Serie A Fútbol"
-      ],
-      "scope": "CLUB",
-      "status": "VERIFIED_MANUAL_USER",
-      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/venecia-monza-2:7925374",
-      "manual_evidence": [
-        {
-          "variant": "Monza Serie A Fútbol",
-          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/venecia-monza-2:7925374",
-          "registered_at_utc": "2026-12-20T12:02:46.759425+00:00"
-        }
-      ]
-    },
-    {
       "canonical": "Lusail City",
       "variants": [
         "Lusail SC"
@@ -1651,14 +1635,14 @@
     {
       "canonical": "Al-Gharafa",
       "variants": [
-        "Al-Gharafa SC QSL Cup Fútbol"
+        "Al-Gharafa SC"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lusail-sc-al-gharafa-sc-2:7938892",
       "manual_evidence": [
         {
-          "variant": "Al-Gharafa SC QSL Cup Fútbol",
+          "variant": "Al-Gharafa SC",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lusail-sc-al-gharafa-sc-2:7938892",
           "registered_at_utc": "2026-12-20T21:37:15.249655+00:00"
         }
@@ -1681,22 +1665,6 @@
       ]
     },
     {
-      "canonical": "Omonia Aradippou",
-      "variants": [
-        "Omonia Aradippou Primera División Fútbol"
-      ],
-      "scope": "CLUB",
-      "status": "VERIFIED_MANUAL_USER",
-      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-krasava-eny-digenis-ypsona-omonia-aradippou-2:7938900",
-      "manual_evidence": [
-        {
-          "variant": "Omonia Aradippou Primera División Fútbol",
-          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-krasava-eny-digenis-ypsona-omonia-aradippou-2:7938900",
-          "registered_at_utc": "2026-12-20T21:37:25.709975+00:00"
-        }
-      ]
-    },
-    {
       "canonical": "Goa",
       "variants": [
         "FC Goa"
@@ -1715,14 +1683,14 @@
     {
       "canonical": "ATK Mohun Bagan",
       "variants": [
-        "Mohun Bagan SG Super League Fútbol"
+        "Mohun Bagan SG"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-goa-mohun-bagan-sg-2:7939233",
       "manual_evidence": [
         {
-          "variant": "Mohun Bagan SG Super League Fútbol",
+          "variant": "Mohun Bagan SG",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/fc-goa-mohun-bagan-sg-2:7939233",
           "registered_at_utc": "2026-12-22T00:59:31.301354+00:00"
         }
@@ -1763,14 +1731,14 @@
     {
       "canonical": "Olympic El Qanah",
       "variants": [
-        "El Qanah Premier League Fútbol"
+        "El Qanah"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/national-bank-of-egypt-sc-el-qanah-2:7939005",
       "manual_evidence": [
         {
-          "variant": "El Qanah Premier League Fútbol",
+          "variant": "El Qanah",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/national-bank-of-egypt-sc-el-qanah-2:7939005",
           "registered_at_utc": "2026-12-22T01:22:50.019840+00:00"
         }
@@ -1795,14 +1763,14 @@
     {
       "canonical": "Larisa",
       "variants": [
-        "AE Larissa FC Copa de Grecia Fútbol"
+        "AE Larissa FC"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/paok-salónica-ae-larissa-fc-2:7939323",
       "manual_evidence": [
         {
-          "variant": "AE Larissa FC Copa de Grecia Fútbol",
+          "variant": "AE Larissa FC",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/paok-salónica-ae-larissa-fc-2:7939323",
           "registered_at_utc": "2026-12-22T12:17:03.428087+00:00"
         }
@@ -1827,14 +1795,14 @@
     {
       "canonical": "Widad Témara",
       "variants": [
-        "Wydad Temara Botola Fútbol"
+        "Wydad Temara"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/rsb-berkane-wydad-temara-2:7939338",
       "manual_evidence": [
         {
-          "variant": "Wydad Temara Botola Fútbol",
+          "variant": "Wydad Temara",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/rsb-berkane-wydad-temara-2:7939338",
           "registered_at_utc": "2026-12-22T12:17:34.184972+00:00"
         }
@@ -1875,14 +1843,14 @@
     {
       "canonical": "Maccabi Bnei Raina",
       "variants": [
-        "Maccabi Bnei Reina Copa Israel Fútbol"
+        "Maccabi Bnei Reina"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/ironi-nesher-maccabi-bnei-reina-2:7939531",
       "manual_evidence": [
         {
-          "variant": "Maccabi Bnei Reina Copa Israel Fútbol",
+          "variant": "Maccabi Bnei Reina",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/ironi-nesher-maccabi-bnei-reina-2:7939531",
           "registered_at_utc": "2026-12-23T14:06:13.892790+00:00"
         }
@@ -1905,22 +1873,6 @@
       ]
     },
     {
-      "canonical": "Ironi Tiberias",
-      "variants": [
-        "Ironi Tiberias Copa Israel Fútbol"
-      ],
-      "scope": "CLUB",
-      "status": "VERIFIED_MANUAL_USER",
-      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/maccabi-ironi-kiryat-malakhi-ironi-tiberias-2:7939530",
-      "manual_evidence": [
-        {
-          "variant": "Ironi Tiberias Copa Israel Fútbol",
-          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/maccabi-ironi-kiryat-malakhi-ironi-tiberias-2:7939530",
-          "registered_at_utc": "2026-12-23T14:06:34.901879+00:00"
-        }
-      ]
-    },
-    {
       "canonical": "Petrojet",
       "variants": [
         "Petrojet FC"
@@ -1939,16 +1891,48 @@
     {
       "canonical": "Future FC",
       "variants": [
-        "Modern Sport FC Premier League Fútbol"
+        "Modern Sport FC"
       ],
       "scope": "CLUB",
       "status": "VERIFIED_MANUAL_USER",
       "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/petrojet-fc-modern-sport-fc-2:7939466",
       "manual_evidence": [
         {
-          "variant": "Modern Sport FC Premier League Fútbol",
+          "variant": "Modern Sport FC",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/petrojet-fc-modern-sport-fc-2:7939466",
           "registered_at_utc": "2026-12-23T14:07:35.957475+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Standard Liege",
+      "variants": [
+        "Standard Lieja"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/standard-lieja-union-saint-gilloise-2:7922130",
+      "manual_evidence": [
+        {
+          "variant": "Standard Lieja",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/standard-lieja-union-saint-gilloise-2:7922130",
+          "registered_at_utc": "2026-12-23T21:08:02.056114+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Union St. Gilloise",
+      "variants": [
+        "Union Saint-Gilloise"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/standard-lieja-union-saint-gilloise-2:7922130",
+      "manual_evidence": [
+        {
+          "variant": "Union Saint-Gilloise",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/standard-lieja-union-saint-gilloise-2:7922130",
+          "registered_at_utc": "2026-12-23T21:08:02.168300+00:00"
         }
       ]
     }

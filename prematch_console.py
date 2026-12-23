@@ -414,14 +414,26 @@ def cmd_day_run(args: argparse.Namespace, steps) -> int:
         )
 
     # 3) bwin-scan — red (navegador). Se salta si ya hay reconciliación guardada.
-    if (run / "prospective_trial/bwin/bwin_scan_reconciliation.json").is_file():
+    # Si el filtro admite después partidos que el escaneo no vio (competición recién clasificada), se repite.
+    recon_path = run / "prospective_trial/bwin/bwin_scan_reconciliation.json"
+    unscanned = 0
+    if recon_path.is_file():
+        rows = steps._read_json(recon_path).get("all")
+        if rows is not None:
+            scanned = {int(r["fixture_id"]) for r in rows}
+            unscanned = sum(int(f["fixture_id"]) not in scanned for f in major_doc.get("fixtures") or [])
+    if recon_path.is_file() and not unscanned:
         skip("bwin-scan", "reconciliación Bwin presente")
     elif not major_doc.get("fixtures"):
         skip("bwin-scan", "no hay partidos elegibles")
     elif not args.confirm_external:
-        return stop("CONFIRM_EXTERNAL_REQUIRED:bwin-scan", confirm_hint, again + " --confirm-external")
+        return stop("CONFIRM_EXTERNAL_REQUIRED:bwin-scan",
+                    confirm_hint + (f" Hay {unscanned} partidos nuevos sin buscar." if unscanned else ""),
+                    again + " --confirm-external")
     else:
-        run_stage("bwin-scan", "--confirm-external")
+        # Una página por competición: con pocas, los días cargados dejan ligas sin abrir.
+        leagues = len({f.get("league_id") for f in major_doc["fixtures"]})
+        run_stage("bwin-scan", "--confirm-external", "--max-country-pages", str(min(max(leagues, 8), 40)))
     run_stage("bwin-list", "--include-verified")
     recon = steps._bwin_reconcile_records(run, major_doc, steps._now_utc(getattr(args, "asof", None)))
     pending = recon["pending_manual"] + recon["incomplete_search"] + recon["conflicts"]

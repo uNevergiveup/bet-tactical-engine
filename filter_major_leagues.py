@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 VERSION = '1.0-major-leagues'  # Esquema compatible con preselect_matches y trial
-FILTER_IMPLEMENTATION = '2.3-stable-top-tier-fallback'
+FILTER_IMPLEMENTATION = '2.4-second-divisions'
 # allowlist EXPLÍCITA de primeras divisiones nacionales adultas.
 # No presume que API-Football marque el nivel de una liga con league.type.
 # Revisar este catálogo para cada liga nueva; IDs de API-Football, no Bwin.
@@ -56,17 +56,15 @@ CATALOG_BY_COUNTRY: dict[str, tuple[int, ...]] = {
  'Switzerland': (207,739), 'Tanzania': (567,), 'Turkey': (203,),
  'USA': (253,254,1130), 'Uruguay': (268,), 'Venezuela': (299,),
 }
-# IDs de categorías no admisibles reconocidas en el barrido inicial:
-# segundas/terceras divisiones, copas, categorías juveniles y reservas.
+# IDs de categorías no admisibles reconocidas en el barrido inicial: divisiones inferiores,
+# copas, categorías juveniles y reservas que casi nunca aparecen en la casa. Las que sí aparecen
+# salieron de aquí el 2026-12-23: están en el registro o quedan en REVIEW para que decida el usuario.
 # No sustituye la revisión de nuevos IDs de otras jornadas.
 KNOWN_EXCLUDED_IDS = {
- 72, 73, 80, 86, 87, 95, 104, 129, 131, 134, 136, 138, 145, 185, 201,
- 141, 204, 240, 255, 263, 269, 272, 287, 300, 308, 328, 358, 361, 392,
- 433, 435, 436, 439, 440, 442, 443, 444, 445, 446, 447, 448, 449,
- 451, 452, 454, 455, 456, 457, 458, 459, 460, 489, 496, 510, 563, 564,
- 600, 622, 711, 722, 872, 865, 875, 876, 877, 878, 879, 909, 942,
- 943, 950, 1036, 1049, 1126, 1133, 1135, 1150, 1155, 1164, 1165,
- 1196, 1200, 1242, 163, 710,
+ 86, 87, 255, 263, 272, 328, 358, 361, 439, 442, 443, 444,
+ 445, 446, 449, 451, 452, 455, 456, 459, 489, 510, 563, 564,
+ 600, 622, 711, 722, 872, 875, 877, 909, 950, 1036, 1126, 1133,
+ 1135, 1150, 1155, 1164, 1196, 1200, 1242,
 }
 WOMENS_LEAGUE_IDS = {139, 142, 91, 673, 1229, 948, 739, 254, 1130}
 # Catálogo de categoría explícita independiente del catálogo de *nivel*.
@@ -270,6 +268,8 @@ def classify_competition_category(
         if typ == 'LEAGUE':
             if tier == 1 and lvl == 'SENIOR':
                 return 'SENIOR_FEMALE_TOP_TIER' if gender == 'F' else 'SENIOR_MALE_TOP_TIER'
+            if tier == 2 and lvl == 'SENIOR':
+                return 'SENIOR_SECOND_DIVISION'
             if isinstance(tier, int) and tier >= 2:
                 return 'LOWER_DIVISION'
         if typ in ('NATIONAL_CUP', 'NATIONAL_OFFICIAL') and lvl == 'SENIOR':
@@ -351,6 +351,10 @@ def classify(row: dict[str,Any], policy: str='adult-open') -> tuple[str,str]:
                 tier = entry.get('national_tier')
                 if tier == 1 and entry.get('level') == 'SENIOR':
                     return 'ELIGIBLE', 'CURATED_DOMESTIC_TOP_TIER'
+                if tier == 2 and entry.get('level') == 'SENIOR':
+                    # Decisión del usuario (2026-12-23): la segunda división registrada se admite;
+                    # lo que no se quiere se marca DISCARDED desde la consola.
+                    return 'ELIGIBLE', 'CURATED_SECOND_DIVISION'
                 if isinstance(tier, int) and tier >= 2:
                     return 'EXCLUDED', 'LOWER_DIVISION'
                 return 'REVIEW', 'TIER_UNKNOWN'
@@ -487,7 +491,7 @@ def filter_document(data:dict[str,Any],source_bytes:bytes,policy:str='adult-open
       'policy':{'competition_tier':policy_tier,
                 'age':'ADULT_EVIDENCE_REQUIRED','gender':['M','F','UNKNOWN'],
                 'cups':policy in ('adult-open','top-tier-and-senior-cups'),
-                'secondary_divisions':policy=='adult-open',
+                'secondary_divisions':policy in ('adult-open','top-tier-and-senior-cups'),
                 'unknown_tiers':'REVIEW_NOT_INCLUDED',
                 'youth_reserves':'EXCLUDED_WHEN_DETECTABLE',
                 'region_priority':REGION_PRIORITY,'bwin_coverage':'NOT_CHECKED'},
@@ -536,7 +540,7 @@ def main(argv=None):
     p.add_argument('--output-dir',type=Path,help='Por defecto misma carpeta que la entrada')
     p.add_argument('--policy',choices=VALID_POLICIES,
                    default=os.environ.get('PREMATCH_COMPETITION_SCOPE','adult-open'),
-                   help='adult-open admite ligas/copas adultas; top-tier-and-senior-cups admite 1a div M/F y copas absolutas; domestic-top-tier solo 1a div nacional')
+                   help='adult-open admite ligas/copas adultas; top-tier-and-senior-cups admite 1a y 2a div registradas M/F y copas absolutas; domestic-top-tier solo 1a div nacional')
     a=p.parse_args(argv)
     try:
         data_bytes=a.input.read_bytes();result=filter_document(json.loads(data_bytes),data_bytes,policy=a.policy)

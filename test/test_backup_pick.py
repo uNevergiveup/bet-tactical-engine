@@ -177,6 +177,31 @@ class StrengthMotorTest(TestCase):
         self.assertIn("comprime al favorito", "\n".join(backup_pick.board_lines(board)))
 
 
+class BoardThemesTest(TestCase):
+    """Decisión del usuario, 2026-12-23: córners y tarjetas llegan a la tabla aunque haya muchos goles."""
+
+    def _row(self, sid, fam, sel, p_motor, odd=1.45, anchor=0.64):
+        return {**_fila(sid, fam, odd, anchor, p_motor=p_motor), "seleccion": sel}
+
+    def test_missing_themes_are_added_after_the_first_ten(self):
+        goals = [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.80 - i / 1000) for i in range(12)]
+        rest = [self._row("GU", "GOALS_FT", "Menos de 4,5", 0.66), self._row("C1", "CORNERS_TOTAL", "Más de 8,5", 0.65),
+                self._row("C2", "CORNERS_TOTAL", "Más de 7,5", 0.64), self._row("K1", "CARDS_TOTAL", "Menos de 5,5", 0.63),
+                self._row("K2", "CARDS_TOTAL", "Menos de 6,5", 0.62), self._row("KX", "CARDS_TOTAL", "Más de 2,5", 0.40)]
+        board = backup_pick.board(goals + rest)
+        self.assertEqual([b["selection_id"] for b in board[:10]], [f"G{i}" for i in range(10)])
+        # La mejor de cada tema y lado; KX no cumple las reglas (el motor la contradice) y no se fuerza.
+        self.assertEqual([b["selection_id"] for b in board[10:]], ["GU", "C1", "K1"])
+        text = "\n".join(backup_pick.board_lines(board))
+        self.assertEqual(text.count("- **[por tema]** `"), 3)
+
+    def test_theme_already_present_is_not_repeated(self):
+        rows = [self._row("K0", "CARDS_TOTAL", "Menos de 5,5", 0.90)]
+        rows += [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.80 - i / 1000) for i in range(9)]
+        rows += [self._row("K1", "CARDS_TOTAL", "Menos de 6,5", 0.65)]
+        self.assertEqual(len(backup_pick.board(rows)), 10)
+
+
 class BackupCheckCommandTest(TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

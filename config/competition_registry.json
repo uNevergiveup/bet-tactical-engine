@@ -593,20 +593,6 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 269,
-      "country": "Uruguay",
-      "names": [
-        "Segunda División"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "CURATED_NATIONAL_TIER_IDENTITY_WITH_FROZEN_API_LABEL"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 262,
       "country": "Mexico",
       "names": [
@@ -732,26 +718,16 @@
       "level": "SENIOR",
       "evidence": "EXISTING_EXPLICIT_COMPETITION_CATEGORIES"
     },
-    {"provider":"API_FOOTBALL","league_id":435,"country":"Spain","names":["Primera División RFEF - Group 1"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":3,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":436,"country":"Spain","names":["Primera División RFEF - Group 2"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":3,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":875,"country":"Spain","names":["Segunda División RFEF - Group 1"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":4,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":876,"country":"Spain","names":["Segunda División RFEF - Group 2"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":4,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":878,"country":"Spain","names":["Segunda División RFEF - Group 4"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":4,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":439,"country":"Spain","names":["Tercera División RFEF - Group 1"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":442,"country":"Spain","names":["Tercera División RFEF - Group 4"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":443,"country":"Spain","names":["Tercera División RFEF - Group 5"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":444,"country":"Spain","names":["Tercera División RFEF - Group 6"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":445,"country":"Spain","names":["Tercera División RFEF - Group 7"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":446,"country":"Spain","names":["Tercera División RFEF - Group 8"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":447,"country":"Spain","names":["Tercera División RFEF - Group 9"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":448,"country":"Spain","names":["Tercera División RFEF - Group 10"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":449,"country":"Spain","names":["Tercera División RFEF - Group 11"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":451,"country":"Spain","names":["Tercera División RFEF - Group 13"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":454,"country":"Spain","names":["Tercera División RFEF - Group 16"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":456,"country":"Spain","names":["Tercera División RFEF - Group 18"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":5,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":138,"country":"Italy","names":["Serie C - Girone A"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":3,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":942,"country":"Italy","names":["Serie C - Girone B"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":3,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
-    {"provider":"API_FOOTBALL","league_id":943,"country":"Italy","names":["Serie C - Girone C"],"gender":"M","season":2026,"type":"LEAGUE","national_tier":3,"level":"SENIOR","evidence":"filter_major_leagues.KNOWN_EXCLUDED_IDS + frozen exact API League ID/name"},
     {"provider":"API_FOOTBALL","league_id":11,"country":"World","names":["CONMEBOL Sudamericana"],"gender":"M","season":2026,"type":"NATIONAL_OFFICIAL","national_tier":null,"level":"SENIOR","evidence":"CURATED_SENIOR_CONMEBOL_CLUB_COMPETITION"},
     {
       "provider": "API_FOOTBALL",
@@ -994,20 +970,6 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 666,
-      "country": "World",
-      "names": [
-        "Friendlies Women"
-      ],
-      "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 62,
       "country": "France",
       "names": [
@@ -1015,20 +977,6 @@
       ],
       "gender": "M",
       "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 591,
-      "country": "Trinidad-And-Tobago",
-      "names": [
-        "Pro League"
-      ],
-      "gender": "M",
-      "season": 2027,
       "type": "LEAGUE",
       "national_tier": 2,
       "level": "SENIOR",
@@ -1044,9 +992,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1056,25 +1004,28 @@
         "Oberliga - Hamburg"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 450,
-      "country": "Spain",
-      "names": [
-        "Tercera División RFEF - Group 12"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 745,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Hamburg"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1099,24 +1050,10 @@
       ],
       "gender": "M",
       "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 120,
-      "country": "Denmark",
-      "names": [
-        "1. Division"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1127,10 +1064,10 @@
       ],
       "gender": "M",
       "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1154,11 +1091,28 @@
         "Oberliga - Bremen"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 749,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Bremen"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1201,23 +1155,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 407,
-      "country": "Northern-Ireland",
-      "names": [
-        "Championship"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1229,9 +1169,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1243,9 +1183,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1253,20 +1193,6 @@
       "country": "Poland",
       "names": [
         "I Liga"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 405,
-      "country": "Rwanda",
-      "names": [
-        "National Soccer League"
       ],
       "gender": "M",
       "season": 2026,
@@ -1285,9 +1211,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1460,20 +1386,6 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 43,
-      "country": "England",
-      "names": [
-        "National League"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 69,
       "country": "France",
       "names": [
@@ -1511,11 +1423,28 @@
         "Oberliga - Hessen"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 750,
+          "country": "Germany",
+          "names": [
+            "Oberliga - Hessen"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1589,9 +1518,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1632,11 +1561,28 @@
         "Derde Divisie"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 92,
+          "country": "Netherlands",
+          "names": [
+            "Derde Divisie"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1646,11 +1592,28 @@
         "Tercera División RFEF - Group 3"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 441,
+          "country": "Spain",
+          "names": [
+            "Tercera División RFEF - Group 3"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: manual"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1676,9 +1639,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1690,9 +1653,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1703,10 +1666,10 @@
       ],
       "gender": "M",
       "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: manual"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -1716,11 +1679,28 @@
         "National League - North"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League - North"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 50,
+          "country": "England",
+          "names": [
+            "National League - North"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League - North"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1730,11 +1710,28 @@
         "National League - South"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League - South"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 51,
+          "country": "England",
+          "names": [
+            "National League - South"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League - South"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1772,25 +1769,28 @@
         "Coppa Italia Serie C"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Coppa Italia Serie C"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 638,
-      "country": "Denmark",
-      "names": [
-        "Kvindeliga"
-      ],
-      "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Denmark · Kvindeliga"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 891,
+          "country": "Italy",
+          "names": [
+            "Coppa Italia Serie C"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Coppa Italia Serie C"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -1839,34 +1839,6 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 326,
-      "country": "Georgia",
-      "names": [
-        "Erovnuli Liga 2"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Georgia · Erovnuli Liga 2"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 282,
-      "country": "Peru",
-      "names": [
-        "Segunda División"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Peru · Segunda División"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 408,
       "country": "Northern-Ireland",
       "names": [
@@ -1875,9 +1847,9 @@
       "gender": "M",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Northern-Ireland · Premiership"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -2095,20 +2067,6 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 41,
-      "country": "England",
-      "names": [
-        "League One"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · League One"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 63,
       "country": "France",
       "names": [
@@ -2253,11 +2211,28 @@
         "Regionalliga - Nordost"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · Regionalliga - Nordost"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 85,
+          "country": "Germany",
+          "names": [
+            "Regionalliga - Nordost"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Germany · Regionalliga - Nordost"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2300,9 +2275,9 @@
       "gender": "F",
       "season": 2026,
       "type": "LEAGUE",
-      "national_tier": 2,
+      "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · FA WSL"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -2540,11 +2515,28 @@
         "Football League - Lowland League"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · Football League - Lowland League"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 731,
+          "country": "Scotland",
+          "names": [
+            "Football League - Lowland League"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · Football League - Lowland League"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2604,25 +2596,28 @@
         "FA Trophy"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · FA Trophy"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 42,
-      "country": "England",
-      "names": [
-        "League Two"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · League Two"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 47,
+          "country": "England",
+          "names": [
+            "FA Trophy"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · FA Trophy"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2663,11 +2658,28 @@
         "First Amateur Division"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · First Amateur Division"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 487,
+          "country": "Belgium",
+          "names": [
+            "First Amateur Division"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · First Amateur Division"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2739,11 +2751,28 @@
         "National 2 - Group A"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · National 2 - Group A"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 67,
+          "country": "France",
+          "names": [
+            "National 2 - Group A"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: France · National 2 - Group A"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2784,11 +2813,28 @@
         "Tercera División RFEF - Group 15"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Spain · Tercera División RFEF - Group 15"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 453,
+          "country": "Spain",
+          "names": [
+            "Tercera División RFEF - Group 15"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Spain · Tercera División RFEF - Group 15"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2806,31 +2852,34 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 184,
-      "country": "Scotland",
-      "names": [
-        "League Two"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · League Two"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 148,
       "country": "Belgium",
       "names": [
         "Second Amateur Division - ACFF"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · Second Amateur Division - ACFF"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 148,
+          "country": "Belgium",
+          "names": [
+            "Second Amateur Division - ACFF"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · Second Amateur Division - ACFF"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -2896,31 +2945,34 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 492,
-      "country": "Netherlands",
-      "names": [
-        "Tweede Divisie"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Netherlands · Tweede Divisie"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 111,
       "country": "Wales",
       "names": [
         "FAW Championship"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Wales · FAW Championship"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 111,
+          "country": "Wales",
+          "names": [
+            "FAW Championship"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Wales · FAW Championship"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -3105,20 +3157,6 @@
     },
     {
       "provider": "API_FOOTBALL",
-      "league_id": 146,
-      "country": "Belgium",
-      "names": [
-        "Super League Women"
-      ],
-      "gender": "F",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Belgium · Super League Women"
-    },
-    {
-      "provider": "API_FOOTBALL",
       "league_id": 315,
       "country": "Bosnia",
       "names": [
@@ -3130,20 +3168,6 @@
       "national_tier": 1,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Bosnia · Premijer Liga"
-    },
-    {
-      "provider": "API_FOOTBALL",
-      "league_id": 266,
-      "country": "Chile",
-      "names": [
-        "Primera B"
-      ],
-      "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Chile · Primera B"
     },
     {
       "provider": "API_FOOTBALL",
@@ -3312,10 +3336,10 @@
       ],
       "gender": "M",
       "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · League Cup"
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
     },
     {
       "provider": "API_FOOTBALL",
@@ -3954,11 +3978,28 @@
         "Second League"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 2,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Egypt · Second League"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Ya estaba excluida como división inferior y casi no aparece en Bwin (revisión 2026-12-23)",
+      "discarded_at": "2026-12-23T21:55:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 887,
+          "country": "Egypt",
+          "names": [
+            "Second League"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 2,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Egypt · Second League"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -4155,6 +4196,244 @@
       "national_tier": null,
       "level": null,
       "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Vietnam · V.League 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 1049,
+      "country": "Bahrain",
+      "names": [
+        "King's Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 185,
+      "country": "Scotland",
+      "names": [
+        "League Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 73,
+      "country": "Brazil",
+      "names": [
+        "Copa Do Brasil"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 136,
+      "country": "Italy",
+      "names": [
+        "Serie B"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 145,
+      "country": "Belgium",
+      "names": [
+        "Challenger Pro League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 95,
+      "country": "Portugal",
+      "names": [
+        "Segunda Liga"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 204,
+      "country": "Turkey",
+      "names": [
+        "1. Lig"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 308,
+      "country": "Saudi-Arabia",
+      "names": [
+        "Division 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 392,
+      "country": "Malta",
+      "names": [
+        "Challenge League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "Confirmada por el usuario el 2026-12-23: se trae lo que ofrece Bwin"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 41,
+      "country": "England",
+      "names": [
+        "League One"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · League One"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 42,
+      "country": "England",
+      "names": [
+        "League Two"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · League Two"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 43,
+      "country": "England",
+      "names": [
+        "National League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: England · National League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 407,
+      "country": "Northern-Ireland",
+      "names": [
+        "Championship"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Northern-Ireland · Championship"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 201,
+      "country": "Morocco",
+      "names": [
+        "Botola 2"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Morocco · Botola 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 405,
+      "country": "Rwanda",
+      "names": [
+        "National Soccer League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Rwanda · National Soccer League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 496,
+      "country": "Israel",
+      "names": [
+        "Liga Alef"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Israel · Liga Alef"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 184,
+      "country": "Scotland",
+      "names": [
+        "League Two"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · League Two"
     }
   ]
 }

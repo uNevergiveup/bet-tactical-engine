@@ -38,7 +38,7 @@ class AdultCompetitionsTest(unittest.TestCase):
                 self.assertEqual(classify(row(label, lid=lid, country=country))[0], 'ELIGIBLE')
         # Categorías desconocidas sin evidencia verificable quedan en REVIEW, no auto-promovidas.
         self.assertEqual(classify(row('Unknown Cup 10001', lid=10001))[0], 'REVIEW')
-        # top-tier-and-senior-cups admite Champions femenina y Copa del Rey pero excluye tier 2.
+        # top-tier-and-senior-cups admite Champions femenina y Copa del Rey y, desde 2026-12-23, las segundas divisiones registradas.
         self.assertEqual(classify(row('UEFA Champions League Women', lid=525, country='World'), policy='top-tier-and-senior-cups')[0], 'ELIGIBLE')
         self.assertEqual(classify(row('UEFA Europa League', lid=3, country='World'), policy='top-tier-and-senior-cups'), ('ELIGIBLE', 'NATIONAL_OFFICIAL'))
         self.assertEqual(classify(row('UEFA Europa Conference League', lid=848, country='World'), policy='top-tier-and-senior-cups'), ('ELIGIBLE', 'NATIONAL_OFFICIAL'))
@@ -50,7 +50,24 @@ class AdultCompetitionsTest(unittest.TestCase):
                                  ('ELIGIBLE', 'ADULT_NATIONAL_CUP'))
                 self.assertEqual(classify(row(label, lid=lid, country=country, season=2027),
                                           policy='top-tier-and-senior-cups')[0], 'REVIEW')
-        self.assertEqual(classify(row('Segunda División', lid=141, country='Spain'), policy='top-tier-and-senior-cups'), ('EXCLUDED', 'LOWER_DIVISION'))
+        for label, lid, country in (('Segunda División', 141, 'Spain'), ('Championship', 40, 'England'), ('Serie B', 136, 'Italy')):
+            with self.subTest(second=label):
+                self.assertEqual(classify(row(label, lid=lid, country=country), policy='top-tier-and-senior-cups'),
+                                 ('ELIGIBLE', 'CURATED_SECOND_DIVISION'))
+                self.assertEqual(classify(row(label, lid=lid, country=country), policy='domestic-top-tier'),
+                                 ('EXCLUDED', 'LOWER_DIVISION'))
+        # Mal clasificadas como segunda división hasta 2026-12-23.
+        self.assertEqual(classify(row('Ekstraklasa', lid=106, country='Poland'), policy='top-tier-and-senior-cups'),
+                         ('ELIGIBLE', 'CURATED_DOMESTIC_TOP_TIER'))
+        self.assertEqual(classify(row('FA Cup', lid=45, country='England'), policy='top-tier-and-senior-cups'),
+                         ('ELIGIBLE', 'ADULT_NATIONAL_CUP'))
+        # Dudosas: las decide el usuario en la consola. Casi nunca en la casa: siguen fuera.
+        self.assertEqual(classify(row('League One', lid=41, country='England'), policy='top-tier-and-senior-cups'),
+                         ('REVIEW', 'TIER_UNKNOWN'))
+        self.assertEqual(classify(row('FAW Championship', lid=111, country='Wales'), policy='top-tier-and-senior-cups'),
+                         ('EXCLUDED', 'USER_DISCARDED'))
+        self.assertEqual(classify(row('Tercera División RFEF - Group 6', lid=444, country='Spain'), policy='top-tier-and-senior-cups'),
+                         ('EXCLUDED', 'LOWER_DIVISION'))
 
     def test_youth_competitions_excluded(self):
         for label in ('UEFA Youth League', 'U19 Champions League', 'U-21 Premier League',

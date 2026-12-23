@@ -259,6 +259,17 @@ class DayRunTests(ConsoleTestBase):
         self.assertEqual(doc["data"]["missing_history"], [1001, 1002, 1003])
 
 
+    def test_new_eligible_fixtures_force_a_new_bwin_scan(self) -> None:
+        self.write_discovery()
+        self.write_major()
+        self.write_bwin(verified_ids=(1001, 1002, 1003))
+        ps._atomic_json(self.run / "prospective_trial/bwin/bwin_scan_reconciliation.json",
+                        {"all": [{"fixture_id": 1001}]})
+        with patch.object(ps, "cmd_bwin_scan") as scan:
+            code, doc, _ = run_json(self.base())
+        scan.assert_not_called()
+        self.assertEqual((code, doc["reason"]), (2, "CONFIRM_EXTERNAL_REQUIRED:bwin-scan"))
+
 class BatchAndLlmTests(ConsoleTestBase):
     def setUp(self) -> None:
         super().setUp()
