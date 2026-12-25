@@ -535,6 +535,8 @@ def evaluate_external_reports(
             "has_source_registry": bool(parsed.get("has_source_registry")),
             "citation_urls": parsed["citation_urls"],
             "invalid_citation_urls": parsed["invalid_citation_urls"],
+            # Sitios web distintos enlazados (2026-12-25). 0 = nada de lo que dice se puede comprobar.
+            "source_domains": len({(urlsplit(u).hostname or "").removeprefix("www.") for u in parsed["citation_urls"]}),
             "citation_status": "DECLARED_UNVERIFIED" if parsed["citation_urls"] else "NO_VALID_CITATION_URLS",
             "lineups": lineup_summary,
             "warnings": rep_warnings,

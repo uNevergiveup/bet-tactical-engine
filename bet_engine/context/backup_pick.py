@@ -241,7 +241,7 @@ def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[
             "aviso_motor": warning,
             "pinnacle_justa": p_ref,
             "pinnacle_vs_ancla_pp": round((p_ref - anchor) * 100, 1) if p_ref is not None else None,
-            "muestra_n": r.get("muestra_n"),
+            "muestra_n": r.get("muestra_n"), "coste_pct": r.get("coste_pct"),
         })
     def motor_key(b: dict[str, Any]) -> float:
         if b["motor_vs_ancla_pp"] is not None:
@@ -280,8 +280,11 @@ def board_lines(items: list[dict[str, Any]]) -> list[str]:
         pin = (f"Pinnacle {b['pinnacle_justa']:.0%} ({b['pinnacle_vs_ancla_pp']:+.1f} pp)"
                if b["pinnacle_justa"] is not None else "sin Pinnacle")
         tag = "**[por tema]** " if b.get("por_tema") else ""
+        cost = f" · pagas de más {b['coste_pct']:.1f} %" if b.get("coste_pct") is not None else ""
         lines.append(f"- {tag}`{b['selection_id']}` {b['mercado']} → {b['seleccion']} @ {b['cuota']} · ancla "
-                     f"{b['ancla']:.0%} ({b['fuente_ancla']}) · {motor} · {pin} · n={b.get('muestra_n')}")
+                     f"{b['ancla']:.0%} ({b['fuente_ancla']}) · {motor} · {pin}{cost} · n={b.get('muestra_n')}")
+    lines.append("- «Pagas de más» es el margen de la casa en esa cuota (probabilidad del precio sin margen × cuota). Solo "
+                 "informa: entre dos opciones igual de sólidas, la de menor coste pierde menos a la larga.")
     return lines
 
 

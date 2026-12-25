@@ -160,6 +160,17 @@ def validate_decision_block(
         if reason:
             return False, reason, None
         normalized["pick_respaldo"] = backup
+    used = block.get("informes_usados")
+    if isinstance(used, list):  # opcional (2026-12-25): solo se contrasta y avisa, nunca invalida el cierre
+        normalized["informes_usados"] = [str(u).strip() for u in used if str(u).strip()]
+    dropped = block.get("respaldo_descartado")
+    if dropped is not None:
+        # 2026-12-25: descarta el respaldo de un cierre anterior sin elegir otro. Exige el motivo.
+        if not isinstance(dropped, str) or not dropped.strip():
+            return False, "DECISION_BLOCK_INVALID_RESPALDO_DESCARTADO(motivo no vacío)", None
+        if normalized.get("pick_respaldo"):
+            return False, "DECISION_BLOCK_INVALID_RESPALDO_DESCARTADO(incompatible con pick_respaldo)", None
+        normalized["respaldo_descartado"] = dropped.strip()
     if "paper_pivots" in block:
         pivots, reason = _validate_paper_pivots(block["paper_pivots"], selection_id)
         if reason:
