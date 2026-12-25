@@ -61,6 +61,7 @@ ODDS_CLI = ROOT / "tools" / "odds_api_cli.py"
 ODDS_CFG_PATH = ROOT / "config" / "odds_api.json"
 LOG_ROOT = ROOT / "outputs" / "logs" / "nightly"
 LOCK_FILE = LOG_ROOT / ".nightly_batches.lock"
+STATE_FILE = LOG_ROOT / "estado.json"  # último resultado, para la consola
 
 # Espejo de las constantes en prematch_hour_batch.py
 DEEP_API_CALLS_PER_FIXTURE = 12
@@ -106,6 +107,32 @@ def _notify_macos(title: str, message: str) -> None:
         )
     except Exception:
         pass
+
+
+# Resultados que no necesitan nada del usuario; cualquier otro lleva aviso (auditoría, 2026-12-25: dos noches
+# terminaron sin preparar nada y solo constaba en el registro).
+QUIET_RESULTS = {"OK", "SIN_LOTES_ABIERTOS"}
+
+
+def _finish(result: str, detail: str, *, day: str, run_dir: Path | None = None, dry_run: bool = False,
+            extra: dict[str, Any] | None = None, state_file: Path | None = None) -> dict[str, Any]:
+    """Guarda cómo terminó la noche en `estado.json` y, si algo quedó sin hacer, muestra el aviso de macOS."""
+    state = {"fecha": day, "terminado_madrid": datetime.now(TZ).isoformat(timespec="seconds"), "resultado": result,
+             "detalle": detail, "requiere_atencion": result not in QUIET_RESULTS,
+             "corrida": run_dir.name if run_dir else None, **(extra or {})}
+    if dry_run:
+        return state
+    path = state_file or STATE_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        print(f"AVISO: no se pudo guardar {path}: {exc}", flush=True)
+    if state["requiere_atencion"]:
+        _notify_macos("Lotes nocturnos: revisa la consola", detail)
+    return state
 
 
 def _start_caffeinate(logger: Logger) -> subprocess.Popen[bytes] | None:
@@ -544,24 +571,33 @@ def main(argv: list[str] | None = None) -> int:
             run_dir = args.eval_dir.expanduser().resolve()
             if not run_dir.is_dir():
                 logger.log(f"ERROR: --eval-dir no existe: {run_dir}")
+                _finish("ERROR", "La carpeta de la corrida no existe.", day=day_str, dry_run=args.dry_run)
                 return 1
         else:
             run_dir, err = _find_first_run(day_str)
             if run_dir is None:
                 logger.log(f"No hay corrida para {day_str} ({err or 'no encontrada'}). Nada que hacer.")
+                _finish("SIN_CORRIDA", f"No hay Fase 1 para el {day_str}: no se preparó ningún lote.", day=day_str,
+                        dry_run=args.dry_run)
                 return 0
 
         curation = _check_curation(run_dir, logger)
         if not curation["ranking_exists"]:
             logger.log("ABORTANDO: la corrida aún no tiene ranking_fase1.md.")
+            _finish("FASE1_SIN_TERMINAR", f"La Fase 1 del {day_str} no terminó (falta el ranking): no se preparó ningún "
+                    f"lote. {curation['bwin_pending']} partido(s) sin enlace con la casa.", day=day_str,
+                    run_dir=run_dir, dry_run=args.dry_run)
             return 0
         if curation["verified_count"] <= 0:
             logger.log("ABORTANDO: 0 partidos verificados en la corrida.")
+            _finish("SIN_PARTIDOS_ENLAZADOS", "Ningún partido está enlazado con la casa: no se preparó ningún lote.",
+                    day=day_str, run_dir=run_dir, dry_run=args.dry_run)
             return 0
 
         batches, hidden, err = _fetch_batches(run_dir)
         if err:
             logger.log(f"ERROR al consultar batch-list: {err}")
+            _finish("ERROR", "No se pudo leer la lista de lotes.", day=day_str, run_dir=run_dir, dry_run=args.dry_run)
             return 1
 
         open_verified_fids: list[int] = []
@@ -577,6 +613,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if not open_verified_fids:
             logger.log("No hay lotes abiertos con partidos verificados y margen suficiente. Nada que hacer.")
+            _finish("SIN_LOTES_ABIERTOS", "No quedaban lotes por preparar.", day=day_str, run_dir=run_dir,
+                    dry_run=args.dry_run)
             return 0
 
         # Paso 1: captura previa de Pinnacle / The Odds API
@@ -779,6 +817,16 @@ def main(argv: list[str] | None = None) -> int:
         logger.log(f"  Log completo: {log_path}")
         logger.log("=" * 68)
 
+        still_missing = sum(1 for x in capture_failures if x["status"] in RETRYABLE_STATUSES
+                            and retry_outcome.get(int(x["fixture_id"])) != "RECUPERADO")
+        incomplete = had_error or still_missing > 0
+        _finish("INCOMPLETO" if incomplete else "OK",
+                f"{sum(1 for x in prepared_summary if x['status'] == 'OK')} de {len(prepared_summary)} lotes preparados"
+                + (f"; {still_missing} partido(s) sin cuotas" if still_missing else "")
+                + (f"; {len(unlinked)} sin enlace con la casa" if unlinked else "") + ".",
+                day=day_str, run_dir=run_dir, dry_run=args.dry_run,
+                extra={"lotes": [{k: x.get(k) for k in ("batch", "verified", "status")} for x in prepared_summary],
+                       "saltados": skipped_notes, "sin_cuotas": still_missing, "sin_enlace": len(unlinked)})
         if not args.dry_run:
             ok_count = sum(1 for x in prepared_summary if x["status"] == "OK")
             _notify_macos(
@@ -790,6 +838,11 @@ def main(argv: list[str] | None = None) -> int:
                 subprocess.run(["/usr/bin/pmset", "sleepnow"], check=False)
 
         return 1 if had_error else 0
+    except Exception as exc:
+        logger.log(f"ERROR inesperado: {type(exc).__name__}: {exc}")
+        _finish("ERROR", f"El proceso nocturno se detuvo por un error: {type(exc).__name__}.", day=day_str,
+                dry_run=args.dry_run)
+        raise
     finally:
         if caffeinate_proc is not None and caffeinate_proc.poll() is None:
             caffeinate_proc.terminate()

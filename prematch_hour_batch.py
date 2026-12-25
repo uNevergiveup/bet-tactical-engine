@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from bet_engine.context import lineup_dependency
 from bet_engine.context.hour_batch_players import link_player_props, load_player_history
 from bet_engine.context.tactical_method import KNOCKOUT_GUIDANCE
 from bet_engine.markets.bwin_catalog import COLLECTIVE_COUNT_METRICS, extract_bwin_catalog
@@ -1469,6 +1470,27 @@ def _build_provisional_shortlist(packet, auto_shortlist=None):
             "candidatos": candidates, "descartados": discarded, "props_exploratorios": props, "en_vigilancia": watch}
 
 
+def _batch_coverage(steps, rows, members, slot, batch_end, last_batch) -> dict:
+    """Todo partido de la franja está en el lote o fuera con su motivo (auditoría, 2026-12-25)."""
+    inside = {r["fixture_id"] for r in members}
+    window, outside = 0, []
+    for r in rows:
+        if not (r.get("kickoff_utc") or r.get("kickoff_madrid")):
+            continue
+        at = _kickoff(steps, r).astimezone(steps.trial.TZ)
+        if not (slot <= at and (at <= batch_end if last_batch else at < batch_end)):
+            continue
+        window += 1
+        if r["fixture_id"] in inside:
+            continue
+        state = r.get("identity_state")
+        reason = ("NO_PEDIDO (--fixture-id)" if state == "VERIFIED"
+                  else f"SIN_ENLACE_CON_LA_CASA ({r.get('reason') or r.get('bwin_state') or state})")
+        outside.append({"fixture_id": r["fixture_id"], "partido": f"{r.get('home')} – {r.get('away')}",
+                        "liga": r.get("league"), "motivo": reason})
+    return {"en_franja": window, "en_lote": len(inside), "fuera": outside}
+
+
 def prepare(args, steps):
     _set_test_mode(args)
     now = steps._now_utc()
@@ -1493,6 +1515,16 @@ def prepare(args, steps):
     ]
     if not members:
         raise ValueError("NO_VERIFIED_FIXTURES_IN_HOUR")
+    from bet_engine.ledger import code_version
+    from bet_engine.markets.calibration_accreditation import expiry_notice
+
+    coverage = _batch_coverage(steps, rows, members, slot, batch_end, last_batch)
+    print(f"[hour-batch-prepare] Cobertura: {coverage['en_franja']} partido(s) en la franja = {coverage['en_lote']} en el "
+          f"lote + {len(coverage['fuera'])} fuera")
+    for x in coverage["fuera"]:
+        print(f"  - fuera: {x['partido']} ({x['fixture_id']}) · {x['motivo']}")
+    if calibration_notice := expiry_notice(now):
+        print(f"[hour-batch-prepare] {calibration_notice}")
     notice = lead_time_notice([_kickoff(steps, r) for r in members], now, "prepare")
     if notice:
         print(f"[hour-batch-prepare] {notice}")
@@ -1571,7 +1603,8 @@ def prepare(args, steps):
     ))
     packet = {"packet_id": packet_id, "eval_dir": str(run), "hour_madrid": slot.isoformat(),
               "batch_end_madrid": batch_end.isoformat(),
-              "created_at_utc": steps._now_utc().isoformat(), "fixtures": results}
+              "created_at_utc": steps._now_utc().isoformat(), "code_version": code_version.current(root),
+              "cobertura": coverage, "fixtures": results}
     path = output / "lote.json"
     steps._atomic_json(path, packet)
     evidence_path = output / "lote_evidencia.json"
@@ -2777,6 +2810,91 @@ def _previous_close(refresh_root: Path, current_output: Path, fixture_id: int) -
     return None
 
 
+def _code_version(root: Path) -> dict:
+    from bet_engine.ledger import code_version
+
+    return code_version.current(root)
+
+
+def _incomplete_packet_lines(row: dict) -> list[str]:
+    """Aviso en cabeza del encargo si faltan catálogo o números (auditoría, 2026-12-25: seis cierres se hicieron así).
+    El encargo se mantiene porque aún sirve para vetar lo decidido en un cierre anterior."""
+    missing = [name for name, key in (("catálogo de cierre", "catalog"), ("números del motor", "engine_numbers"))
+               if not (row.get(key) and Path(row[key]).is_file())]
+    if not missing:
+        return []
+    return ["## PAQUETE INCOMPLETO: aquí no se eligen picks nuevos", "",
+            f"Falta: {' y '.join(missing)}. Motivo: {row.get('reason') or 'sin motivo registrado'}. Si el partido no ha "
+            "empezado, lo correcto es repetir el refresh. Con este paquete solo puedes ratificar o vetar un cierre "
+            "anterior: responde NO_BET sin pivotes ni pick secundario y **no escribas la clave `pick_respaldo`** (ni "
+            "siquiera `null`): el respaldo anterior sigue vigente. Si el XI o una noticia lo desmontan, usa "
+            "`\"respaldo_descartado\": \"motivo\"`.", ""]
+
+
+def _previous_backup(refresh_root: Path, current_output: Path, fixture_id: int) -> dict | None:
+    """Último respaldo que eligió un cierre anterior de este partido, con su cuota de entonces y los jugadores en
+    disputa si espera el once (2026-12-25). None si no hay o si un cierre posterior lo descartó."""
+    from bet_engine.context.cierre_decision_schema import extract_decision_block, validate_cierre_llm_markdown
+
+    def with_lineup(folder: Path) -> bool:
+        try:
+            state = json.loads((folder / str(fixture_id) / "estado.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return bool((state.get("lineup") or {}).get("confirmed_complete_22"))
+
+    found, resolved = None, False
+    folders = sorted((d for d in refresh_root.iterdir() if d.is_dir() and d.resolve() != current_output.resolve()),
+                     key=lambda d: d.name, reverse=True) if refresh_root.is_dir() else []
+    for folder in folders:
+        response = folder / str(fixture_id) / "resultado_cierre_llm.md"
+        if not response.is_file():
+            continue
+        text = response.read_text(encoding="utf-8")
+        block = validate_cierre_llm_markdown(text).get("decision_block")
+        if not block:
+            continue
+        catalog = folder / str(fixture_id) / "catalogo_cierre.json"
+        raw = extract_decision_block(text) or {}
+        if found is None and (block.get("respaldo_descartado")
+                              or ("pick_respaldo" in raw and raw["pick_respaldo"] is None and catalog.is_file())):
+            return None
+        backup = block.get("pick_respaldo")
+        if with_lineup(folder) and (backup or block.get("respaldo_ratificado")):
+            resolved = True  # ya se revisó con los 22 titulares: lo anterior deja de estar en disputa
+        if not backup:
+            continue
+        disputed = "" if resolved else lineup_dependency.players_label(backup.get("once"))
+        if found is not None:
+            # Repetir la misma selección sin once no resuelve la contradicción que declaró un cierre anterior.
+            if backup["selection_id"] != found["selection_id"]:
+                break
+            found["disputed"] = found["disputed"] or disputed
+            continue
+        try:
+            entries = json.loads(catalog.read_text(encoding="utf-8")).get("entries") or []
+        except (OSError, ValueError):
+            entries = []
+        entry = next((e for e in entries if e.get("selection_id") == backup["selection_id"]), None) or {}
+        found = {"refresh_id": folder.name, "selection_id": backup["selection_id"], "odd": entry.get("odd"),
+                 "label": f"{entry.get('market_header_literal')} → {entry.get('selection_literal')}" if entry else "",
+                 "disputed": disputed}
+    return found
+
+
+def _previous_backup_lines(backup: dict) -> list[str]:
+    lines = [f"- **Respaldo anterior (es lo que se juega):** `{backup['selection_id']}` {backup['label']} @ {backup['odd']} "
+             f"(`{backup['refresh_id']}`). Compruébalo también contra el XI: si aguanta, repite el mismo `pick_respaldo`; si "
+             "el XI lo desmonta, elige otro o escribe `\"respaldo_descartado\": \"motivo\"`."]
+    if backup["disputed"]:
+        lines.append(
+            f"- **ESPERA EL ONCE:** está en papel porque la prensa se contradecía sobre {backup['disputed']}. Di si cada uno es "
+            "titular, suplente o no está, y si el pick se sostiene con eso. Solo pasa a jugable si las dos alineaciones son "
+            "oficiales y lo mantienes: con el `pick_respaldo` repetido o, si el paquete está incompleto, con "
+            "`\"respaldo_ratificado\": \"motivo\"`. Sin las dos alineaciones no lo ratifiques.")
+    return lines
+
+
 def _previous_close_lines(previous: dict) -> list[str]:
     """Bloque del encargo cuando ya hubo cierre anticipado: modo solo-veto."""
     pick = f"`{previous['selection_id']}` {previous.get('selection_label') or ''} @ {previous.get('odd')}" \
@@ -2793,6 +2911,7 @@ def _previous_close_lines(previous: dict) -> list[str]:
         "ya colocada (`place-bet`) conserva su cuota: el veto solo afecta a lo no colocado.",
         "- Si era NO_BET: sigue siendo NO_BET salvo que el XI aporte un hecho nuevo, fuerte y fechado que el "
         "precio no recoja (`en_precio: false`); dilo explícitamente.",
+        *(_previous_backup_lines(previous["backup"]) if previous.get("backup") else []),
         "",
     ]
 
@@ -3473,7 +3592,8 @@ def refresh(args, steps):
             "audit_path": str(research_path),
             **{key: len(research_audit[key]) for key in ("accepted", "rejected", "ignored")},
             "accepted_reports": [
-                {"source": r.get("source"), "path": r.get("path"), "sha256": r.get("sha256")}
+                {"source": r.get("source"), "path": r.get("path"), "sha256": r.get("sha256"),
+                 "fuentes_enlazadas": r.get("source_domains")}
                 for r in research_audit["accepted"]
             ],
         }
@@ -3546,6 +3666,7 @@ def refresh(args, steps):
     cierre_payload = {"packet_id": packet_id, "eval_dir": str(run), "hour_madrid": slot.isoformat(),
                       "shortlist_path": str(shortlist_path), "shortlist_sha256": shortlist_digest,
                       "evaluated_at_utc": published.isoformat(), "lineup_mode": args.lineup_mode,
+                      "code_version": _code_version(root),
                       "bankroll_reference": bankroll_ref, "currency": currency_ref,
                       "boleta_json": str(boleta_json), "boleta_md": str(boleta_md),
                       "fixtures": results}
@@ -3570,6 +3691,8 @@ def refresh(args, steps):
         previous_close = None
         try:
             previous_close = _previous_close(output.parent, output, row["fixture_id"])
+            if previous_close:
+                previous_close["backup"] = _previous_backup(output.parent, output, row["fixture_id"])
         except OSError as exc:  # informativo: nunca bloquea el cierre
             print(f"  [WARN] {row['fixture_id']}: no se pudo leer el cierre anterior: {exc}")
         if previous_close:
@@ -3577,6 +3700,7 @@ def refresh(args, steps):
                   f"{previous_close['refresh_id']} ({previous_close['decision']}): este cierre es solo-veto.")
         lines = [
             f"# Revisión final · {row['fixture_id']} · {row['home']} – {row['away']}", "",
+            *_incomplete_packet_lines(row),
             *(_previous_close_lines(previous_close) if previous_close else []),
             f"Analiza exclusivamente el fixture {row['fixture_id']} y el Event ID {row['bwin_event_id']}. "
             "No incorpores candidatos, datos ni conclusiones de otros partidos del lote.",
@@ -3616,6 +3740,10 @@ def refresh(args, steps):
         ]
         for acc_rep in (row.get("research") or {}).get("accepted_reports") or []:
             lines.append(f"- Informe cualitativo aceptado ({acc_rep['source']}): `{acc_rep['path']}` · SHA-256 `{acc_rep['sha256']}`.")
+            if acc_rep.get("fuentes_enlazadas") == 0:
+                lines.append("  - **SIN FUENTES ENLAZADAS:** nadie puede comprobar lo que afirma. Trata sus bajas, alineaciones y "
+                             "árbitro como `NO_VERIFICADO` salvo que los confirme la ficha u otro informe, y no los uses "
+                             "para sumar puntos en `context_factors`.")
         if row.get("brief_cierre"):
             lines.append(f"- Dossier compacto de cierre (inicio rápido sin anclaje) `{row['brief_cierre']}`.")
         initial_dossier = ((previous_by_fixture.get(row["fixture_id"]) or {}).get("match_dossier") or {})
@@ -3749,6 +3877,11 @@ def refresh(args, steps):
             "explica en `reason` los datos que lo sostienen; si ninguno destaca, no lo pongas. Bwin anula el prop "
             "si el jugador no es titular.",
             "- " + _backup_pick_instruction(),
+            "- " + lineup_dependency.INSTRUCTION,
+            "- **Respaldo de un cierre anterior:** si ya había uno y ahora no lo sostienes ni eliges otro, escribe "
+            "`\"respaldo_descartado\": \"motivo\"`: deja de ser jugable. Si no pudiste revisarlo, no pongas la clave.",
+            "- **Informes usados:** añade `\"informes_usados\": [\"<nombre del archivo>\"]` con los informes aceptados en los "
+            "que te apoyas (`[]` si ninguno).",
             "- **Firma del analista:** añade al bloque JSON final `\"analista\": \"gemini_carbon\"`, "
             "`\"deepseek_api\"` o `\"claude_code\"` (quién escribe este cierre). Se usa para medir qué analista "
             "acierta más; la consola o el hook de Claude Code la graban también solos.",

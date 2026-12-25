@@ -113,7 +113,13 @@ def _pick(type_: str, **fields: Any) -> dict[str, Any]:
             "analista": None, "analista_origen": None,
             # 2026-12-21: la casa retiró la selección antes del inicio (captura de cierre) y su sustituto.
             "retirado_por_la_casa": False, "nota_retirada": None, "razonamiento": None,
-            "sustituido_por": None, "sustituye_a": None}
+            "sustituido_por": None, "sustituye_a": None,
+            # 2026-12-25: registrado a la hora del inicio o después (no cuenta) y respaldo que un cierre
+            # posterior descartó sin elegir otro (deja de ser jugable). `pick_validity`.
+            "coste_pct": None,  # lo que pagas de más por la cuota, en % (solo picks desde el 2026-12-25)
+            "fuera_de_plazo": False, "descartado_por_cierre": False, "nota_descarte": None,
+            # 2026-12-25: en papel porque la prensa se contradice sobre un jugador clave (`lineup_dependency`).
+            "espera_once": False, "once": None, "once_confirmado_utc": None, "once_limite_utc": None}
     base.update(fields)
     return base
 
@@ -167,6 +173,11 @@ def final_scores(outputs_root: Path, fixture_ids: set[int], db_path: Path | None
     return out
 
 
+def _cost(row: dict[str, Any]) -> float | None:
+    price, odd = _num(row.get("p_price")), _num(row.get("odd_at_pivot"))
+    return round((1.0 - price * odd) * 100, 1) if price is not None and odd else None
+
+
 def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | None = None,
                packet_id: str | None = None, fixture_id: int | None = None,
                outputs_root: Path | None = None) -> dict[str, Any]:
@@ -177,7 +188,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     if not db_path.is_file():
         return {"db": str(db_path), "matches": [], "counts": {}}
     from bet_engine.context import paper_pick_rules
-    from bet_engine.ledger import epoch, llm_pivots
+    from bet_engine.ledger import epoch, llm_pivots, pick_validity
 
     # 2026-12-18: lo anterior a la versión actual del flujo no se lista ni cuenta (`config/ledger_epoch.json`).
     no_range = date_from is None and date_to is None
@@ -190,6 +201,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         decisions = _rows(conn, "SELECT * FROM llm_decisions ORDER BY id")
         pivots = _rows(conn, "SELECT * FROM llm_pivots ORDER BY id")
         fixtures = {r["fixture_id"]: r for r in _rows(conn, "SELECT * FROM fixtures")}
+        discarded = pick_validity.discards(conn)
 
     if packet_id:
         shortlist = [r for r in shortlist if r.get("packet_id") == packet_id]
@@ -317,22 +329,25 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             refresh_id=r.get("refresh_id"), vigente=r.get("refresh_id") == latest_refresh.get(fid),
             analista=r.get("analyst") or "no_declarado", analista_origen=r.get("analyst_origin"), estado=estado, **_settlement(fid, r.get("selection_id"))))
 
-    # El respaldo vigente es el último registrado del partido (como en pivots-report).
-    last_backup: dict[int, int] = {}
+    # El respaldo vigente es el último registrado en plazo de un partido no descartado (como en pivots-report).
+    last_backup = {fid: r["id"] for fid, r in pick_validity.current_backups(pivots, discarded).items()}
     paper_backups = llm_pivots.paper_backup_fixtures(shortlist)
-    for r in pivots:
-        if r.get("kind") == "RESPALDO":
-            last_backup[r["fixture_id"]] = r["id"]
     for r in pivots:
         fid = r["fixture_id"]
         type_ = _PIVOT_KIND_TO_TYPE.get(str(r.get("kind") or "PIVOT").upper())
         if fid not in wanted or type_ is None:
             continue
+        late = pick_validity.is_late(r)
+        dropped = type_ == "RESPALDO" and not late and fid in discarded
         vigente = (r["id"] == last_backup.get(fid) if type_ == "RESPALDO"
-                   else _base_refresh(r.get("refresh_id")) == latest_refresh.get(fid))
+                   else _base_refresh(r.get("refresh_id")) == latest_refresh.get(fid) and not late)
         family = r.get("market_family") or (observed.get((fid, r.get("selection_id"))) or {}).get("market_family")
         if type_ == "RESPALDO" and fid in paper_backups:
             type_ = "RESPALDO_PAPEL"  # se mide, no se juega ni se publica
+        waits = type_ == "RESPALDO" and pick_validity.waits_lineup(r)
+        if waits:
+            type_ = "RESPALDO_PAPEL"
+        limit = pick_validity.lineup_deadline(r.get("kickoff_utc")) if r.get("lineup_wait") else None
         picks[fid].append(_pick(
             type_, casa=llm_pivots.house_of(r), cuota_cierre=_num(r.get("odd_close")),
             analista=r.get("analyst") or "no_declarado", analista_origen=r.get("analyst_origin"),
@@ -341,11 +356,17 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             selection_id=r.get("selection_id"), mercado=r.get("market_header_literal"),
             seleccion=r.get("selection_literal"), cuota=_num(r.get("odd_at_pivot")), p_motor=_num(r.get("p_model")),
             p_ancla=_num(r.get("p_anchor")), p_llm=_num(r.get("p_llm")), context_pp=_num(r.get("context_pp")),
-            stake_pct=0.0, decision=r.get("llm_decision"), motivo=(r.get("reason") or "")[:900] or None,
+            coste_pct=_cost(r), stake_pct=0.0, decision=r.get("llm_decision"), motivo=(r.get("reason") or "")[:900] or None,
             refresh_id=_base_refresh(r.get("refresh_id")), vigente=vigente,
             estado=_state(r.get("settlement_status"), r.get("result")), profit_units=_num(r.get("profit_units")),
             clv_pct=_num(r.get("clv_pct")), registrado_utc=r.get("registered_at_utc"),
             liquidacion=_settled_state(r.get("settlement_status"), r.get("result")),
+            es_apuesta=type_ == "RESPALDO" and not late and not dropped,
+            fuera_de_plazo=late, descartado_por_cierre=dropped,
+            nota_descarte=discarded[fid].get("reason") if dropped else None,
+            espera_once=waits, once=llm_pivots._lineup_doc(r) or None, once_confirmado_utc=r.get("lineup_confirmed_utc"),
+            once_limite_utc=limit.isoformat() if limit else None,
+            **({"tipo_label": "Respaldo en papel (espera el once)"} if waits else {}),
             retirado_por_la_casa=r.get("settlement_status") == "WITHDRAWN",
             nota_retirada=r.get("settlement_note") if r.get("settlement_status") == "WITHDRAWN" else None,
             # Sin dinero: ¿habría acertado el razonamiento? (se puntúa tras el partido, `settle_pivots`).
@@ -409,6 +430,8 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     for m in matches:
         if m.get("pick_jugable"):
             m["pick_jugable"]["carril"] = lane["lane"]
+            # Con el freno puesto el pick se sigue midiendo, pero no se juega: 0 unidades.
+            m["pick_jugable"]["unidades"] = lane["lane"]["stake_units"] if lane["lane"]["playable"] else 0.0
     return {"db": str(db_path), "matches": matches, "counts": dict(counts),
             "desde_version_actual": str(epoch.start()) if epoch.start() else None,
             "descartados_resumen": veto_summary(matches),
@@ -442,9 +465,19 @@ def _playable(items: list[dict[str, Any]], ranking: dict[str, Any]) -> dict[str,
         return {"pick_jugable": None, "top_es_jugable": False,
                 "sin_pick_jugable_motivo": "RESPALDO_RETIRADO_POR_LA_CASA"}
     if pick is None:
+        waiting = next((p for p in items if p.get("vigente") and p.get("espera_once")), None)
+        if waiting:
+            limit = _parse_dt(waiting.get("once_limite_utc"))
+            over = limit is not None and datetime.now(timezone.utc) > limit
+            return {"pick_jugable": None, "top_es_jugable": False,
+                    "sin_pick_jugable_motivo": "RESPALDO_PAPEL_SIN_ONCE" if over else "RESPALDO_ESPERA_ONCE"}
         paper = any(p.get("vigente") and p.get("tipo") == "RESPALDO_PAPEL" for p in items)
-        return {"pick_jugable": None, "top_es_jugable": False,
-                "sin_pick_jugable_motivo": "RESPALDO_SOLO_EN_PAPEL" if paper else "SIN_RESPALDO_VIGENTE"}
+        reason = ("RESPALDO_SOLO_EN_PAPEL" if paper
+                  else "RESPALDO_DESCARTADO_EN_CIERRE" if any(p.get("descartado_por_cierre") for p in items)
+                  else "RESPALDO_FUERA_DE_PLAZO" if any(p.get("fuera_de_plazo") and p.get("tipo") == "RESPALDO"
+                                                         for p in items)
+                  else "SIN_RESPALDO_VIGENTE")
+        return {"pick_jugable": None, "top_es_jugable": False, "sin_pick_jugable_motivo": reason}
     r = pick.get("ranking") or {}
     from bet_engine.ledger import pick_ranking
 

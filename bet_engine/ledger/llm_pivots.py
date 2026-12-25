@@ -19,12 +19,13 @@ Tabla aditiva `llm_pivots` (CREATE TABLE IF NOT EXISTS); no toca otras tablas.
 
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from bet_engine.ledger import epoch, store
+from bet_engine.ledger import epoch, pick_validity, store
 
 MIN_PIVOTS = 50  # liquidados antes de plantearse un carril con stake
 MIN_CLV_N = 30  # pivotes con cuota posterior conocida para fiar el CLV medio
@@ -82,6 +83,8 @@ def ensure_table(db_path: Path | str) -> None:
     store.init_db(db_path)
     with closing(store._connect(db_path)) as conn:
         conn.executescript(_SCHEMA)
+        conn.executescript(pick_validity.SCHEMA)
+        conn.executescript(_LANE_SCHEMA)
         # Migración aditiva (2026-12-05): `kind` distingue pivotes en papel (PIVOT) de los picks
         # propios del cierre (PICK_LLM); `p_llm` guarda la probabilidad que declaró el LLM.
         cols = {r[1] for r in conn.execute("PRAGMA table_info(llm_pivots)")}
@@ -96,7 +99,12 @@ def ensure_table(db_path: Path | str) -> None:
         for col, sql_type in (("p_anchor", "REAL"), ("anchor_source", "TEXT"), ("context_pp", "REAL"),
                               ("settlement_source", "TEXT"), ("settlement_note", "TEXT"),
                               # 2026-12-14: quién escribió el cierre del que sale el pick (`analyst_mark`).
-                              ("analyst", "TEXT"), ("analyst_origin", "TEXT")):
+                              ("analyst", "TEXT"), ("analyst_origin", "TEXT"),
+                              # 2026-12-25: precio sin margen al registrar, en sombra frente al ancla con rachas.
+                              ("p_price", "REAL"),
+                              # 2026-12-25: respaldo que espera el once por prensa contradictoria (1), qué declaró el
+                              # cierre (JSON con jugadores y señales) y cuándo se revisó con los 22 titulares.
+                              ("lineup_wait", "INTEGER"), ("lineup_json", "TEXT"), ("lineup_confirmed_utc", "TEXT")):
             if col not in cols:
                 conn.execute(f"ALTER TABLE llm_pivots ADD COLUMN {col} {sql_type}")
         conn.commit()
@@ -147,13 +155,19 @@ _KIND_GROUPS = {"PICK_LLM": ("PICK_LLM", "AJUSTE_LLM"), "AJUSTE_LLM": ("PICK_LLM
 
 def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kickoff_utc: str | None,
                   llm_decision: str | None, vetoed_selection_id: str | None, pivots: list[dict[str, Any]],
-                  response_path: str | None = None, kind: str = "PIVOT") -> dict[str, int]:
+                  response_path: str | None = None, kind: str = "PIVOT", now_utc: str | None = None) -> dict[str, int]:
     """Registra pivotes ya resueltos. Idempotente por (fixture, refresh, selección): repetir
     `check-cierre-decision` actualiza motivo, ajustes y, mientras no esté liquidado, la cuota y el modelo
     (la decisión vigente manda). Las filas del mismo refresh y tipo que la nueva respuesta ya no incluye
-    se borran si siguen sin liquidar; las liquidadas se conservan."""
+    se borran si siguen sin liquidar; las liquidadas se conservan.
+
+    Con el partido empezado (auditoría, 2026-12-25) nada de lo ya registrado cambia ni se borra (`frozen`), y
+    una fila nueva entra solo como constancia: su `registered_at_utc` la deja fuera de toda cuenta (`late`,
+    `pick_validity.is_late`)."""
     ensure_table(db_path)
     counters = {"inserted": 0, "updated": 0}
+    stamp = now_utc or _now()
+    started = pick_validity.has_started(kickoff_utc, stamp)
     group = _KIND_GROUPS.get(kind, (kind,))
     from bet_engine.analytics import analyst_mark
 
@@ -166,6 +180,9 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
             existing = conn.execute(
                 "SELECT id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? AND selection_id = ?",
                 (int(fixture_id), str(refresh_id), p["selection_id"])).fetchone()
+            if existing and started:
+                counters["frozen"] = counters.get("frozen", 0) + 1
+                continue
             if existing:
                 conn.execute("UPDATE llm_pivots SET reason = ?, llm_decision = ?, response_path = ?, analyst = ?, "
                              "analyst_origin = ? WHERE id = ?",
@@ -176,6 +193,12 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                     "market_header_literal = ?, selection_literal = ? WHERE id = ? AND settlement_status IS NULL",
                     (p.get("odd_at_pivot"), p.get("captured_at_utc"), p.get("p_model"), p.get("fair_odd_model"),
                      p.get("market_header_literal"), p.get("selection_literal"), existing["id"]))
+                if p.get("p_price") is not None:
+                    conn.execute("UPDATE llm_pivots SET p_price = ? WHERE id = ? AND settlement_status IS NULL",
+                                 (p["p_price"], existing["id"]))
+                if "lineup_wait" in p:
+                    conn.execute("UPDATE llm_pivots SET lineup_wait = ?, lineup_json = ? WHERE id = ? "
+                                 "AND settlement_status IS NULL", (p["lineup_wait"], p.get("lineup_json"), existing["id"]))
                 # Repetir el check tras corregir los factores actualiza el ajuste; la cuota sigue siendo
                 # la del primer registro.
                 if p.get("context_pp") is not None:
@@ -192,10 +215,12 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                 continue
             row = {"fixture_id": int(fixture_id), "refresh_id": str(refresh_id),
                    "vetoed_selection_id": vetoed_selection_id, "llm_decision": llm_decision,
-                   "kickoff_utc": kickoff_utc, "registered_at_utc": _now(), "response_path": response_path,
+                   "kickoff_utc": kickoff_utc, "registered_at_utc": stamp, "response_path": response_path,
                    "kind": kind, "analyst": analyst, "analyst_origin": analyst_origin,
                    "p_llm": p.get("p_llm"), "p_anchor": p.get("p_anchor"),
                    "anchor_source": p.get("anchor_source"), "context_pp": p.get("context_pp"),
+                   "p_price": p.get("p_price"), "lineup_wait": p.get("lineup_wait"),
+                   "lineup_json": p.get("lineup_json"),
                    **{k: p.get(k) for k in ("selection_id", "reason", "market_family", "canonical_key",
                                              "market_header_literal", "selection_literal",
                                              "settlement_status_contract", "odd_at_pivot", "captured_at_utc",
@@ -203,7 +228,13 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
             conn.execute(f"INSERT INTO llm_pivots ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                          tuple(row.values()))
             counters["inserted"] += 1
-        if keep_ids:
+            if started:
+                counters["late"] = counters.get("late", 0) + 1
+        if kind == KIND_BACKUP and pivots and not started:
+            # Un respaldo nuevo y en plazo deja sin efecto el descarte anterior del partido.
+            conn.execute("UPDATE backup_discards SET revoked_at_utc = ? WHERE fixture_id = ? "
+                         "AND revoked_at_utc IS NULL", (stamp, int(fixture_id)))
+        if keep_ids and not started:
             marks = ", ".join("?" for _ in group)
             stale = conn.execute(
                 f"SELECT id, selection_id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? "
@@ -219,6 +250,55 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
             artifact_store.store_closing(conn, response_path, int(fixture_id))
         conn.commit()
     return counters
+
+
+def record_backup_discard(db_path: Path | str, *, fixture_id: int, refresh_id: str, kickoff_utc: str | None,
+                          reason: str | None = None, now_utc: str | None = None) -> dict[str, Any]:
+    """Guarda que un cierre válido descarta el respaldo del partido sin elegir otro (auditoría, 2026-12-25): el
+    anterior deja de ser jugable y no cuenta, pero su fila se conserva. Con el partido empezado no hace nada.
+    Devuelve `{estado, anterior}`: DESCARTADO, FUERA_DE_PLAZO o SIN_RESPALDO_PREVIO."""
+    ensure_table(db_path)
+    stamp = now_utc or _now()
+    previous = pick_validity.current_backups(pivots(db_path, "fixture_id = ?", (int(fixture_id),))).get(int(fixture_id))
+    if pick_validity.has_started(kickoff_utc, stamp):
+        return {"estado": "FUERA_DE_PLAZO", "anterior": previous}
+    if previous is None:
+        return {"estado": "SIN_RESPALDO_PREVIO", "anterior": None}
+    with closing(store._connect(db_path)) as conn:
+        conn.execute("INSERT INTO backup_discards (fixture_id, refresh_id, reason, registered_at_utc) "
+                     "VALUES (?, ?, ?, ?) ON CONFLICT(fixture_id, refresh_id) DO UPDATE SET reason = excluded.reason, "
+                     "registered_at_utc = excluded.registered_at_utc, revoked_at_utc = NULL",
+                     (int(fixture_id), str(refresh_id), reason, stamp))
+        conn.commit()
+    return {"estado": "DESCARTADO", "anterior": previous}
+
+
+def confirm_backup_lineup(db_path: Path | str, *, fixture_id: int, now_utc: str | None = None) -> dict[str, Any]:
+    """Un cierre con los 22 titulares mantiene el respaldo que esperaba el once: pasa a jugable. Devuelve
+    `{estado, anterior}`: CONFIRMADO, FUERA_DE_PLAZO, NO_ESPERABA o SIN_RESPALDO_PREVIO."""
+    ensure_table(db_path)
+    stamp = now_utc or _now()
+    previous = pick_validity.current_backups(pivots(db_path, "fixture_id = ?", (int(fixture_id),)),
+                                             discarded_backups(db_path)).get(int(fixture_id))
+    if previous is None:
+        return {"estado": "SIN_RESPALDO_PREVIO", "anterior": None}
+    if not pick_validity.waits_lineup(previous):
+        return {"estado": "NO_ESPERABA", "anterior": previous}
+    if pick_validity.lineup_too_late(previous.get("kickoff_utc"), stamp):
+        return {"estado": "FUERA_DE_PLAZO", "anterior": previous}
+    with closing(store._connect(db_path)) as conn:
+        conn.execute("UPDATE llm_pivots SET lineup_confirmed_utc = ? WHERE id = ? AND settlement_status IS NULL",
+                     (stamp, previous["id"]))
+        conn.commit()
+    return {"estado": "CONFIRMADO", "anterior": previous}
+
+
+def discarded_backups(db_path: Path | str) -> dict[int, dict[str, Any]]:
+    """{fixture_id: descarte vigente}. Solo lectura."""
+    if not Path(db_path).is_file():
+        return {}
+    with closing(store._connect(db_path)) as conn:
+        return pick_validity.discards(conn)
 
 
 def pivots(db_path: Path | str, where_sql: str = "", params: tuple = ()) -> list[dict[str, Any]]:
@@ -525,7 +605,7 @@ def pivots_report(db_path: Path | str, kind: str | None = None, casa: str | None
     """Resumen para decidir con datos si un carril de pivote merece stake. `kind` filtra PIVOT o
     PICK_LLM (None: ambos juntos; los AJUSTE_LLM no son apuestas y nunca entran aquí, ver
     `adjustment_report`). Las tablas antiguas sin `kind` cuentan como PIVOT."""
-    rows = _rows_for_house([r for r in epoch.current_rows(pivots(db_path))
+    rows = _rows_for_house([r for r in pick_validity.countable(pivots(db_path))
                             if (r.get("kind") or "PIVOT") != KIND_ADJUSTMENT
                             and (kind is None or (r.get("kind") or "PIVOT") == kind)], casa)
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED"]
@@ -568,7 +648,7 @@ def adjustment_report(db_path: Path | str, casa: str | None = None) -> dict[str,
     el Brier del ancla (`p_anchor`) con el del ancla ajustada (`p_llm`). Solo los ajustes con pp
     distinto de 0 dicen algo: con pp 0 ambos Brier coinciden. Es la evidencia para decidir si el
     umbral del PICK_LLM (`pp_para_pick_llm`) puede bajar o debe subir; nunca cambia nada solo."""
-    every = _rows_for_house(epoch.current_rows(pivots(db_path)), casa)
+    every = _rows_for_house(pick_validity.countable(pivots(db_path)), casa)
     rows = [r for r in every
             if (r.get("kind") or "PIVOT") in (KIND_ADJUSTMENT, "PICK_LLM")
             and r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)
@@ -602,7 +682,34 @@ def adjustment_report(db_path: Path | str, casa: str | None = None) -> dict[str,
     }
 
 
-KIND_BACKUP = "RESPALDO"
+MIN_PRICE_SHADOW_FIXTURES = 100
+
+
+def price_shadow_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any]:
+    """En sombra (auditoría, 2026-12-25): ¿acierta más el ancla con el empuje de rachas o solo el precio? Compara el
+    Brier de `p_anchor` con el de `p_price` en las selecciones liquidadas donde difieren, una vez por selección y
+    partido. No cambia ningún ancla: el empuje se retira o se queda cuando lo decidas con estos datos."""
+    seen: dict[tuple, dict[str, Any]] = {}
+    for r in _rows_for_house(pick_validity.countable(pivots(db_path)), casa):
+        if (r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1) and r.get("p_price") is not None
+                and r.get("p_anchor") is not None and abs(r["p_anchor"] - r["p_price"]) > 1e-6):
+            seen[(r["fixture_id"], r["selection_id"])] = r
+    rows = list(seen.values())
+    fixtures = len({r["fixture_id"] for r in rows})
+
+    def brier(key: str) -> float | None:
+        return round(sum((float(r[key]) - int(r["result"])) ** 2 for r in rows) / len(rows), 5) if rows else None
+
+    with_data, price = brier("p_anchor"), brier("p_price")
+    if fixtures < MIN_PRICE_SHADOW_FIXTURES:
+        gate = f"ACUMULANDO ({fixtures}/{MIN_PRICE_SHADOW_FIXTURES} partidos)"
+    else:
+        gate = "EL_PRECIO_SOLO_ES_IGUAL_O_MEJOR (candidato a quitar el empuje)" if price <= with_data else "EL_EMPUJE_MEJORA_AL_PRECIO"
+    return {"selections": len(rows), "fixtures": fixtures, "brier_anchor": with_data, "brier_price_only": price,
+            "gate": gate}
+
+
+KIND_BACKUP = pick_validity.KIND_BACKUP
 # Respaldos de los candidatos `extra` de lotes grandes (decisión del usuario, 2026-12-23): se miden aparte y no
 # se juegan hasta tener esta muestra. Al llegar, decide el usuario; nada cambia solo.
 MIN_EXTRA_BACKUPS = 30
@@ -620,6 +727,39 @@ def paper_backup_fixtures(shortlist_rows: Iterable[dict[str, Any]]) -> set[int]:
     return {fid for fid, (_, role) in latest.items() if role == "extra"}
 
 
+def _lineup_doc(row: dict[str, Any]) -> dict[str, Any]:
+    try:
+        doc = json.loads(row.get("lineup_json") or "{}")
+    except ValueError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def lineup_signals_report(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Acierto de los respaldos vigentes según lo que el cierre declaró sobre el once (2026-12-25). Solo mide.
+    Un pick puede estar en varias señales. Los anteriores a la regla no declararon nada y no aparecen."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        if r.get("lineup_json") is None:
+            continue
+        doc = _lineup_doc(r)
+        keys = list(doc.get("senales") or [])
+        if doc.get("prensa_contradictoria"):
+            keys.append("PRENSA_CONTRADICTORIA")
+        if doc.get("sin_declarar"):
+            keys.append("SIN_DECLARAR")
+        for key in keys or ["NINGUNA"]:
+            groups.setdefault(key, []).append(r)
+    return {k: _paper_summary(v) for k, v in sorted(groups.items())}
+
+
+def _paper_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    out = _extra_summary(rows)
+    if out["settled"] >= MIN_EXTRA_BACKUPS:
+        out["gate"] = "MUESTRA_COMPLETA (decide tú si cambia la regla)"
+    return out
+
+
 def _extra_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)]
     n = len(settled)
@@ -633,30 +773,34 @@ def _extra_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any]:
+def backup_report(db_path: Path | str, casa: str | None = None, *, now_utc: str | None = None) -> dict[str, Any]:
     """¿Lo más probable tras el análisis acierta más de lo que exige la cuota? (pick de respaldo,
     decisión del usuario 2026-12-08). Compara el acierto real de los RESPALDO liquidados con:
     - la probabilidad que exige la cuota (1/cuota media): por encima = gana dinero a la larga;
     - el ancla media (precio sin margen o p calibrada): por encima = el análisis elige mejor que el
       precio aunque no llegue a cubrir el margen de Bwin.
     Y el Brier del ancla frente al del ancla ajustada por el analista. Nunca habilita nada solo."""
-    # Uno por partido: si el sin-xi y el T-75 registraron respaldo, cuenta el último (el más informado).
-    latest: dict[int, dict[str, Any]] = {}
-    for r in _rows_for_house(epoch.current_rows(pivots(db_path)), casa):
-        if (r.get("kind") or "PIVOT") != KIND_BACKUP:
-            continue
-        prev = latest.get(r["fixture_id"])
-        if prev is None or (r.get("registered_at_utc") or "", r["id"]) > (prev.get("registered_at_utc") or "", prev["id"]):
-            latest[r["fixture_id"]] = r
+    # Uno por partido: si el sin-xi y el T-75 registraron respaldo, cuenta el último (el más informado). Los
+    # registrados tras el inicio y los descartados por un cierre posterior no cuentan (`pick_validity`).
+    current_all = [r for r in epoch.current_rows(pivots(db_path)) if (r.get("kind") or "PIVOT") == KIND_BACKUP]
+    all_backups = _rows_for_house(current_all, casa)
+    in_time = pick_validity.countable(all_backups)
+    discarded = discarded_backups(db_path)
+    latest = pick_validity.current_backups(in_time, discarded)
     paper = paper_backup_fixtures(store.fetch_shortlist_candidates(db_path))
     extra_rows = [r for r in latest.values() if r["fixture_id"] in paper]
     rows = [r for r in latest.values() if r["fixture_id"] not in paper]
+    # 2026-12-25: los que esperan el once por prensa contradictoria tampoco se juegan; se miden aparte.
+    waiting = [r for r in rows if pick_validity.waits_lineup(r)]
+    rows = [r for r in rows if not pick_validity.waits_lineup(r)]
     # Respaldos que la casa retiró antes del inicio (cualquiera, aunque luego hubiera sustituto): se cuentan
     # aparte y su acierto «de razonamiento» (sin dinero) tampoco entra en el acierto de apuestas.
-    withdrawn_all = [r for r in _rows_for_house(epoch.current_rows(pivots(db_path)), casa)
-                     if (r.get("kind") or "PIVOT") == KIND_BACKUP and r.get("settlement_status") == STATUS_WITHDRAWN]
+    withdrawn_all = [r for r in in_time if r.get("settlement_status") == STATUS_WITHDRAWN]
     scored_w = [r for r in withdrawn_all if r.get("result") in (0, 1)]
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)]
+    # El freno es uno solo para todo el carril: no se parte por casa.
+    lane_rows = [r for fid, r in pick_validity.current_backups(current_all, discarded).items()
+                 if fid not in paper and not pick_validity.waits_lineup(r)]
     n = len(settled)
     wins = sum(int(r["result"]) for r in settled)
     with_clv = [float(r["clv_pct"]) for r in rows if r.get("clv_pct") is not None]
@@ -696,13 +840,17 @@ def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any
         "withdrawn": len(withdrawn_all), "withdrawn_scored": len(scored_w),
         "withdrawn_hit_rate": (round(sum(int(r["result"]) for r in scored_w) / len(scored_w), 4) if scored_w else None),
         "pending": sum(1 for r in rows if r.get("settlement_status") is None),
+        # No cuentan en nada: registrados a la hora del inicio o después, y descartados por un cierre posterior.
+        "late": len({r["fixture_id"] for r in all_backups if pick_validity.is_late(r)}),
+        "discarded": len({r["fixture_id"] for r in in_time} & set(discarded)),
         "hit_rate": hit, "implied_by_odds": implied, "mean_anchor": anchor,
         "avg_odd": mean([float(r["odd_at_pivot"]) for r in settled]),
         "profit_units_flat": profit, "roi_flat": roi, "clv_n": len(with_clv), "clv_mean": clv,
         "brier_anchor": brier("p_anchor"), "brier_adjusted": brier("p_llm"),
         "by_family": by_family, "by_house": by_house(settled), "gate": gate,
         "extra_big_batches": _extra_summary(extra_rows),
-        "lane": backup_lane_status(settled),
+        "waiting_lineup": _paper_summary(waiting), "lineup_signals": lineup_signals_report(list(latest.values())),
+        "lane": backup_lane_status(lane_rows, reviews=lane_reviews(db_path), now_utc=now_utc),
     }
 
 
@@ -711,25 +859,109 @@ def backup_report(db_path: Path | str, casa: str | None = None) -> dict[str, Any
 # llega a BACKUP_STOP_LOSS_UNITS, se pausa (vuelve a papel) hasta la revisión. Nunca sube la unidad solo.
 BACKUP_STAKE_UNITS = 1.0
 BACKUP_STOP_LOSS_UNITS = 6.0
+LANE_BACKUP = "RESPALDO"
+
+LANE_PLAYABLE, LANE_HELD, LANE_PAUSED = "JUGABLE", "RETENIDO", "PAUSADO"
+
+_LANE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS lane_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lane TEXT NOT NULL,
+    reviewed_at_utc TEXT NOT NULL,
+    note TEXT NOT NULL,
+    balance_units REAL,
+    drawdown_units REAL
+);
+"""
 
 
-def backup_lane_status(settled: list[dict[str, Any]]) -> dict[str, Any]:
-    """Saldo acumulado del respaldo en orden de partido, máximo, caída actual y si sigue jugable."""
-    ordered = sorted(settled, key=lambda r: (str(r.get("kickoff_utc") or ""), r.get("id") or 0))
-    balance = peak = 0.0
-    worst = 0.0
-    for r in ordered:
-        balance += float(r.get("profit_units") or 0.0) * BACKUP_STAKE_UNITS
-        peak = max(peak, balance)
-        worst = max(worst, peak - balance)
+def lane_reviews(db_path: Path | str) -> list[dict[str, Any]]:
+    """Revisiones con las que el usuario reactivó el carril. Solo lectura; [] si aún no hay ninguna."""
+    if not Path(db_path).is_file():
+        return []
+    with closing(store._connect(db_path)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lane_reviews'").fetchone() is None:
+            return []
+        return [dict(r) for r in conn.execute("SELECT * FROM lane_reviews WHERE lane = ? ORDER BY reviewed_at_utc, id",
+                                              (LANE_BACKUP,))]
+
+
+def backup_lane_status(rows: list[dict[str, Any]], *, reviews: Iterable[dict[str, Any]] = (),
+                       now_utc: str | None = None) -> dict[str, Any]:
+    """Saldo acumulado del respaldo en orden de partido, máximo, caída y si sigue jugable.
+
+    Auditoría del 2026-12-25: el freno saltó el 13-12, se siguieron registrando apuestas y se reactivó solo el
+    15-12 porque los picks en papel ganaron. Ahora:
+    - **PAUSADO** es permanente: basta con que la caída haya llegado al límite una vez. Solo lo levanta una
+      revisión del usuario (`ledger_cli.py lane-resume`), y desde ella el máximo y la caída empiezan de cero.
+    - **RETENIDO**: contando como perdidos los picks ya empezados y sin liquidar, la caída llegaría al límite. Es
+      temporal: se resuelve al liquidarlos. En las dos situaciones no se juega nada nuevo.
+    `status` empieza por «PAUSADO» en ambas porque la consola lo lee así; `state` las distingue."""
+    settled = sorted((r for r in rows if r.get("profit_units") is not None and r.get("settlement_status") != STATUS_WITHDRAWN),
+                     key=lambda r: (str(r.get("kickoff_utc") or ""), r.get("id") or 0))
+    now = now_utc or _now()
+    in_play = [r for r in rows if r.get("settlement_status") is None and r.get("profit_units") is None
+               and pick_validity.has_started(r.get("kickoff_utc"), now)]
+    stops = [s for s in (pick_validity.parse_utc(x.get("reviewed_at_utc")) for x in reviews) if s]
+    balance = peak = worst = 0.0
+    paused_since: str | None = None
+    drawdown_at_pause: float | None = None
+
+    def known_at(row: dict[str, Any]) -> datetime | None:
+        return pick_validity.parse_utc(row.get("settled_utc")) or pick_validity.parse_utc(row.get("kickoff_utc"))
+
+    pending = list(settled)
+    for stop in [*sorted(stops), None]:
+        # Lo que ya se conocía al revisar va antes de la revisión, aunque se jugara a la vez que otros.
+        batch = [r for r in pending if stop is None or (known_at(r) is not None and known_at(r) <= stop)]
+        pending = [r for r in pending if r not in batch]
+        for r in batch:
+            balance += float(r.get("profit_units") or 0.0) * BACKUP_STAKE_UNITS
+            peak = max(peak, balance)
+            worst = max(worst, peak - balance)
+            if paused_since is None and round(peak - balance, 4) >= BACKUP_STOP_LOSS_UNITS:
+                paused_since, drawdown_at_pause = r.get("kickoff_utc"), round(peak - balance, 4)
+        if stop is not None:
+            peak, paused_since, drawdown_at_pause = balance, None, None
     drawdown = round(peak - balance, 4)
-    paused = drawdown >= BACKUP_STOP_LOSS_UNITS
+    if_lost = round(drawdown + len(in_play) * BACKUP_STAKE_UNITS, 4)
+    if paused_since is not None:
+        state = LANE_PAUSED
+        day = epoch.madrid_day(paused_since)
+        status = (f"PAUSADO (la caída llegó a {drawdown_at_pause:.1f} u" + (f" el {day:%d-%m-%Y}" if day else "")
+                  + ": vuelve a papel hasta que lo revises y lo reactives)")
+    elif if_lost >= BACKUP_STOP_LOSS_UNITS and in_play:
+        state = LANE_HELD
+        status = (f"PAUSADO (retenido: {len(in_play)} pick(s) empezados sin liquidar; si se pierden, la caída sería de "
+                  f"{if_lost:.1f} u. Liquida los resultados)")
+    else:
+        state = LANE_PLAYABLE
+        status = "JUGABLE a {:.0f} u (caída actual {:.1f} u de {:.0f} u de freno)".format(
+            BACKUP_STAKE_UNITS, drawdown, BACKUP_STOP_LOSS_UNITS)
     return {
         "stake_units": BACKUP_STAKE_UNITS, "stop_loss_units": BACKUP_STOP_LOSS_UNITS,
         "balance_units": round(balance, 4), "peak_units": round(peak, 4),
         "drawdown_units": drawdown, "max_drawdown_units": round(worst, 4),
-        "status": ("PAUSADO (caída de {:.1f} u desde el máximo: vuelve a papel hasta la revisión)".format(drawdown)
-                   if paused else
-                   "JUGABLE a {:.0f} u (caída actual {:.1f} u de {:.0f} u de freno)".format(
-                       BACKUP_STAKE_UNITS, drawdown, BACKUP_STOP_LOSS_UNITS)),
+        "state": state, "playable": state == LANE_PLAYABLE, "paused_since_utc": paused_since,
+        "drawdown_at_pause_units": drawdown_at_pause,
+        "in_play": len(in_play), "drawdown_if_in_play_lost": if_lost,
+        "last_review_utc": max(stops).isoformat() if stops else None,
+        "status": status,
     }
+
+
+def resume_backup_lane(db_path: Path | str, note: str, *, now_utc: str | None = None) -> dict[str, Any]:
+    """Reactiva el carril pausado tras la revisión del usuario. Exige un motivo escrito y solo actúa si está
+    PAUSADO: un RETENIDO se resuelve liquidando los resultados. El freno vuelve a contar desde aquí."""
+    if not str(note or "").strip():
+        raise ValueError("falta el motivo de la revisión")
+    lane = backup_report(db_path, now_utc=now_utc)["lane"]
+    if lane["state"] != LANE_PAUSED:
+        raise ValueError(f"el carril no está en pausa por el freno ({lane['status']})")
+    ensure_table(db_path)
+    with closing(store._connect(db_path)) as conn:
+        conn.execute("INSERT INTO lane_reviews (lane, reviewed_at_utc, note, balance_units, drawdown_units) "
+                     "VALUES (?, ?, ?, ?, ?)",
+                     (LANE_BACKUP, now_utc or _now(), note.strip(), lane["balance_units"], lane["drawdown_units"]))
+        conn.commit()
+    return backup_report(db_path, now_utc=now_utc)["lane"]

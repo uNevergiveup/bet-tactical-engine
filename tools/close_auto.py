@@ -73,6 +73,32 @@ def due(db: Path, now: datetime, max_lead: int = MAX_LEAD) -> list[dict]:
                 if not _captured(conn, x["fixture_id"], x["kickoff"] - timedelta(minutes=max_lead))]
 
 
+def missed(db: Path, now: datetime, hours: int = 24) -> list[int]:
+    """Partidos con respaldo o apuesta que ya empezaron (últimas `hours` h) sin captura de cierre en su ventana:
+    casi siempre, el Mac estaba dormido. Esa cuota ya no se puede recuperar; sirve para que se vea."""
+    if not db.is_file():
+        return []
+    with closing(_connect(db)) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"llm_pivots", "bwin_snapshots"} <= tables:
+            return []
+        kickoffs: dict[int, datetime] = {}
+        for r in conn.execute("SELECT fixture_id, kickoff_utc, registered_at_utc FROM llm_pivots WHERE kind = 'RESPALDO' "
+                              "AND COALESCE(settlement_status, '') != 'WITHDRAWN'"):
+            kickoff, registered = _utc(r["kickoff_utc"]), _utc(r["registered_at_utc"])
+            if kickoff and registered and registered < kickoff <= now and now - kickoff <= timedelta(hours=hours):
+                kickoffs[r["fixture_id"]] = kickoff
+        return sorted(f for f, k in kickoffs.items() if not _captured(conn, f, k - timedelta(minutes=MAX_LEAD)))
+
+
+def _notify(message: str) -> None:
+    try:
+        subprocess.run(["osascript", "-e", f'display notification "{message}" with title "Cuota de cierre"'],
+                       check=False, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def commands(items: list[dict]) -> list[tuple[list[str], list[int]]]:
     """Un comando por lote. `slot` es el nombre de la carpeta del lote: «2026-12-23_1900»."""
     groups: dict[tuple[str, str], list[int]] = {}
@@ -93,7 +119,7 @@ def _write_state(path: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
-def tick(root: Path, db: Path, now: datetime, *, run=subprocess.run) -> dict:
+def tick(root: Path, db: Path, now: datetime, *, run=subprocess.run, notify=_notify) -> dict:
     path = root / STATE
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
@@ -122,6 +148,11 @@ def tick(root: Path, db: Path, now: datetime, *, run=subprocess.run) -> dict:
         state.update(ultima_captura_utc=state["ultima_ejecucion_utc"], capturados=ok,
                      fallidos=[{"fixture_id": x["fixture_id"], "motivo": reasons.get(x["fixture_id"], "")[:300]}
                                for x in items if x["fixture_id"] not in ok])
+    lost = missed(db, now)
+    new = [f for f in lost if f not in (state.get("sin_captura_24h") or [])]
+    if new:
+        notify(f"{len(new)} partido(s) empezaron sin cuota de cierre. ¿El Mac estaba dormido?")
+    state["sin_captura_24h"] = lost
     _write_state(path, state)
     return state
 

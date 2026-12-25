@@ -218,7 +218,7 @@ class BackupCheckCommandTest(TestCase):
         catalog = folder / str(FID) / "catalogo_cierre.json"
         catalog.write_text(json.dumps({"entries": catalog_entries or CATALOG}), encoding="utf-8")
         (folder / str(FID) / "numeros_motor.json").write_text(json.dumps(numbers or NUMBERS), encoding="utf-8")
-        row = {"fixture_id": FID, "kickoff_utc": "2026-12-08T20:00:00+00:00", "catalog": str(catalog),
+        row = {"fixture_id": FID, "kickoff_utc": "2099-12-08T20:00:00+00:00", "catalog": str(catalog),
                "comparisons": [{"selection_id": "CAND"}], "execution_ticket": {"allocations": []},
                **(row_extra or {})}
         cierre = folder / "cierre.json"

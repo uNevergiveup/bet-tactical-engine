@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from bet_engine.analytics import analyst_mark
-from bet_engine.ledger import epoch, llm_pivots, store
+from bet_engine.ledger import llm_pivots, pick_validity, store
 
 MIN_N = 30
 PICK_KINDS = ("RESPALDO", "PICK_LLM", "PIVOT", "PICK_SECUNDARIO")
@@ -91,7 +91,10 @@ def _brier(sample: list[dict[str, Any]], key: str) -> float | None:
 
 
 def _pivot_section(db_path: Path | str, casa: str | None) -> dict[str, Any]:
-    rows = llm_pivots._rows_for_house(epoch.current_rows(llm_pivots.pivots(db_path)), casa)
+    rows = llm_pivots._rows_for_house(pick_validity.countable(llm_pivots.pivots(db_path)), casa)
+    # Un respaldo por partido (el vigente): sin esto, rehacer un cierre contaba dos veces el mismo partido.
+    current = {r["id"] for r in pick_validity.current_backups(rows, llm_pivots.discarded_backups(db_path)).values()}
+    rows = [r for r in rows if (r.get("kind") or "PIVOT") != pick_validity.KIND_BACKUP or r["id"] in current]
     by_analyst: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         by_analyst.setdefault(_key(r.get("analyst")), []).append(r)
@@ -102,7 +105,7 @@ def _pivot_section(db_path: Path | str, casa: str | None) -> dict[str, Any]:
             subset = [r for r in items if (r.get("kind") or "PIVOT") == kind]
             if not subset:
                 continue
-            s = _bet_summary([r for r in subset if r.get("settlement_status") != "VOID"], "odd_at_pivot")
+            s = _bet_summary([r for r in subset if r.get("settlement_status") not in ("VOID", "WITHDRAWN")], "odd_at_pivot")
             clv = [float(r["clv_pct"]) for r in subset if r.get("clv_pct") is not None]
             s["clv_medio"] = round(sum(clv) / len(clv), 4) if clv else None
             s["muestra_suficiente"] = s["liquidados"] >= MIN_N

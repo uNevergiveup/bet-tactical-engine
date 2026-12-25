@@ -21,7 +21,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from bet_engine.ledger import llm_pivots, store
+from bet_engine.ledger import llm_pivots, pick_validity, store
 
 MIN_N = 30
 UNDECLARED = "no_declarada"
@@ -37,6 +37,13 @@ def _rows(db_path: Path | str, sql: str) -> list[dict[str, Any]]:
 
 def _pct(part: int, total: int) -> float | None:
     return round(part / total, 4) if total else None
+
+
+def _current_backups(db_path: Path | str) -> dict[int, dict[str, Any]]:
+    """El respaldo vigente de cada partido, sin tardíos, descartados ni retirados por la casa."""
+    rows = pick_validity.countable(llm_pivots.pivots(db_path, "kind = 'RESPALDO'"))
+    current = pick_validity.current_backups(rows, llm_pivots.discarded_backups(db_path))
+    return {fid: r for fid, r in current.items() if r.get("settlement_status") != llm_pivots.STATUS_WITHDRAWN}
 
 
 def research_sources_report(db_path: Path | str) -> dict[str, Any]:
@@ -58,9 +65,7 @@ def research_sources_report(db_path: Path | str) -> dict[str, Any]:
     for r in unique:
         sources_by_fixture.setdefault(r["fixture_id"], set()).add(r["source"])
 
-    backup: dict[int, dict[str, Any]] = {}
-    for row in _rows(db_path, "SELECT * FROM llm_pivots WHERE kind = 'RESPALDO' ORDER BY id"):
-        backup[row["fixture_id"]] = row  # el último por partido
+    backup = _current_backups(db_path)
     context: dict[int, list[float]] = {}
     for row in _rows(db_path, "SELECT fixture_id, context_pp FROM llm_pivots "
                               "WHERE kind IN ('AJUSTE_LLM', 'PICK_LLM') AND context_pp IS NOT NULL"):
@@ -159,9 +164,7 @@ def research_need_by_source(db_path: Path | str) -> dict[str, Any]:
     for r in _rows(db_path, "SELECT fixture_id, COALESCE(NULLIF(source, ''), 'no_declarada') AS source "
                             "FROM research_reports WHERE audit_status = 'ACCEPTED'"):
         sources.setdefault(r["fixture_id"], set()).add(r["source"])
-    backup: dict[int, dict[str, Any]] = {}
-    for row in _rows(db_path, "SELECT * FROM llm_pivots WHERE kind = 'RESPALDO' ORDER BY id"):
-        backup[row["fixture_id"]] = row
+    backup = _current_backups(db_path)
 
     cells: dict[tuple[str, str], list[int]] = {}
     for fid, need in need_by_fixture.items():

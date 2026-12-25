@@ -2505,7 +2505,9 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         if row is None:
             print(f"FIXTURE_NOT_IN_CIERRE_JSON:{args.fixture_id}")
             return 1
+        current_lineup = row.get("lineup")  # el once de este refresh, aunque se valide contra el catálogo de otro
         row, fallback_note = _with_early_close_row(args, row)
+        row = {**row, "current_lineup": current_lineup}
         offered_ids = {c.get("selection_id") for c in row.get("comparisons") or [] if c.get("selection_id")}
         # PICK_LLM puede elegir cualquier selección del catálogo de cierre, no solo las comparadas.
         catalog_path = _cierre_catalog_path(args, row)
@@ -2545,6 +2547,9 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     if block.get("context_factors_en_precio_ignorados"):
         pivot_note += ("\nAVISO factores marcados en_precio (cuentan 0 pp): "
                        + "; ".join(block["context_factors_en_precio_ignorados"]))
+    if block.get("context_factors_rumor_ignorados"):
+        pivot_note += ("\nAVISO factores apoyados en un rumor o en un jugador en disputa (no suman a favor, 0 pp): "
+                       + "; ".join(block["context_factors_rumor_ignorados"]))
     if block.get("context_factors_sin_en_precio"):
         pivot_note += "\nAVISO hay context_factors sin `en_precio`: se toman como no recogidos por la cuota"
     if block.get("pick_secundario"):
@@ -2571,10 +2576,16 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         if rc:
             return rc
         pivot_note += backup_note
+    elif args.cierre_json and block.get("respaldo_ratificado"):
+        pivot_note += _ratify_backup(args, row, block)
     elif args.cierre_json:
+        pivot_note += _register_backup_discard(
+            args, row, block, response_path,
+            evaluable=not fallback_note and _cierre_catalog_path(args, row).is_file())
         pivot_note += ("\nAVISO sin pick_respaldo: el encargo lo pide en cada partido (también con NO_BET); "
                        "sin él no se mide si lo más probable tras el análisis acierta más que la cuota")
     if args.cierre_json:
+        pivot_note += _research_use_note(row, block)
         from bet_engine.ledger import batch_first
 
         pivot_note += batch_first.capture_note(_ledger_db(args))
@@ -2786,6 +2797,7 @@ def _register_llm_pick(args: argparse.Namespace, row: dict, block: dict, respons
             print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=PICK_LLM_PROP_{role_veto}")
             return 1, ""
     pick.update({"p_llm": p_adjusted, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                 "p_price": numbers.get("p_solo_precio"),
                  "context_pp": block["context_pp_total"]})
     counts = llm_pivots.record_pivots(
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=args.cierre_json.expanduser().resolve().parent.name,
@@ -2829,6 +2841,7 @@ def _register_llm_adjustment(args: argparse.Namespace, row: dict, block: dict, r
     item = resolved[0]
     p_adjusted = adjusted_probability(anchor["p"], block["context_factors"])
     item.update({"p_llm": p_adjusted, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                 "p_price": numbers.get("p_solo_precio"),
                  "context_pp": block["context_pp_total"]})
     counts = llm_pivots.record_pivots(
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=args.cierre_json.expanduser().resolve().parent.name,
@@ -2881,7 +2894,8 @@ def _register_secondary_picks(args: argparse.Namespace, row: dict, block: dict, 
         anchor_source = "PRECIO_PROP" if is_player_prop(entry) else (fila.get("ancla") or {}).get("fuente")
         if p_anchor is None and is_player_prop(entry):
             p_anchor, _ = prop_anchor(_float_or_none(pick.get("odd_at_pivot")), numbers.get("margen_max_2vias_partido"))
-        pick.update({"p_model": p_motor, "p_anchor": p_anchor, "anchor_source": anchor_source or "PRECIO"})
+        pick.update({"p_model": p_motor, "p_anchor": p_anchor, "anchor_source": anchor_source or "PRECIO",
+                     "p_price": fila.get("p_solo_precio")})
         number = f"motor {p_motor:.0%}" if p_motor is not None else "sin número del motor: se mide contra el precio"
         lines.append(f"{pick['market_header_literal']} → {pick['selection_literal']} @ {pick['odd_at_pivot']} ({number})")
     counts = llm_pivots.record_pivots(
@@ -2957,15 +2971,127 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
     p_llm = adjusted_probability(anchor["p"], backup.get("context_factors") or [])
     pick.update({"p_model": None if numbers.get("aviso_motor") else numbers.get("p_motor"),
                  "p_llm": p_llm, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                 "p_price": numbers.get("p_solo_precio"),
                  "context_pp": context_pp})
     refresh_id = args.cierre_json.expanduser().resolve().parent.name
+    lineup_note = _set_lineup_wait(args, row, backup, pick, f"{refresh_id}#{backup_pick.KIND_BACKUP}")
     counts = llm_pivots.record_pivots(
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=f"{refresh_id}#{backup_pick.KIND_BACKUP}",
         kickoff_utc=row.get("kickoff_utc"), llm_decision=block["decision"], vetoed_selection_id=None,
         pivots=[pick], response_path=str(response_path), kind=backup_pick.KIND_BACKUP)
     return 0, (f"\nPICK_RESPALDO registrado (sin stake, unidad fija) {counts}: {pick['market_header_literal']} → "
                f"{pick['selection_literal']} @ {pick['odd_at_pivot']} · ancla {anchor['p']} ({anchor.get('fuente')})"
-               f" {context_pp:+g} pp = p {p_llm} · la cuota exige {1 / float(pick['odd_at_pivot']):.1%}")
+               f" {context_pp:+g} pp = p {p_llm} · la cuota exige {1 / float(pick['odd_at_pivot']):.1%}{lineup_note}")
+
+
+def _set_lineup_wait(args: argparse.Namespace, row: dict, backup: dict, pick: dict, refresh_key: str) -> str:
+    """Prensa contradictoria (decisión del usuario, 2026-12-25; `bet_engine/context/lineup_dependency.py`): sin los 22
+    titulares el respaldo entra en papel. Repetir la misma selección sin once en otro cierre no lo libera, aunque ese
+    cierre ya no declare la contradicción; elegir otra selección, sí. Escribe `lineup_wait` y `lineup_json` en `pick`."""
+    from bet_engine.context import lineup_dependency
+    from bet_engine.ledger import llm_pivots, pick_validity
+
+    once = backup.get("once")
+    confirmed = bool((row.get("current_lineup") or {}).get("confirmed_complete_22"))
+    db = _ledger_db(args)
+    others = [r for r in llm_pivots.pivots(db, "fixture_id = ?", (args.fixture_id,)) if r.get("refresh_id") != refresh_key]
+    previous = pick_validity.current_backups(others, llm_pivots.discarded_backups(db)).get(args.fixture_id)
+    inherited = bool(previous and previous.get("selection_id") == pick["selection_id"]
+                     and pick_validity.waits_lineup(previous))
+    late = pick_validity.lineup_too_late(row.get("kickoff_utc"), llm_pivots._now())
+    if confirmed:
+        wait = inherited and late
+    else:
+        wait = inherited or lineup_dependency.needs_lineup(once)
+    doc = dict(once or {"sin_declarar": True})
+    if inherited and not lineup_dependency.needs_lineup(once):
+        old = llm_pivots._lineup_doc(previous).get("prensa_contradictoria")
+        doc = {**doc, "prensa_contradictoria": old or [], "heredada": True}
+    pick.update(lineup_wait=int(wait), lineup_json=json.dumps(doc, ensure_ascii=False))
+    if wait:
+        why = (f"revisado con el once a menos de {pick_validity.LINEUP_UNLOCK_LEAD} minutos del inicio" if confirmed else
+               f"la prensa se contradice sobre {lineup_dependency.players_label(doc) or 'un jugador clave'}")
+        return (f"\nRESPALDO EN PAPEL, ESPERA EL ONCE: {why}. Será jugable si repites el refresh con las dos alineaciones "
+                f"oficiales y el análisis lo mantiene al menos {pick_validity.LINEUP_UNLOCK_LEAD} minutos antes del inicio")
+    if inherited:
+        return "\nRESPALDO REVISADO CON EL ONCE: ya es jugable"
+    if once is None and not confirmed:
+        return ("\nAVISO el respaldo no declara `once`: no se sabe si la prensa se contradice sobre un jugador clave. "
+                "Compruébalo antes de apostar")
+    return ""
+
+
+def _ratify_backup(args: argparse.Namespace, row: dict, block: dict) -> str:
+    """`respaldo_ratificado`: mantiene el respaldo que esperaba el once cuando el refresh no trae catálogo para volver a
+    registrarlo. Exige los 22 titulares en este mismo refresh. Conserva la cuota con la que se registró."""
+    from bet_engine.ledger import llm_pivots, pick_validity
+
+    if not (row.get("current_lineup") or {}).get("confirmed_complete_22"):
+        return ("\nAVISO `respaldo_ratificado` no cambia nada: este refresh no tiene las dos alineaciones oficiales. El "
+                "respaldo anterior sigue como estaba")
+    out = llm_pivots.confirm_backup_lineup(_ledger_db(args), fixture_id=args.fixture_id)
+    old = out["anterior"] or {}
+    label = f"{old.get('selection_literal')} @ {old.get('odd_at_pivot')}"
+    return {
+        "CONFIRMADO": f"\nRESPALDO REVISADO CON EL ONCE: {label} ya es jugable. Comprueba que la cuota no ha cambiado",
+        "NO_ESPERABA": f"\nRespaldo ratificado: {label} sigue vigente",
+        "FUERA_DE_PLAZO": (f"\nRESPALDO EN PAPEL: {label} se ha revisado a menos de {pick_validity.LINEUP_UNLOCK_LEAD} "
+                           "minutos del inicio"),
+        "SIN_RESPALDO_PREVIO": "\nAVISO `respaldo_ratificado` sin un respaldo anterior vigente: no se registra nada",
+    }[out["estado"]]
+
+
+def _research_use_note(row: dict, block: dict) -> str:
+    """Contrasta los informes que el cierre dice haber usado con los aceptados del paquete (auditoría, 2026-12-25). Solo
+    avisa: 13 informes buenos se rechazaron por formato y bloquear el cierre habría costado el pick."""
+    research = row.get("research") or {}
+    accepted = research.get("accepted_reports") or []
+    names = {Path(str(r.get("path") or "")).name for r in accepted} | {str(r.get("source") or "") for r in accepted}
+    out = []
+    used = block.get("informes_usados")
+    if used is None:
+        if accepted:
+            out.append("AVISO el cierre no declara `informes_usados`: no se puede comprobar en qué informes se apoya")
+    else:
+        unknown = [u for u in used if Path(u).name not in names]
+        if unknown:
+            out.append(f"AVISO `informes_usados` cita informes que no están entre los aceptados: {', '.join(unknown)}")
+    if not accepted:
+        rejected = research.get("rejected") or 0
+        out.append("AVISO cierre sin ningún informe externo aceptado"
+                   + (f" ({rejected} rechazado(s): revisa el motivo en la auditoría de informes)" if rejected else ""))
+    elif all(r.get("fuentes_enlazadas") == 0 for r in accepted):
+        out.append("AVISO ningún informe aceptado trae fuentes enlazadas: bajas, alineaciones y árbitro sin comprobar")
+    return "".join("\n" + x for x in out)
+
+
+def _register_backup_discard(args: argparse.Namespace, row: dict, block: dict, response_path: Path, *,
+                             evaluable: bool) -> str:
+    """Un cierre válido sin respaldo, cuando un cierre anterior sí lo eligió (auditoría, 2026-12-25). Antes el
+    anterior seguía saliendo como jugable. Lo descarta `respaldo_descartado` (motivo) o un `pick_respaldo: null`
+    escrito en un refresh con catálogo propio. Sin catálogo (`evaluable = False`) o sin la clave no se sabe si el
+    analista lo descarta o no pudo registrarlo: sigue vigente y se avisa."""
+    from bet_engine.context.cierre_decision_schema import extract_decision_block
+    from bet_engine.ledger import llm_pivots, pick_validity
+
+    db = _ledger_db(args)
+    previous = pick_validity.current_backups(
+        llm_pivots.pivots(db, "fixture_id = ?", (args.fixture_id,)), llm_pivots.discarded_backups(db)).get(args.fixture_id)
+    if previous is None:
+        return ""
+    raw = extract_decision_block(response_path.read_text(encoding="utf-8")) or {}
+    explicit_null = "pick_respaldo" in raw and raw["pick_respaldo"] is None
+    reason = block.get("respaldo_descartado")
+    label = f"{previous.get('selection_literal')} @ {previous.get('odd_at_pivot')}"
+    if not reason and not (explicit_null and evaluable):
+        return (f"\nAVISO el respaldo anterior ({label}) sigue vigente: este cierre no lo descarta de forma expresa. Para "
+                "descartarlo añade `\"respaldo_descartado\": \"motivo\"` al bloque JSON")
+    reason = reason or "; ".join(block.get("veto_reasons") or [])[:900] or None
+    out = llm_pivots.record_backup_discard(db, fixture_id=args.fixture_id, kickoff_utc=row.get("kickoff_utc"),
+                                           refresh_id=args.cierre_json.expanduser().resolve().parent.name, reason=reason)
+    if out["estado"] == "FUERA_DE_PLAZO":
+        return f"\nAVISO el partido ya ha empezado: el respaldo anterior ({label}) no se puede descartar"
+    return f"\nRESPALDO DESCARTADO: {label} deja de ser jugable. Motivo: {reason or 'sin motivo escrito'}"
 
 
 def _register_paper_pivots(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
@@ -2988,9 +3114,11 @@ def _register_paper_pivots(args: argparse.Namespace, row: dict, block: dict, res
     # Ancla del motor en el momento del pivote (2026-12-14: las 70 filas PIVOT tenían p_anchor nulo y
     # no se podía comparar el pivote con el ancla del paquete). Sin fila en numeros_motor.json queda nula.
     for pick in resolved:
-        anchor = (_engine_numbers_row(args, row, pick["selection_id"]) or {}).get("ancla") or {}
+        numbers = _engine_numbers_row(args, row, pick["selection_id"]) or {}
+        anchor = numbers.get("ancla") or {}
         if anchor.get("p") is not None:
-            pick.update({"p_anchor": anchor["p"], "anchor_source": anchor.get("fuente")})
+            pick.update({"p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
+                         "p_price": numbers.get("p_solo_precio")})
     db_path = args.db.expanduser().resolve() if getattr(args, "db", None) else store.default_db_path(Path(__file__).resolve().parent)
     counts = llm_pivots.record_pivots(
         db_path, fixture_id=args.fixture_id, refresh_id=cierre_dir.name, kickoff_utc=row.get("kickoff_utc"),

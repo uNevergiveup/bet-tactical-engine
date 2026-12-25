@@ -58,7 +58,10 @@ ACCREDITED_MIN_LEAGUE_OOS_N: int = 200
 ACCREDITED_MAX_ECE: float = 0.05
 LIMITED_MIN_AGGREGATE_OOS_N: int = 500
 LIMITED_MAX_ECE: float = 0.10
-ARTIFACT_MAX_AGE_DAYS: int = 90
+# Auditoría del 2026-12-25: antes 90 días. Caduca también por la edad de sus DATOS: regenerar el artefacto con el
+# mismo corpus renueva `generated_utc` pero no añade ni un partido.
+ARTIFACT_MAX_AGE_DAYS: int = 30
+ARTIFACT_MAX_DATA_AGE_DAYS: int = 60
 # PROVISIONAL: reglas de riesgo del nivel LIMITADA.
 LIMITED_MAX_STAKE_PCT: float = 0.75
 LIMITED_MARKET_SHRINK_MODEL_WEIGHT: float = 0.50
@@ -130,6 +133,8 @@ def _validate_artifact(doc: Any, now_utc: datetime, repo_root: Path) -> str | No
     window = doc.get("oos_window") or {}
     if _parse_utc(window.get("start_utc")) is None or _parse_utc(window.get("end_utc")) is None:
         return "ARTIFACT_FIELD_MISSING(oos_window)"
+    if now_utc - _parse_utc(window["end_utc"]) > timedelta(days=ARTIFACT_MAX_DATA_AGE_DAYS):
+        return f"ARTIFACT_DATA_STALE(>{ARTIFACT_MAX_DATA_AGE_DAYS}d)"
     code_hashes = doc.get("code_hashes")
     if not isinstance(code_hashes, dict) or not code_hashes:
         return "ARTIFACT_FIELD_MISSING(code_hashes)"
@@ -289,6 +294,27 @@ def artifact_scopes(artifact_dir: Path = ACCREDITATION_DIR) -> list[tuple[str, s
             continue
         out.append((fam, str(doc.get("competition_type") or "UNKNOWN").upper()))
     return out
+
+
+def expiry_notice(now_utc: datetime, artifact_dir: Path = ACCREDITATION_DIR, *, warn_days: int = 7) -> str | None:
+    """Aviso para el lote si alguna calibración ha caducado o caduca en `warn_days` días. None si no hay ninguna."""
+    soon: dict[str, list[str]] = {}
+    for path in sorted(artifact_dir.glob("*.json")) if artifact_dir.is_dir() else []:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        made = _parse_utc(doc.get("generated_utc")) if isinstance(doc, dict) else None
+        data = _parse_utc((doc.get("oos_window") or {}).get("end_utc")) if made else None
+        if not made or not data:
+            continue
+        ends = min(made + timedelta(days=ARTIFACT_MAX_AGE_DAYS), data + timedelta(days=ARTIFACT_MAX_DATA_AGE_DAYS))
+        if ends <= now_utc + timedelta(days=warn_days):
+            soon.setdefault(f"{ends:%Y-%m-%d}", []).append(canonical_family(doc.get("family")))
+    if not soon:
+        return None
+    return ("AVISO calibración: " + "; ".join(f"caduca el {day}: {', '.join(f)}" for day, f in sorted(soon.items()))
+            + ". Caducada, la familia pierde el permiso de stake del motor y su ancla vuelve al precio.")
 
 
 def lookup(assessments: dict[str, dict[str, Any]] | None, family: str | None) -> dict[str, Any]:

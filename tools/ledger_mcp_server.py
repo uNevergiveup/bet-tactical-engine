@@ -96,22 +96,42 @@ def ledger_query(sql, limit=100):
 
 
 def pivots_summary(kind=None, analyst=None):
-    where, args = ["result in (0,1)"], []
-    if kind:
-        where.append("kind = ?"); args.append(kind)
-    if analyst:
-        where.append("analyst = ?"); args.append(analyst)
-    sql = (
-        "select kind, coalesce(analyst,'no_declarado') as analyst, count(*) as liquidados, "
-        "sum(result) as ganados, round(1.0*sum(result)/count(*),3) as acierto, "
-        "round(avg(1.0/odd_at_pivot),3) as acierto_exigido_por_cuota, "
-        "round(sum(coalesce(profit_units, case when result=1 then odd_at_pivot-1 else -1 end)),2) as unidades, "
-        "round(avg(clv_pct),2) as clv_medio_pct, round(avg(p_anchor),3) as ancla_media "
-        f"from llm_pivots where {' and '.join(where)} group by 1,2 order by 1,2"
-    )
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from bet_engine.ledger import pick_validity
+
     con = _connect()
-    return {"rows": _rows(con.execute(sql, args), MAX_ROWS),
-            "nota": "un registro = un pick; los AJUSTE_LLM no son apuestas. Fuente: tabla llm_pivots."}
+    rows = [dict(r) for r in con.execute("select * from llm_pivots order by id")]
+    # Misma regla que la consola y `pivots-report`: versión actual, antes del inicio y un respaldo por partido.
+    rows = pick_validity.countable(rows)
+    current = {r["id"] for r in pick_validity.current_backups(rows, pick_validity.discards(con)).values()}
+    groups = {}
+    for r in rows:
+        if r["result"] not in (0, 1) or r["settlement_status"] == "WITHDRAWN":
+            continue
+        if r["kind"] == pick_validity.KIND_BACKUP and r["id"] not in current:
+            continue
+        name = r["analyst"] or "no_declarado"
+        if (kind and r["kind"] != kind) or (analyst and name != analyst):
+            continue
+        groups.setdefault((r["kind"], name), []).append(r)
+
+    def mean(values, digits):
+        values = [v for v in values if v is not None]
+        return round(sum(values) / len(values), digits) if values else None
+
+    out = []
+    for (k, name), rs in sorted(groups.items()):
+        out.append({
+            "kind": k, "analyst": name, "liquidados": len(rs), "ganados": sum(r["result"] for r in rs),
+            "acierto": mean([r["result"] for r in rs], 3),
+            "acierto_exigido_por_cuota": mean([1.0 / r["odd_at_pivot"] for r in rs], 3),
+            "unidades": round(sum(r["profit_units"] if r["profit_units"] is not None
+                                  else (r["odd_at_pivot"] - 1 if r["result"] == 1 else -1) for r in rs), 2),
+            "clv_medio_pct": mean([r["clv_pct"] for r in rs], 4), "ancla_media": mean([r["p_anchor"] for r in rs], 3)})
+    return {"rows": out[:MAX_ROWS],
+            "nota": "Versión actual del flujo, registrados antes del inicio y un respaldo por partido. "
+                    "Los AJUSTE_LLM no son apuestas. Fuente: tabla llm_pivots."}
 
 
 def calibration_by_family(family=None, min_n=150, only_calibration_level=None):

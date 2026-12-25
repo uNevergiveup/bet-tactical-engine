@@ -143,6 +143,9 @@ def research_scouting_lines(home: str, away: str, competition: Any) -> list[str]
         "ese duelo (regateador que provoca faltas, lateral que llega con amarilla o sufre en el uno contra uno).",
         "Esto va en su propio apartado del informe, aparte del scouting táctico; no lo mezcles con los números.",
         _tier_sources(tier),
+        "**Versiones opuestas sobre un jugador:** si dos medios se contradicen sobre si alguien juega, está lesionado o "
+        "sancionado, no elijas una en silencio: escribe el jugador, las dos versiones con enlace y fecha, y cuál es la "
+        "fuente original del rumor. Si no has encontrado ninguna contradicción, dilo.",
         "Cada rasgo con su etiqueta (CONFIRMADO_OFICIAL, PUBLICADO_PREPARTIDO, PROBABLE, INFERIDO, NO_VERIFICADO) y su "
         "fuente enlazada con fecha. No inventes estadísticas: si das un número, di de dónde sale.",
         "",

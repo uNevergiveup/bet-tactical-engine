@@ -142,6 +142,15 @@ def prop_anchor(odd: float | None, max_two_way_margin: float | None) -> tuple[fl
     return round((1.0 / float(odd)) / (1.0 + float(max_two_way_margin)), 4), ANCHOR_PROP_PRICE
 
 
+def price_cost(price_p: float | None, odd: float) -> dict[str, Any]:
+    """Solo precio, sin datos ni contexto (auditoría, 2026-12-25). `p_solo_precio` es el ancla que saldría sin el
+    empuje de rachas: se guarda en sombra para comparar las dos. `coste_pct` es lo que pagas de más por la cuota
+    (1 − p·cuota, en %): negativo sería una cuota mejor que la justa."""
+    if price_p is None:
+        return {"p_solo_precio": None, "coste_pct": None}
+    return {"p_solo_precio": round(float(price_p), 4), "coste_pct": round((1.0 - float(price_p) * float(odd)) * 100, 1)}
+
+
 def is_player_prop(entry: dict[str, Any]) -> bool:
     return (str(entry.get("target_scope") or "").upper() == "PLAYER"
             or str(entry.get("market_family") or "").upper().startswith("PLAYER"))
@@ -155,7 +164,10 @@ def validate_context_factors(raw: Any, *, required: bool) -> tuple[list[dict[str
     días antes, movimiento de cuota tras el XI) no es ventaja y sumarlo es contarlo dos veces. Un factor
     con `en_precio: true` se conserva como constancia, pero cuenta 0 pp (`pp_declarado` guarda lo que
     escribió el analista). En un PICK_LLM (`required`) la clave es obligatoria; en un NO_BET, si falta, se
-    toma como `false` y se marca `en_precio_declarado: false` para avisar."""
+    toma como `false` y se marca `en_precio_declarado: false` para avisar.
+
+    `rumor: true` (decisión del usuario, 2026-12-25): una versión sin confirmar o que otra fuente niega no suma
+    a favor (0 pp, con `pp_declarado`), pero sí puede restar."""
     if raw is None and not required:
         return [], None
     if not isinstance(raw, list) or len(raw) > MAX_FACTORS or (required and not raw):
@@ -174,10 +186,16 @@ def validate_context_factors(raw: Any, *, required: bool) -> tuple[list[dict[str
             return [], f"CONTEXT_FACTORS_INVALIDOS(en_precio booleano: {priced!r})"
         if priced is None and required:
             return [], "CONTEXT_FACTORS_INVALIDOS(cada factor de un PICK_LLM declara en_precio true|false)"
+        rumor = item.get("rumor")
+        if rumor is not None and not isinstance(rumor, bool):
+            return [], f"CONTEXT_FACTORS_INVALIDOS(rumor booleano: {rumor!r})"
         declared = round(float(pp), 2)
-        normalized = {"factor": factor.strip(), "pp": 0.0 if priced else declared, "evidence": evidence.strip(),
+        ignored = bool(priced) or (bool(rumor) and declared > 0)
+        normalized = {"factor": factor.strip(), "pp": 0.0 if ignored else declared, "evidence": evidence.strip(),
                       "en_precio": bool(priced)}
-        if priced and declared != 0.0:
+        if rumor:
+            normalized["rumor"] = True
+        if ignored and declared != 0.0:
             normalized["pp_declarado"] = declared
         if priced is None:
             normalized["en_precio_declarado"] = False
@@ -261,6 +279,7 @@ def build_engine_numbers(
             price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None,
             family=entry.get("market_family"))
         blocking = list((qd or {}).get("blocking_reasons") or [])
+        price_only = p_fair if p_fair is not None else prop_anchor(odd, max_margin)[0]
         rows.append({
             "selection_id": sid,
             "candidato": sid in candidate_ids,
@@ -279,6 +298,7 @@ def build_engine_numbers(
             "motivos_bloqueo": blocking[:3],
             "puede_tener_stake_motor": level in CALIBRATED_LEVELS,
             "ancla": {"p": anchor, "fuente": source},
+            **price_cost(price_only, odd),
             "ev_ancla": round(anchor * odd - 1.0, 4) if anchor is not None else None,
             "pp_para_pick_llm": _pp_needed(anchor, odd),
             "pp_hasta_ev_minimo": _pp_gap(anchor, odd),
@@ -410,6 +430,7 @@ def _prop_rows(catalog_entries, seen, max_margin, candidate_ids, candidate_decis
             "perfil_rol": qd.get("role_check"),
             "marca_directa": qd.get("role_markers"),
             "ancla": {"p": anchor, "fuente": source},
+            **price_cost(price, odd),
             "ev_ancla": round(anchor * odd - 1.0, 4) if anchor is not None else None,
             "pp_para_pick_llm": _pp_needed(anchor, odd),
             "pp_hasta_ev_minimo": _pp_gap(anchor, odd),

@@ -11,6 +11,8 @@ Uso:
   .venv/bin/python tools/ledger_cli.py report [--db RUTA] [--min-n 30] [--tier A|B|C] [--since YYYY-MM-DD] [--only-settled]
   .venv/bin/python tools/ledger_cli.py place-bet --fixture-id ID --selection-id SEL --odd 2.10 --stake-pct 1.0 [--amount 10] [--note TEXTO]
   .venv/bin/python tools/ledger_cli.py placed-bets [--fixture-id ID] [--format table|json]
+  .venv/bin/python tools/ledger_cli.py lane-status
+  .venv/bin/python tools/ledger_cli.py lane-resume --note "qué has revisado" --confirm
   .venv/bin/python tools/ledger_cli.py runs [--limit 20]
   .venv/bin/python tools/ledger_cli.py pivots-report [--format table|json]
   .venv/bin/python tools/ledger_cli.py analysts-report [--casa todas|yosports|bwin] [--format table|json]
@@ -364,6 +366,14 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--format", choices=("table", "json"), default="table")
     pl.add_argument("--db", type=Path, default=None)
 
+    ls = sub.add_parser("lane-status", help="Estado del freno del respaldo (JSON): JUGABLE, RETENIDO o PAUSADO")
+    ls.add_argument("--db", type=Path, default=None)
+    lr = sub.add_parser("lane-resume",
+                        help="Reactiva el carril del respaldo tras TU revisión; el freno vuelve a contar desde ahí")
+    lr.add_argument("--note", required=True, help="Qué has revisado y por qué lo reactivas (queda guardado)")
+    lr.add_argument("--confirm", action="store_true", help="Obligatorio: nada reactiva el carril por sí solo")
+    lr.add_argument("--db", type=Path, default=None)
+
     pv = sub.add_parser("pivots-report",
                         help="Picks propios del LLM (PICK_LLM), pivotes en papel y ajustes de contexto: acierto, ROI, CLV, Brier")
     pv.add_argument("--format", choices=("table", "json"), default="table")
@@ -671,9 +681,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Carril jugable: {lane['status']} · saldo {lane['balance_units']} u · máximo {lane['peak_units']} u · "
                   f"peor caída {lane['max_drawdown_units']} u")
             print(f"Estado: {bk['gate']}")
+            shadow = llm_pivots.price_shadow_report(db, casa=casa)
+            print(f"Rachas frente a solo precio (en sombra): {shadow['gate']} · Brier con rachas "
+                  f"{shadow['brier_anchor']} · solo precio {shadow['brier_price_only']}")
+            print(f"Fuera de la cuenta: {bk['late']} registrado(s) tras el inicio · {bk['discarded']} descartado(s) por "
+                  "un cierre posterior")
             ex = bk["extra_big_batches"]
             print(f"Extra de lotes grandes (en papel, aparte): liquidados {ex['settled']} · acierto {ex['hit_rate']} · "
-                  f"exige la cuota {ex['implied_by_odds']} · beneficio {ex['profit_units_flat']} · {ex['gate']}\n")
+                  f"exige la cuota {ex['implied_by_odds']} · beneficio {ex['profit_units_flat']} · {ex['gate']}")
+            wl = bk["waiting_lineup"]
+            print(f"En papel por prensa contradictoria sin once: registrados {wl['registered']} · liquidados "
+                  f"{wl['settled']} · acierto {wl['hit_rate']} · exige la cuota {wl['implied_by_odds']} · {wl['gate']}")
+            for name, val in bk["lineup_signals"].items():
+                print(f"  Señal del once {name}: registrados {val['registered']} · liquidados {val['settled']} · acierto "
+                      f"{val['hit_rate']} · exige {val['implied_by_odds']}")
+            print()
             for line in _review_checkpoint_lines(db, bk):
                 print(line)
         return 0
@@ -723,17 +745,35 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ⚠ {warning}")
         print("  El cierre a T-75 la mantendrá y solo te dirá si conviene añadir más.")
         return 0
+    if args.command == "lane-status":
+        print(json.dumps(llm_pivots.backup_report(db)["lane"], ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "lane-resume":
+        if not args.confirm:
+            print("✗ No se reactivó: falta --confirm")
+            return 1
+        try:
+            lane = llm_pivots.resume_backup_lane(db, args.note)
+        except ValueError as exc:
+            print(f"✗ No se reactivó: {exc}")
+            return 1
+        print(f"✓ Carril reactivado: {lane['status']}")
+        return 0
     if args.command == "placed-bets":
-        rows = placed_bets.placed_bets(db, fixture_id=args.fixture_id)
+        rows = placed_bets.with_results(db, placed_bets.placed_bets(db, fixture_id=args.fixture_id))
+        saldo = placed_bets.balance(rows)
         if args.format == "json":
-            print(json.dumps({"bets": placed_bets.with_close_state(db, rows), "clv": placed_bets.clv_summary(db)}, ensure_ascii=False, indent=2))
+            print(json.dumps({"bets": placed_bets.with_close_state(db, rows), "clv": placed_bets.clv_summary(db),
+                              "saldo": saldo}, ensure_ascii=False, indent=2))
             return 0
         if not rows:
             print("No hay apuestas colocadas registradas.")
             return 0
         cols = ["id", "fixture_id", "market_header_literal", "selection_literal", "odd_taken", "stake_pct",
-                "odd_last_seen", "clv_pct", "status", "placed_at_utc"]
+                "odd_last_seen", "clv_pct", "resultado", "unidades", "placed_at_utc"]
         print(_format_table(cols, rows))
+        print(f"\nTu saldo: {saldo['ganadas']}/{saldo['resueltas']} ganadas · {saldo['unidades']:+.2f} u · "
+              f"{saldo['nulas']} nulas · {saldo['pendientes']} pendientes")
         summary = placed_bets.clv_summary(db)
         if summary["bets_with_clv"]:
             print(f"\nCLV: {summary['bets_with_clv']} apuestas · mediana {summary['clv_median']:+.1%} · "

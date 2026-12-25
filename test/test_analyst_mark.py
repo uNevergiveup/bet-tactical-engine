@@ -124,7 +124,7 @@ class LedgerPropagationTest(TestCase):
         path = self._response("deepseek_api")
         sync.ingest_llm_decision_file(path, self.db, fixture_id=7, refresh_id="R1")
         llm_pivots.record_pivots(
-            self.db, fixture_id=7, refresh_id="R1", kickoff_utc="2026-12-01T15:00:00Z", llm_decision="NO_BET",
+            self.db, fixture_id=7, refresh_id="R1", kickoff_utc="2099-12-01T15:00:00Z", llm_decision="NO_BET",
             vetoed_selection_id=None, kind="RESPALDO", response_path=str(path),
             pivots=[{"selection_id": "S1", "reason": "r", "odd_at_pivot": 1.5}])
         with closing(store._connect(self.db)) as conn:
@@ -136,7 +136,7 @@ class LedgerPropagationTest(TestCase):
         path = self._response()
         sync.ingest_llm_decision_file(path, self.db, fixture_id=8, refresh_id="R1")
         llm_pivots.record_pivots(
-            self.db, fixture_id=8, refresh_id="R1", kickoff_utc="2026-12-01T15:00:00Z", llm_decision="NO_BET",
+            self.db, fixture_id=8, refresh_id="R1", kickoff_utc="2099-12-01T15:00:00Z", llm_decision="NO_BET",
             vetoed_selection_id=None, kind="RESPALDO", response_path=str(path),
             pivots=[{"selection_id": "S1", "reason": "r", "odd_at_pivot": 1.5}])
         gaps = analyst_report.analysts_report(self.db)["lagunas"]
@@ -167,7 +167,7 @@ class LedgerPropagationTest(TestCase):
             for i, result in enumerate(results):
                 llm_pivots.record_pivots(
                     self.db, fixture_id=100 + i + (10 if analyst == "deepseek_api" else 0), refresh_id="R1",
-                    kickoff_utc="2026-12-01T15:00:00Z", llm_decision="NO_BET", vetoed_selection_id=None,
+                    kickoff_utc="2099-12-01T15:00:00Z", llm_decision="NO_BET", vetoed_selection_id=None,
                     kind="RESPALDO", response_path=str(path),
                     pivots=[{"selection_id": "S", "reason": "r", "odd_at_pivot": 1.5}])
                 with closing(store._connect(self.db)) as conn:

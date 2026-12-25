@@ -62,7 +62,7 @@ class AdultCompetitionsTest(unittest.TestCase):
         self.assertEqual(classify(row('FA Cup', lid=45, country='England'), policy='top-tier-and-senior-cups'),
                          ('ELIGIBLE', 'ADULT_NATIONAL_CUP'))
         # Dudosas: las decide el usuario en la consola. Casi nunca en la casa: siguen fuera.
-        self.assertEqual(classify(row('League One', lid=41, country='England'), policy='top-tier-and-senior-cups'),
+        self.assertEqual(classify(row('Tercera inventada', lid=99900041, country='England'), policy='top-tier-and-senior-cups'),
                          ('REVIEW', 'TIER_UNKNOWN'))
         self.assertEqual(classify(row('FAW Championship', lid=111, country='Wales'), policy='top-tier-and-senior-cups'),
                          ('EXCLUDED', 'USER_DISCARDED'))

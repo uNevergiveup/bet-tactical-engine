@@ -24,6 +24,7 @@ import json
 import re
 from typing import Any
 
+from bet_engine.context import lineup_dependency
 from bet_engine.context.engine_numbers import validate_context_factors
 
 DECISION_VALUES = frozenset({"PICK", "PICK_TACTICO_PROP", "PICK_LLM", "SOLO_CANDIDATO_EXPLORATORIO", "NO_BET"})
@@ -138,15 +139,24 @@ def validate_decision_block(
         "veto_reasons": list(veto_reasons),
         "ratifies_quant_decision": ratifies,
     }
+    backup, backup_reason = (None, None)
+    if block.get("pick_respaldo") is not None:
+        backup, backup_reason = _validate_backup_pick(block["pick_respaldo"])
+        if backup:  # un rumor tampoco suma en el candidato
+            factors = lineup_dependency.neutralize_disputed(factors, backup.get("once"))
     if factors:
         normalized["context_factors"] = factors
         # Solo cuentan los factores que el precio no recoge (`en_precio: false`): los demás valen 0.
         normalized["context_pp_total"] = round(sum(f["pp"] for f in factors), 2)
-        ignored = [f["factor"] for f in factors if f.get("pp_declarado") is not None]
+        ignored = [f["factor"] for f in factors if f.get("pp_declarado") is not None and f["en_precio"]]
         if ignored:
             normalized["context_factors_en_precio_ignorados"] = ignored
         if any(f.get("en_precio_declarado") is False for f in factors):
             normalized["context_factors_sin_en_precio"] = True
+    rumors = [f["factor"] for f in [*factors, *((backup or {}).get("context_factors") or [])]
+              if f.get("rumor") and f.get("pp_declarado") is not None and not f["en_precio"]]
+    if rumors:
+        normalized["context_factors_rumor_ignorados"] = list(dict.fromkeys(rumors))
     if "pick_secundario" in block and block["pick_secundario"] not in (None, []):
         raw = block["pick_secundario"]
         raw = [raw] if isinstance(raw, dict) else raw
@@ -155,10 +165,9 @@ def validate_decision_block(
         if reason:
             return False, reason, None
         normalized["pick_secundario"] = picks
-    if block.get("pick_respaldo") is not None:
-        backup, reason = _validate_backup_pick(block["pick_respaldo"])
-        if reason:
-            return False, reason, None
+    if backup_reason:
+        return False, backup_reason, None
+    if backup:
         normalized["pick_respaldo"] = backup
     used = block.get("informes_usados")
     if isinstance(used, list):  # opcional (2026-12-25): solo se contrasta y avisa, nunca invalida el cierre
@@ -171,6 +180,15 @@ def validate_decision_block(
         if normalized.get("pick_respaldo"):
             return False, "DECISION_BLOCK_INVALID_RESPALDO_DESCARTADO(incompatible con pick_respaldo)", None
         normalized["respaldo_descartado"] = dropped.strip()
+    ratified = block.get("respaldo_ratificado")
+    if ratified is not None:
+        # 2026-12-25: mantiene, visto el once oficial, el respaldo de un cierre anterior que lo esperaba.
+        if not isinstance(ratified, str) or not ratified.strip():
+            return False, "DECISION_BLOCK_INVALID_RESPALDO_RATIFICADO(motivo no vacío)", None
+        if normalized.get("pick_respaldo") or normalized.get("respaldo_descartado"):
+            return False, ("DECISION_BLOCK_INVALID_RESPALDO_RATIFICADO(incompatible con pick_respaldo y "
+                           "respaldo_descartado)"), None
+        normalized["respaldo_ratificado"] = ratified.strip()
     if "paper_pivots" in block:
         pivots, reason = _validate_paper_pivots(block["paper_pivots"], selection_id)
         if reason:
@@ -210,7 +228,13 @@ def _validate_backup_pick(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
     factors, factors_reason = validate_context_factors(raw.get("context_factors"), required=False)
     if factors_reason:
         return None, "DECISION_BLOCK_PICK_RESPALDO_" + factors_reason
+    once, once_reason = lineup_dependency.validate(raw.get("once"))
+    if once_reason:
+        return None, "DECISION_BLOCK_PICK_RESPALDO_" + once_reason
+    factors = lineup_dependency.neutralize_disputed(factors, once)
     out: dict[str, Any] = {"selection_id": sid.strip(), "reason": reason.strip()}
+    if once is not None:
+        out["once"] = once
     if factors:
         out["context_factors"] = factors
         out["context_pp_total"] = round(sum(f["pp"] for f in factors), 2)

@@ -72,7 +72,7 @@ class PaperPivotLedgerTest(TestCase):
         def piv(sel, odd):
             return {"selection_id": sel, "reason": "r", "odd_at_pivot": odd, "market_header_literal": "M",
                     "selection_literal": sel}
-        base = dict(fixture_id=2, refresh_id="R1", kickoff_utc="2026-12-05T01:30:00+00:00",
+        base = dict(fixture_id=2, refresh_id="R1", kickoff_utc="2099-12-05T01:30:00+00:00",
                     llm_decision="NO_BET", vetoed_selection_id=None, kind="PICK_SECUNDARIO")
         llm_pivots.record_pivots(self.db, pivots=[piv("A", 2.0), piv("B", 3.0)], **base)
         counts = llm_pivots.record_pivots(self.db, pivots=[piv("A", 1.8)], **base)
@@ -89,7 +89,8 @@ class PaperPivotLedgerTest(TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(resolved[0]["p_model"], 0.35)
         kwargs = dict(fixture_id=1, refresh_id="R1", kickoff_utc="2026-12-05T01:30:00+00:00",
-                      llm_decision="NO_BET", vetoed_selection_id="OVER35", pivots=resolved)
+                      llm_decision="NO_BET", vetoed_selection_id="OVER35", pivots=resolved,
+                      now_utc="2026-12-04T20:00:00+00:00")
         self.assertEqual(llm_pivots.record_pivots(self.db, **kwargs), {"inserted": 2, "updated": 0})
         self.assertEqual(llm_pivots.record_pivots(self.db, **kwargs), {"inserted": 0, "updated": 2})
         # Captura posterior (cuota de cierre) del under: bajó de 1.90 a 1.75 -> CLV positivo.

@@ -87,7 +87,7 @@ class PickLlmCheckCommandTest(TestCase):
         self.tmp.cleanup()
 
     def _run(self, block, lineup=None):
-        row = {"fixture_id": 1575555, "kickoff_utc": "2026-12-05T20:30:00+00:00", "catalog": str(self.catalog),
+        row = {"fixture_id": 1575555, "kickoff_utc": "2099-12-05T20:30:00+00:00", "catalog": str(self.catalog),
                "comparisons": [], "execution_ticket": {"allocations": []}, "lineup": lineup}
         cierre = self.refresh / "cierre.json"
         cierre.write_text(json.dumps({"fixtures": [row]}), encoding="utf-8")

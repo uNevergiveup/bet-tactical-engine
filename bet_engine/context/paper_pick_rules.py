@@ -117,7 +117,7 @@ def script_conflicts(picks: Iterable[tuple[str, dict[str, Any]]]) -> list[str]:
 def family_track_record(db_path: Path | str) -> dict[str, dict[str, Any]]:
     """Historial liquidado por familia en respaldo, pivotes y secundario (un respaldo por partido, el
     último). Clave extra `GOALS_UNDER` para los «Menos de» de goles."""
-    from bet_engine.ledger import store
+    from bet_engine.ledger import pick_validity, store
 
     path = Path(db_path)
     if not path.is_file():
@@ -126,16 +126,20 @@ def family_track_record(db_path: Path | str) -> dict[str, dict[str, Any]]:
     with closing(store._connect(path)) as conn:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_pivots'").fetchone() is None:
             return {}
-        rows = conn.execute(
-            f"SELECT market_family, selection_literal, odd_at_pivot, result, profit_units, kickoff_utc FROM llm_pivots p "
-            f"WHERE kind IN ({marks}) AND result IN (0, 1) AND (kind != 'RESPALDO' OR id = (SELECT max(id) "
-            f"FROM llm_pivots q WHERE q.kind = 'RESPALDO' AND q.fixture_id = p.fixture_id))", PICK_KINDS).fetchall()
-    from bet_engine.ledger import epoch
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT id, fixture_id, kind, market_family, selection_literal, odd_at_pivot, result, settlement_status, "
+            f"profit_units, kickoff_utc, registered_at_utc FROM llm_pivots WHERE kind IN ({marks})", PICK_KINDS)]
+        discarded = pick_validity.discards(conn)
 
     out: dict[str, dict[str, Any]] = {}
+    # Solo la versión actual del flujo y registrados antes del inicio; un respaldo por partido, el vigente. Los
+    # retirados por la casa llevan `result` (razonamiento) pero no son una apuesta: no puntúan la familia.
+    rows = pick_validity.countable(rows)
+    current = {r["id"] for r in pick_validity.current_backups(rows, discarded).values()}
     for r in rows:
-        # 2026-12-18: solo la versión actual del flujo (`config/ledger_epoch.json`).
-        if not epoch.is_current(r["kickoff_utc"]):
+        if r["result"] not in (0, 1) or r["settlement_status"] == "WITHDRAWN":
+            continue
+        if r["kind"] == pick_validity.KIND_BACKUP and r["id"] not in current:
             continue
         entry = {"market_family": r["market_family"], "selection_literal": r["selection_literal"]}
         keys = [str(r["market_family"] or "OTRO")] + (["GOALS_UNDER"] if is_goals_under(entry) else [])

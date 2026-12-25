@@ -33,7 +33,7 @@ class Base(TestCase):
     def pivot(self, fid, sel="S", kind="RESPALDO", status=None, kickoff=None):
         with sqlite3.connect(self.db) as conn:
             conn.execute("INSERT INTO llm_pivots (fixture_id, refresh_id, selection_id, kind, odd_at_pivot, kickoff_utc, "
-                         "registered_at_utc, settlement_status, response_path) VALUES (?,?,?,?,1.4,?,'x',?,?)",
+                         "registered_at_utc, settlement_status, response_path) VALUES (?,?,?,?,1.4,?,'2026-12-01T10:00:00+00:00',?,?)",
                          (fid, "r", sel, kind, kickoff or KICK.isoformat(), status,
                           "/runs/R/hour_batches/2026-12-23_1900/packets/p/r.md"))
 
@@ -113,7 +113,7 @@ class CloseAutoTest(Base):
     def test_estado_y_reintento_de_lo_fallido(self):
         self.pivot(1)
         self.pivot(2)
-        calls = []
+        calls, self.notes = [], []
 
         def fake(cmd, **_):
             calls.append(cmd)
@@ -121,13 +121,17 @@ class CloseAutoTest(Base):
                 self.snapshot(1, 9, 1.3)
             return SimpleNamespace(stdout="  2: captura fallida (TIMEOUT)\n", stderr="", returncode=0)
 
-        state = close_auto.tick(self.root, self.db, KICK - timedelta(minutes=9), run=fake)
+        state = close_auto.tick(self.root, self.db, KICK - timedelta(minutes=9), run=fake, notify=self.notes.append)
         self.assertEqual(state["capturados"], [1])
         self.assertEqual(state["fallidos"], [{"fixture_id": 2, "motivo": "2: captura fallida (TIMEOUT)"}])
-        close_auto.tick(self.root, self.db, KICK - timedelta(minutes=4), run=fake)
+        close_auto.tick(self.root, self.db, KICK - timedelta(minutes=4), run=fake, notify=self.notes.append)
         self.assertEqual([a for a in calls[1] if a in ("1", "2")], ["2"])
-        close_auto.tick(self.root, self.db, KICK + timedelta(minutes=5), run=fake)
+        close_auto.tick(self.root, self.db, KICK + timedelta(minutes=5), run=fake, notify=self.notes.append)
         self.assertEqual(len(calls), 2)
         saved = json.loads((self.root / close_auto.STATE).read_text())
         self.assertEqual(saved["ultima_ejecucion_utc"], (KICK + timedelta(minutes=5)).isoformat())
         self.assertEqual(saved["fallidos"][0]["fixture_id"], 2)
+        # El partido 2 empezó sin cuota de cierre: se avisa una sola vez y queda en el estado.
+        self.assertEqual(saved["sin_captura_24h"], [2])
+        close_auto.tick(self.root, self.db, KICK + timedelta(minutes=10), run=fake, notify=self.notes.append)
+        self.assertEqual(len(self.notes), 1)

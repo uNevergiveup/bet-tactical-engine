@@ -95,7 +95,7 @@ class AdjustmentRegistrationTest(TestCase):
         self.tmp.cleanup()
 
     def _run(self, block):
-        row = {"fixture_id": 1553933, "kickoff_utc": "2026-12-06T16:00:00+00:00", "catalog": str(self.catalog),
+        row = {"fixture_id": 1553933, "kickoff_utc": "2099-12-06T16:00:00+00:00", "catalog": str(self.catalog),
                "comparisons": [{"selection_id": "U25"}], "execution_ticket": {"allocations": []}}
         cierre = self.refresh / "cierre.json"
         cierre.write_text(json.dumps({"fixtures": [row]}), encoding="utf-8")

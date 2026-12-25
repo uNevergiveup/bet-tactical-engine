@@ -12,7 +12,10 @@ Solo lectura y sin red:
 - el «por qué» sale del `reason` del bloque JSON del cierre y de la «lectura futbolística» de
   `resultado_cierre_llm.md` (disco y, si falta, la copia del ledger), limpiados con reglas fijas.
 
-Publica SOLO el pick principal (el de respaldo, el único que se juega); nunca ideas en papel.
+Publica SOLO el pick principal (el de respaldo); nunca ideas en papel. Las unidades son un cálculo a 1 unidad
+por pick: el historial no afirma que se apostara cada uno (auditoría, 2026-12-25).
+Un pick registrado a la hora del inicio o después no se publica: se cuenta en `excluidos.fuera_de_plazo`. La
+comprobación se hace aquí con las horas guardadas, además de la que ya hace `picks_view`.
 Publica solo picks liquidados (ganada, perdida, nula) desde el corte de versión
 (`config/ledger_epoch.json`). Nunca exporta rutas locales, ids internos (fixture_id, selection_id,
 id de fila), marcas de analista ni la casa de apuestas. Un archivo opcional de notas editoriales
@@ -55,7 +58,7 @@ SETTLED = {"GANADA", "PERDIDA", "NULA"}
 
 # Tipo interno → (grupo público, etiqueta llana, subtipo).
 PUBLIC_TYPES: dict[str, tuple[str, str, str]] = {
-    "RESPALDO": ("principal", "Pick principal (jugado, 1 unidad)", "Pick principal"),
+    "RESPALDO": ("principal", "Pick principal, calculado a 1 unidad", "Pick principal"),
 }
 # Decisión del usuario (2026-12-21): el historial público muestra SOLO el pick principal (RESPALDO).
 # Las ideas en papel (pivotes, secundario, PICK_LLM) no se exportan: confunden al lector.
@@ -217,6 +220,13 @@ def _summaries(outputs_root: Path, db_path: Path, fixture_ids: Iterable[int]) ->
     return out
 
 
+def _late(match: dict[str, Any], pick: dict[str, Any]) -> bool:
+    """Registrado a la hora del inicio o después: no hay prueba de que sea previo al partido."""
+    from bet_engine.ledger import pick_validity
+
+    return pick_validity.has_started(match.get("kickoff_utc") or match.get("kickoff_madrid"), pick.get("registrado_utc"))
+
+
 def collect(db_path: Path, outputs_root: Path) -> list[dict[str, Any]]:
     """Partidos con picks públicos y todo lo que hace falta para explicarlos (estructura interna)."""
     from bet_engine.ledger import artifact_store, picks_view
@@ -226,10 +236,15 @@ def collect(db_path: Path, outputs_root: Path) -> list[dict[str, Any]]:
         view = picks_view.list_picks(db_path, outputs_root=outputs_root)
         pivots = _pivot_rows(db_path)
         matches = []
+        late_ids = {m["fixture_id"] for m in view.get("matches") or []
+                    if any(p.get("tipo") in PUBLIC_TYPES and p.get("liquidacion") in SETTLED and _late(m, p)
+                           for p in m.get("picks") or [])}
         for m in view.get("matches") or []:
             picks = [p for p in m.get("picks") or [] if p.get("tipo") in PUBLIC_TYPES and p.get("vigente")
                      and p.get("liquidacion") in SETTLED]
             if not picks:
+                if m["fixture_id"] in late_ids:
+                    matches.append({**m, "picks": [], "fuera_de_plazo": True})
                 continue
             fid = m["fixture_id"]
             for p in picks:
@@ -250,6 +265,8 @@ def collect(db_path: Path, outputs_root: Path) -> list[dict[str, Any]]:
         summaries = _summaries(outputs_root, db_path, ids)
         events = _events_from_cache(outputs_root, ids, db_path)
         for m in matches:
+            if m.get("fuera_de_plazo"):
+                continue
             fid = m["fixture_id"]
             ft = (m.get("marcador") or {}).get("ft")
             m["facts"] = lookup(fid, {"hg": ft[0], "ag": ft[1]}) if ft else None
@@ -755,6 +772,15 @@ def public_pick(match: dict[str, Any], pick: dict[str, Any], notes: dict[str, An
     return out
 
 
+def _roi_margin(units: list[float]) -> float | None:
+    """Margen de error del ROI (95 %, ± en tanto por uno): 1,96 errores típicos de la media por pick."""
+    n = len(units)
+    if n < 2:
+        return None
+    mean = sum(units) / n
+    return round(1.96 * (sum((u - mean) ** 2 for u in units) / (n - 1) / n) ** 0.5, 4)
+
+
 def summarize(picks: list[dict[str, Any]], day_of: dict[str, str]) -> dict[str, Any]:
     """Liquidados (sin nulas), ganados, acierto frente al que exige la cuota, unidades, ROI y curva por día."""
     decided = [p for p in picks if p["resultado"] in ("GANADA", "PERDIDA")]
@@ -779,6 +805,7 @@ def summarize(picks: list[dict[str, Any]], day_of: dict[str, str]) -> dict[str, 
             "acierto_exigido": round(sum(implied) / len(implied), 4) if implied else None,
             "cuota_media": round(sum(p["cuota"] for p in decided if p.get("cuota")) / len(implied), 3) if implied else None,
             "unidades": round(units, 3), "roi": round(units / len(decided), 4) if decided else None,
+            "roi_margen": _roi_margin([p["unidades"] or 0.0 for p in decided]),
             "clv_medio": round(sum(clv) / len(clv), 4) if clv else None, "clv_n": len(clv),
             "evolucion": curve}
 
@@ -789,12 +816,16 @@ def build(matches: list[dict[str, Any]], *, notes: dict[str, Any] | None = None,
     notes = {k: v for k, v in (notes or {}).items() if not str(k).startswith("_")}
     out_matches = []
     day_of: dict[str, str] = {}
+    late = 0
     for m in sorted(matches, key=lambda x: (x.get("kickoff_utc") or x.get("kickoff_madrid") or "")):
         day = _madrid_day(m.get("kickoff_utc") or m.get("kickoff_madrid"))
         if epoch_start is not None and (day is None or day < epoch_start.isoformat()):
             continue
         picks = [p for p in m.get("picks") or [] if p.get("tipo") in PUBLIC_TYPES and p.get("vigente", True)
                  and p.get("liquidacion") in SETTLED]
+        on_time = [p for p in picks if not _late(m, p)]
+        late += bool(m.get("fuera_de_plazo") or (picks and not on_time))
+        picks = on_time
         if not picks:
             continue
         pub = [public_pick(m, p, notes) for p in picks]
@@ -823,6 +854,8 @@ def build(matches: list[dict[str, Any]], *, notes: dict[str, Any] | None = None,
         "resumen_principal": summarize(principal, day_of),
         "fallos_por_tipo": {"principal": _fail_counts(principal)},
         "etiquetas_fallo": FAILURE_LABELS,
+        # Partidos cuyo pick no se publica porque entró en el registro con el partido empezado.
+        "excluidos": {"fuera_de_plazo": late},
         "partidos": out_matches,
     }
 
@@ -910,6 +943,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Pick principal: {rp['ganados']}/{rp['liquidados']} (acierto {rp['acierto']}, exige {rp['acierto_exigido']}), "
           f"{rp['unidades']:+.2f} u, ROI {rp['roi']}, nulos {rp['nulos']}")
     print(f"  Fallos: {doc['fallos_por_tipo']}")
+    print(f"  Fuera por registrarse tras el inicio: {doc['excluidos']['fuera_de_plazo']} partido(s)")
     print(f"  Notas editoriales aplicadas: {sum(1 for m in doc['partidos'] for p in m['picks'] if p['nota_editorial'])}")
     return 0
 

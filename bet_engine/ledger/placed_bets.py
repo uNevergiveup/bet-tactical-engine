@@ -10,6 +10,11 @@ ahora. Con este registro el cierre sabe que la apuesta ya está hecha y:
 - solo aconseja sobre dinero NUEVO: si a la cuota actual el motor ya no autoriza, "no añadas más";
   si autoriza, cuánto queda hasta el stake del motor (nunca más, regla de monotonía).
 
+Resultado de cada apuesta (auditoría, 2026-12-25: las 28 seguían «ABIERTA»): `with_results` lo lee de la
+liquidación del pick, con la cuota a la que tú entraste, y `balance` da tu saldo real, aparte del de los picks.
+Se calcula al leer, sin escribir: si una liquidación se corrige, el saldo cambia solo. La columna `status` no se usa
+para esto (la captura de cierre la lee).
+
 Tabla aditiva `placed_bets` (CREATE TABLE IF NOT EXISTS); no toca otras tablas.
 """
 
@@ -95,12 +100,36 @@ def record_placed_bet(db_path: Path | str, *, fixture_id: int, selection_id: str
         cur = conn.execute(f"INSERT INTO placed_bets ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                            tuple(row.values()))
         conn.commit()
-    warnings = []
+    warnings = _lane_warnings(db_path, int(fixture_id), str(selection_id))
     if header is None:
         warnings.append("SELECCION_NO_ENCONTRADA_EN_EL_LEDGER: revisa fixture_id y selection_id")
     elif odd_seen and abs(float(odd) / float(odd_seen) - 1.0) > 0.10:
         warnings.append(f"CUOTA_MUY_DISTINTA_A_LA_CAPTURADA({odd_seen})")
     return {**row, "id": cur.lastrowid, "warnings": warnings}
+
+
+def _lane_warnings(db_path: Path | str, fixture_id: int, selection_id: str) -> list[str]:
+    """Avisos del freno al registrar una apuesta. No impiden el registro: la apuesta ya está hecha y no apuntarla
+    falsearía tu saldo (auditoría, 2026-12-25: dos apuestas entraron con el freno puesto y sin aviso)."""
+    from bet_engine.ledger import llm_pivots, pick_validity
+
+    try:
+        lane = llm_pivots.backup_report(db_path)["lane"]
+        dropped = llm_pivots.discarded_backups(db_path).get(fixture_id)
+        rows = llm_pivots.pivots(db_path, "fixture_id = ? AND selection_id = ? AND kind = ?",
+                                 (fixture_id, selection_id, llm_pivots.KIND_BACKUP))
+    except Exception as exc:  # noqa: BLE001 - el aviso nunca impide registrar
+        return [f"FRENO_NO_COMPROBADO: {exc}"]
+    out = []
+    if not lane["playable"]:
+        out.append(f"CARRIL_EN_PAUSA: con el freno puesto no toca apostar. {lane['status']}")
+    if dropped and rows:
+        out.append(f"RESPALDO_DESCARTADO: un cierre posterior descartó este pick ({dropped.get('reason') or 'sin motivo'})")
+    current = pick_validity.current_backups(rows, [fixture_id] if dropped else []).get(fixture_id)
+    if current and pick_validity.waits_lineup(current):
+        out.append("RESPALDO_ESPERA_ONCE: la prensa se contradice sobre un jugador clave y nadie lo ha revisado con las "
+                   "alineaciones oficiales: va en papel")
+    return out
 
 
 def _table_exists(db_path: Path | str) -> bool:
@@ -223,6 +252,49 @@ def with_close_state(db_path: Path | str, bets: list[dict[str, Any]], *, now: da
                 state = "EN_ESPERA" if now <= kickoff - timedelta(minutes=CLOSE_LAST_CALL_MIN) else "NO_CAPTURADO"
             out.append({**bet, "cierre_estado": state})
     return out
+
+
+_RESULTS = {1: "GANADA", 0: "PERDIDA"}
+
+
+def with_results(db_path: Path | str, bets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Añade a cada apuesta `resultado` (GANADA, PERDIDA, NULA o PENDIENTE), `unidades` (a 1 unidad y a la cuota
+    tomada) e `importe_resultado` si apuntaste el importe. Solo lectura.
+
+    El resultado sale del pick con la misma selección (también si la casa la retiró después: tu apuesta siguió viva)
+    y, si no lo hay, de `observations`."""
+    if not bets:
+        return []
+    out = []
+    with closing(store._connect(db_path)) as conn:
+        pivots = _has_pivots(conn)
+        for bet in bets:
+            key = (bet["fixture_id"], bet["selection_id"])
+            rows = conn.execute("SELECT result, settlement_status FROM llm_pivots WHERE fixture_id = ? AND "
+                                "selection_id = ? AND settlement_status IS NOT NULL ORDER BY id DESC",
+                                key).fetchall() if pivots else []
+            rows += conn.execute("SELECT result, settlement_status FROM observations WHERE fixture_id = ? AND "
+                                 "selection_id = ?", key).fetchall()
+            state = next((_RESULTS[r[0]] if r[0] in _RESULTS else "NULA" for r in rows
+                          if r[0] in _RESULTS or r[1] == "VOID"), "PENDIENTE")
+            units = {"GANADA": round(float(bet["odd_taken"]) - 1.0, 4), "PERDIDA": -1.0, "NULA": 0.0}.get(state)
+            amount = bet.get("stake_amount")
+            out.append({**bet, "resultado": state, "unidades": units,
+                        "importe_resultado": round(units * float(amount), 2) if units is not None and amount else None})
+    return out
+
+
+def balance(bets: list[dict[str, Any]]) -> dict[str, Any]:
+    """Saldo de las apuestas registradas a partir de `with_results`: cada una cuenta 1 unidad."""
+    count = {k: sum(1 for b in bets if b["resultado"] == k) for k in ("GANADA", "PERDIDA", "NULA", "PENDIENTE")}
+    decided = count["GANADA"] + count["PERDIDA"]
+    odds = [float(b["odd_taken"]) for b in bets if b["resultado"] in ("GANADA", "PERDIDA")]
+    units = round(sum(b["unidades"] or 0.0 for b in bets), 4)
+    return {"registradas": len(bets), "resueltas": decided, "ganadas": count["GANADA"], "perdidas": count["PERDIDA"],
+            "nulas": count["NULA"], "pendientes": count["PENDIENTE"], "unidades": units,
+            "acierto": round(count["GANADA"] / decided, 4) if decided else None,
+            "acierto_exigido": round(sum(1.0 / o for o in odds) / decided, 4) if decided else None,
+            "roi": round(units / decided, 4) if decided else None}
 
 
 def review_placed(bets: list[dict[str, Any]], *, odd_now: float | None, engine_authorized: bool,
