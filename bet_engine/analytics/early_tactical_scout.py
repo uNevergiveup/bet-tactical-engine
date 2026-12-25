@@ -437,8 +437,16 @@ def evaluate_external_reports(
         cutoff_dt = parsed.get("cutoff_utc")
         gen_dt = parsed.get("generated_utc")
         req_cutoff_dt = _parse_iso_utc(rep.get("request_generated_at_utc"))
-        declared_ts = gen_dt or cutoff_dt
         rep_warnings: list[str] = []
+        # Un corte declarado posterior a la recepción y no más allá del inicio es el límite previsto
+        # (los proveedores copian ahí la hora del partido), no una hora de consulta: si el informe se
+        # recibió antes del inicio no puede traer información posterior, así que ese corte se ignora.
+        if (cutoff_dt is not None and kickoff_utc is not None and received < kickoff_utc
+                and received + RECEIPT_TOLERANCE < cutoff_dt <= kickoff_utc):
+            cutoff_dt = None
+            rep_warnings.append("PROVIDER_CUTOFF_AFTER_RECEIPT")
+            warnings.append(f"PROVIDER_CUTOFF_AFTER_RECEIPT:{source_name}")
+        declared_ts = gen_dt or cutoff_dt
 
         if evidence_cutoff_utc is not None:
             declared_incompatible = (

@@ -443,6 +443,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="¿El ranking de picks (puntuación de fiabilidad) separa aciertos? Acierto y ROI por nivel y top por partido")
     pr.add_argument("--db", type=Path, default=None)
 
+    bf = sub.add_parser("batch-first-report",
+                        help="¿El primero de cada lote, guardado antes de empezar, acierta más que elegir al azar? (JSON)")
+    bf.add_argument("--db", type=Path, default=None)
+    bc = sub.add_parser("batch-first-capture", help="Guarda ahora el primero de los lotes que aún no han empezado")
+    bc.add_argument("--db", type=Path, default=None)
+
     ob = sub.add_parser("odds-bands",
                         help="Acierto real vs 1/cuota y ROI plano por tramo de cuota (¿compensa lo muy probable?)")
     ob.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
@@ -612,6 +618,12 @@ def main(argv: list[str] | None = None) -> int:
         from bet_engine.ledger import pick_ranking
 
         print(json.dumps(pick_ranking.backtest(args.db or store.default_db_path(_ROOT)), ensure_ascii=False, indent=2))
+        return 0
+    if args.command in ("batch-first-report", "batch-first-capture"):
+        from bet_engine.ledger import batch_first
+
+        fn = batch_first.report if args.command == "batch-first-report" else batch_first.capture
+        print(json.dumps(fn(args.db or store.default_db_path(_ROOT)), ensure_ascii=False, indent=2))
         return 0
     if args.command == "pivots-report":
         casa = None if args.casa == "todas" else args.casa

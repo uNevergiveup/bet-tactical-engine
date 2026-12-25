@@ -754,6 +754,70 @@ def displayed_header_kickoff(evidence: dict) -> datetime | None:
         return None
 
 
+def is_utc_render_of(shown: datetime | None, later: datetime | None) -> bool:
+    """¿`shown` es la hora de `later` pintada en UTC y leída como si fuera de Madrid?
+
+    Bwin a veces pinta la cabecera con la hora UTC (2026-12-24, Ramat HaSharon: «14:00» en una carga y
+    «15:00», la correcta, en las demás). Solo vale en ese sentido: la buena es la posterior, justo el
+    desfase de Madrid. No mira la hora del partido buscado, así que no puede forzar una coincidencia.
+    """
+    if shown is None or later is None:
+        return False
+    later = later.astimezone(TZ)
+    return later.replace(tzinfo=None) - shown.astimezone(TZ).replace(tzinfo=None) == later.utcoffset()
+
+
+def read_prematch_header(page) -> dict | None:
+    """Lee el reloj de la cabecera del propio evento, esperando a que cargue.
+
+    La espera es larga (hasta 12 s) porque con una conexión lenta la cabecera tarda en rellenarse
+    (2026-12-24, red abierta); con una rápida sale en cuanto hay hora.
+    """
+    header = page.locator('ms-event-details-main ms-prematch-scoreboard .event-time')
+    started = datetime.now(timezone.utc).isoformat()
+
+    def ready() -> bool:
+        return (header.count() == 1 and header.locator('.date').count() == 1 and header.locator('.time').count() == 1
+                and bool(header.locator('.time').inner_text().strip()))
+
+    for _ in range(30):
+        # con JSON-LD la hora ya está en la página: no hace falta esperar a la cabecera
+        if ready() or event_absolute_kickoff(page.content()) is not None:
+            break
+        page.wait_for_timeout(400)
+    if not ready():
+        return None
+    return {'prematch_header': True,
+            'browser_timezone': page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone'),
+            'date_label': header.locator('.date').inner_text(),
+            'time_label': header.locator('.time').inner_text(),
+            'capture_started_at_utc': started,
+            'captured_at_utc': datetime.now(timezone.utc).isoformat(),
+            'selector': 'ms-event-details-main ms-prematch-scoreboard .event-time'}
+
+
+def recheck_utc_render(page, evidence: dict | None, expected: datetime | None,
+                       timeout: int, reloads: int = 2) -> tuple[dict | None, dict | None]:
+    """Si la cabecera no cuadra, recarga por si Bwin la pintó en UTC.
+
+    Devuelve (evidencia a usar, lectura descartada). La lectura nueva solo sustituye a la primera si
+    esta era exactamente su versión en UTC; en cualquier otro caso se conserva la primera y el
+    desajuste se sigue tratando como conflicto.
+    """
+    shown = displayed_header_kickoff(evidence or {})
+    if shown is None or expected is None or abs((expected - shown).total_seconds()) <= 15 * 60:
+        return evidence, None
+    for _ in range(reloads):
+        try:
+            page.reload(wait_until="domcontentloaded", timeout=timeout)
+            fresh = read_prematch_header(page)
+        except Exception:
+            continue
+        if is_utc_render_of(shown, displayed_header_kickoff(fresh or {})):
+            return fresh, evidence
+    return evidence, None
+
+
 def catalog_relative_kickoff(event: dict) -> datetime | None:
     """Resolve an event-anchor Hoy/Mañana clock from its retained observation."""
     text=str(event.get('text') or '')
@@ -1490,7 +1554,6 @@ def inspect_event(browser, result: dict, fixture: dict, navigation_timeout: int,
                    "is_live": None, "identity_status": "NOT_VERIFIED", "time_evidence_type": "NONE",
                    "competition_match_score": None,'load_method':load_method}
     try:
-        capture_started = datetime.now(timezone.utc).isoformat()
         wait_until='commit' if load_method=='COMMIT_THEN_VALIDATE' else 'domcontentloaded'
         method_timeout=min(navigation_timeout,6000) if load_method=='COMMIT_THEN_VALIDATE' else navigation_timeout
         navigation_error=None
@@ -1528,32 +1591,20 @@ def inspect_event(browser, result: dict, fixture: dict, navigation_timeout: int,
             if attempt == 0:
                 # Páginas pesadas (Conference League con promos) a veces no hidratan: un reintento.
                 try:
-                    page.reload(wait_until="domcontentloaded", timeout=timeout)
+                    page.reload(wait_until="domcontentloaded", timeout=navigation_timeout)
                 except Exception:
                     break
-        # Wait briefly for Angular scoreboard header (.event-time) or JSON-LD to hydrate
-        header = page.locator('ms-event-details-main ms-prematch-scoreboard .event-time')
-        for _ in range(8):
-            if header.count() == 1 and header.locator('.date').count() == 1 and header.locator('.time').count() == 1:
-                break
-            if event_absolute_kickoff(page.content()) is not None:
-                break
-            page.wait_for_timeout(400)
+        header_evidence = read_prematch_header(page)
+        if event_absolute_kickoff(page.content()) is None:
+            header_evidence, discarded = recheck_utc_render(
+                page, header_evidence, local_kickoff(fixture["kickoff_madrid"]), navigation_timeout)
+            if discarded:
+                observation['discarded_utc_header_evidence'] = discarded
         observation["observed_at_utc"] = datetime.now(timezone.utc).isoformat()
         observation["page_title"] = page.title()
         observation["event_id_from_url"] = extract_event_id(page.url)
         body = page.locator("body").inner_text(timeout=10000)
         markup = page.content()
-        header = page.locator('ms-event-details-main ms-prematch-scoreboard .event-time')
-        header_evidence = None
-        if header.count() == 1 and header.locator('.date').count() == 1 and header.locator('.time').count() == 1:
-            header_evidence = {'prematch_header': True,
-                'browser_timezone':page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone'),
-                'date_label':header.locator('.date').inner_text(),
-                'time_label':header.locator('.time').inner_text(),
-                'capture_started_at_utc':capture_started,
-                'captured_at_utc':datetime.now(timezone.utc).isoformat(),
-                'selector':'ms-event-details-main ms-prematch-scoreboard .event-time'}
         observation['displayed_time_evidence'] = header_evidence
         observation["observed_catalog"] = browser_collect_anchors(page,0)
         observation["market_headings"] = market_indicators(body)

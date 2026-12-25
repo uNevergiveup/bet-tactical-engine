@@ -2574,6 +2574,10 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     elif args.cierre_json:
         pivot_note += ("\nAVISO sin pick_respaldo: el encargo lo pide en cada partido (también con NO_BET); "
                        "sin él no se mide si lo más probable tras el análisis acierta más que la cuota")
+    if args.cierre_json:
+        from bet_engine.ledger import batch_first
+
+        pivot_note += batch_first.capture_note(_ledger_db(args))
     print(
         f"OK fixture={args.fixture_id} decision={block['decision']} selection_id={block['selection_id']} "
         f"stake_pct={block['stake_pct']} veto_reasons={block['veto_reasons']} "

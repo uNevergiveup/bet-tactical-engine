@@ -1025,6 +1025,8 @@ def render_competition_today(d: dict) -> list[str]:
                      f"({'en casa del local de hoy' if fl['venue_for_today_home'] == 'H' else 'en casa del visitante de hoy'})"
                      f" → {fl['needs']}" if fl else
                      "- Ida: no encontrada (partido único o ida aún sin datos): verifica el formato en el research.")
+        lines.append("- Si hay empate a los 90': la API no dice si hay prórroga o penaltis directos. Búscalo en el "
+                     "reglamento; cambia cuánto le interesa a cada equipo un 0-0 largo.")
     for side in ("home", "away"):
         name = d["home"] if side == "home" else d["away"]
         lines.append(f"- {name} en esta competición: {_fmt_position((c.get('table') or {}).get(side))}")

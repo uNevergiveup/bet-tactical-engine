@@ -400,6 +400,11 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     import copy
     batches = pick_ranking.rank_batches(matches, created)
     ranking_day = pick_ranking.rank_matches(copy.deepcopy(matches))
+    from bet_engine.ledger import batch_first
+
+    firsts = batch_first.view(db_path)
+    for b in batches:
+        b["primero_guardado"] = firsts.get(b["packet_id"])
     lane = llm_pivots.backup_report(db_path)
     for m in matches:
         if m.get("pick_jugable"):
@@ -410,6 +415,8 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             "types": {k: v[0] for k, v in TYPES.items()},
             # 2026-12-13: top 1 de cada partido (`top_pick`, `otros_picks` = trazabilidad) y orden entre partidos.
             "lotes": batches, "mejor_del_lote_actual": next((b["mejor_del_lote"] for b in batches if b["mejor_del_lote"]), None),
+            # 2026-12-24: el primero de cada lote, guardado antes de empezar, y si acierta más que el azar.
+            "primeros_de_lote": batch_first.report(db_path),
             "ranking_dia": ranking_day, "mejor_del_dia": next((r for r in ranking_day if r["es_mejor_del_dia"]), None),
             # 2026-12-11: semáforo por familia y estado del carril jugable (respaldo) para la consola.
             "semaforo_familias": [{"familia": k, "color": paper_pick_rules._COLORS[paper_pick_rules.light(v)],

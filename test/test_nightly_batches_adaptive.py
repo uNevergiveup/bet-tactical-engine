@@ -1,4 +1,4 @@
-"""Pausa adaptativa y detección de partidos sin cuotas del orquestador nocturno (2026-12-22)."""
+"""Pausa corta entre lotes y detección de partidos sin cuotas del orquestador nocturno (2026-12-22)."""
 import json
 import sys
 import tempfile
@@ -12,15 +12,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 import nightly_batches as nb  # noqa: E402
 
 
-class AdaptivePauseTest(unittest.TestCase):
-    def test_pause_by_batch_size(self):
-        self.assertEqual([nb._adaptive_pause_minutes(n, 60) for n in (0, 1, 4, 5, 9, 10, 20)],
-                         [5, 15, 15, 30, 30, 60, 60])
+class PauseTest(unittest.TestCase):
+    def test_short_fixed_pause(self):
+        self.assertEqual(nb._pause_minutes(60), 3)
 
     def test_cap_and_zero(self):
-        self.assertEqual(nb._adaptive_pause_minutes(12, 20), 20)
-        self.assertEqual(nb._adaptive_pause_minutes(3, 10), 10)
-        self.assertEqual(nb._adaptive_pause_minutes(3, 0), 0)
+        self.assertEqual(nb._pause_minutes(2), 2)
+        self.assertEqual(nb._pause_minutes(0), 0)
 
 
 class PacketIssuesTest(unittest.TestCase):

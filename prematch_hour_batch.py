@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from bet_engine.context.hour_batch_players import link_player_props, load_player_history
+from bet_engine.context.tactical_method import KNOCKOUT_GUIDANCE
 from bet_engine.markets.bwin_catalog import COLLECTIVE_COUNT_METRICS, extract_bwin_catalog
 from bet_engine.markets.tactical_market_comparator import build_comparison_option, evaluate_price_validity
 
@@ -1629,6 +1630,8 @@ def prepare(args, steps):
         "del nivel real (xG, tiros).",
         "3. El cruce de hoy: cómo le fue a cada uno contra rivales de perfil parecido al de hoy, sede, descanso, bajas de "
         "habituales y necesidad (tabla, eliminatoria). Di qué equipo propone y cuál espera, y qué guion es el más probable.",
+        "3b. " + KNOCKOUT_GUIDANCE + " Escríbelo en `case_for`; si no conoces el formato, ponlo como pregunta en "
+        "`research_reason`.",
         "4. Solo entonces, qué mercado expresa mejor ese guion y si el precio ya lo recoge. Una tesis obvia que cualquiera "
         "ve en la tabla no es ventaja: explica qué sabes que la cuota puede no reflejar.",
         "4b. Bajas de habituales: mira su certeza (CASI_SEGURA sanción/cesión, PROBABLE lesión, DUDA) y los bloques "
@@ -1903,6 +1906,13 @@ def _research_questions(row, candidates, mode="focused"):
         "y si el partido de hoy viene entre compromisos de copa o internacionales que fuercen rotar."
     )
     flags = ((row.get("match_dossier") or {}).get("context_flags")) or []
+    if any(str(flag).startswith("FASE_ELIMINATORIA_HOY") for flag in flags):
+        questions.append(
+            "Formato de la eliminatoria (obligatorio, con enlace al reglamento o a prensa de esta temporada): ¿partido "
+            "único o ida y vuelta? Si hay empate a los 90', ¿prórroga o penaltis directos? ¿Vale el gol de visitante? Si "
+            "no lo encuentras, escribe NO_VERIFICADO. Añade qué han dicho los entrenadores sobre cómo afrontan la "
+            "eliminatoria y cómo jugaron sus últimas eliminatorias (cautos o abiertos, 0-0 al descanso)."
+        )
     if flags:
         questions.append(
             "Confirma o desmiente estas señales automáticas de la ficha del partido: " + "; ".join(flags)
@@ -4099,6 +4109,12 @@ def _close_capture(args, steps):
         for b in placed_bets.apply_close_odds(db, fid, kickoff_utc=_kickoff(steps, row).isoformat()):
             print(f"    APUESTA #{b['id']} {b.get('selection_literal')} @ {b['odd_taken']} → cierre "
                   f"{b['odd_last_seen']} · CLV {b['clv_pct'] * 100:+.1f} %")
+    if plan:
+        from bet_engine.ledger import batch_first
+
+        note = batch_first.capture_note(db).strip()
+        if note:
+            print(f"  {note}")
     _record_close_capture(args, folder, plan, withdrawn)
     return 0
 

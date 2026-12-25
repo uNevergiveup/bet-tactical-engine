@@ -8,6 +8,7 @@ from unittest.mock import patch
 from bet_engine.analytics.early_tactical_scout import (
     EarlyScoutError,
     build_research_handoff,
+    evaluate_external_reports,
     finalize_early_scout,
     prepare_early_scout_package,
     run_early_scout_with_analyst,
@@ -221,6 +222,32 @@ class TestEarlyTacticalScout(unittest.TestCase):
             )
             self.assertEqual(len(res["scout_input"]["external_reports"]["accepted"]), 0)
             self.assertEqual(res["scout_input"]["external_reports"]["rejected"][0]["reason"], "POST_KICKOFF_CONTAMINATION")
+
+    def test_7b_cutoff_at_kickoff_accepted_only_if_received_before_kickoff(self):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+
+        def audit(kickoff, cutoff, generated=now):
+            text = (
+                "fixture_id: 1492457\nevent_id: 7901446\n"
+                f"analysis_cutoff_utc: {cutoff.isoformat()}\n"
+                f"generated_at_utc: {generated.isoformat()}\n\nHallazgo previo.\n"
+            )
+            return evaluate_external_reports(
+                [{"source": "deepseek", "raw_text": text}], fixture_id=1492457, event_id="7901446",
+                home="A", away="B", kickoff_utc=kickoff, evidence_cutoff_utc=datetime.now(timezone.utc),
+            )
+
+        later = now + timedelta(hours=4)
+        for cutoff in (later, later - timedelta(hours=1)):
+            res = audit(later, cutoff)
+            self.assertEqual(len(res["accepted"]), 1)
+            self.assertIn("PROVIDER_CUTOFF_AFTER_RECEIPT", res["accepted"][0]["warnings"])
+        # Corte o generación más allá del inicio, o recepción tras el inicio: se rechaza.
+        self.assertEqual(audit(later, later + timedelta(minutes=1))["accepted"], [])
+        self.assertEqual(audit(later, later, generated=later)["accepted"], [])
+        past = now - timedelta(hours=1)
+        res = audit(past, past, generated=past - timedelta(hours=2))
+        self.assertEqual(res["accepted"], [])
 
     def test_8_execution_without_external_report_and_no_odds(self):
         class StubAnalyst:

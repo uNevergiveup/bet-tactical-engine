@@ -22,8 +22,8 @@ Flujo:
      y nunca se preparan dos veces), verifica margen mínimo antes del primer kickoff
      (`--min-lead`, 45 min por defecto) y tope acumulado de API-Football
      (`--max-api-calls`, 7000 por defecto), lanza `hour-batch-prepare`, y espera
-     una pausa antes del siguiente lote. `--pause-minutes` (60 por defecto) es el TOPE: la pausa
-     real depende de cuántos partidos tenía el lote anterior (ver `_adaptive_pause_minutes`).
+     una pausa corta antes del siguiente lote. La pausa es de 3 min (`PAUSE_BETWEEN_BATCHES`):
+     el siguiente lote nunca empieza hasta que termina el anterior. `--pause-minutes` es solo el TOPE.
   6b. Al terminar los lotes reintenta UNA vez los partidos que quedaron en `ERROR_REINTENTABLE`
      (captura de cuotas nueva + `hour-batch-prepare --into-packet`), salvo `--no-auto-retry`.
   6c. El RESUMEN FINAL lista los partidos sin cuotas (con motivo y si el reintento los arregló)
@@ -237,20 +237,15 @@ def _latest_packet_dir(folder_str: str | None) -> Path | None:
     return max(dirs, key=lambda d: d.stat().st_mtime)
 
 
-PAUSE_BY_SIZE = ((0, 5), (4, 15), (9, 30))  # (máx. partidos del lote anterior, minutos); más de 9 → tope
+PAUSE_BETWEEN_BATCHES = 3  # minutos fijos: cada lote ya espera a que termine el anterior
 RETRYABLE_STATUSES = {"ERROR_REINTENTABLE", "CAPTURA_PENDIENTE"}
 
 
-def _adaptive_pause_minutes(n_verified: int, cap: int) -> int:
-    """Pausa tras un lote según su tamaño (decisión del usuario, 2026-12-22): 0 partidos 5 min,
-    1–4 partidos 15, 5–9 partidos 30 y 10 o más el tope (`--pause-minutes`, 60 por defecto).
-    Nunca supera el tope; con tope 0 no hay pausa."""
-    if cap <= 0:
-        return 0
-    for max_n, minutes in PAUSE_BY_SIZE:
-        if n_verified <= max_n:
-            return min(minutes, cap)
-    return cap
+def _pause_minutes(cap: int) -> int:
+    """Respiro corto entre lotes (decisión del usuario, 2026-12-24; antes 5–60 min según el tamaño).
+    Los lotes van en serie, así que la espera larga no evitaba ningún solape. Nunca supera el tope
+    (`--pause-minutes`); con tope 0 no hay pausa."""
+    return max(0, min(PAUSE_BETWEEN_BATCHES, cap))
 
 
 def _packet_fixture_issues(packet_dir: Path | None) -> list[dict[str, Any]]:
@@ -507,8 +502,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-settle-scores", action="store_true", help="Pasar --skip-settle-scores a hour-batch-prepare")
     parser.add_argument("--min-lead", type=int, default=45, help="Margen mínimo antes del primer partido del lote en min (45)")
     parser.add_argument("--pause-minutes", type=int, default=60,
-                        help="TOPE de la pausa entre lotes en min (60). La pausa real baja con lotes pequeños: "
-                             "0 partidos 5 min, 1–4 → 15, 5–9 → 30. 0 = sin pausa.")
+                        help=f"TOPE de la pausa entre lotes en min (60). La pausa real es de {PAUSE_BETWEEN_BATCHES} min; "
+                             "0 = sin pausa.")
     parser.add_argument("--no-auto-retry", action="store_true",
                         help="No reintentar al final los partidos con ERROR_REINTENTABLE")
     parser.add_argument("--max-batches", type=int, default=20, help="Tope de seguridad de lotes por ejecución (20)")
@@ -650,7 +645,7 @@ def main(argv: list[str] | None = None) -> int:
                 # En dry-run verificamos si quedaría otro lote para solo mostrar el aviso de pausa.
                 next_target, _ = _eligible_batch(batches, args.min_lead, attempted, simulated_covered_until)
                 if next_target is not None and args.pause_minutes > 0:
-                    logger.log(f"[DRY-RUN] Pausaría {args.pause_minutes} min antes de {next_target['date']} {next_target['hour']}.")
+                    logger.log(f"[DRY-RUN] Pausaría {_pause_minutes(args.pause_minutes)} min antes de {next_target['date']} {next_target['hour']}.")
                 continue
 
             cmd = [
@@ -722,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
                 if not nerr:
                     nxt, _ = _eligible_batch(next_batches, args.min_lead, attempted, None)
                     if nxt is not None:
-                        pause_min = _adaptive_pause_minutes(n_ver, args.pause_minutes)
+                        pause_min = _pause_minutes(args.pause_minutes)
                         sleep_secs = pause_min * 60
                         lead_next = nxt.get("lead_minutes_first")
                         if lead_next is not None:
@@ -738,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
                             logger.log(
                                 f"Pausa de {sleep_secs // 60} min antes del siguiente lote "
                                 f"({nxt['date']} {nxt['hour']}); reanuda a las {wake_at}. "
-                                f"(lote anterior: {n_ver} partidos; tope {args.pause_minutes} min)"
+                                f"(lote anterior terminado: {n_ver} partidos)"
                             )
                             time.sleep(sleep_secs)
 

@@ -1935,6 +1935,358 @@
           "registered_at_utc": "2026-12-23T21:08:02.168300+00:00"
         }
       ]
+    },
+    {
+      "canonical": "Sheffield Utd",
+      "variants": [
+        "Sheffield United FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/sheffield-united-fc-fc-middlesbrough-2:7937745",
+      "manual_evidence": [
+        {
+          "variant": "Sheffield United FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/sheffield-united-fc-fc-middlesbrough-2:7937745",
+          "registered_at_utc": "2026-12-23T22:51:11.142727+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Middlesbrough",
+      "variants": [
+        "FC Middlesbrough"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/sheffield-united-fc-fc-middlesbrough-2:7937745",
+      "manual_evidence": [
+        {
+          "variant": "FC Middlesbrough",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/sheffield-united-fc-fc-middlesbrough-2:7937745",
+          "registered_at_utc": "2026-12-23T22:51:11.371380+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Lincoln",
+      "variants": [
+        "Lincoln City"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lincoln-city-west-bromwich-albion-2:7937729",
+      "manual_evidence": [
+        {
+          "variant": "Lincoln City",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lincoln-city-west-bromwich-albion-2:7937729",
+          "registered_at_utc": "2026-12-23T22:51:30.562655+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "West Brom",
+      "variants": [
+        "West Bromwich Albion"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lincoln-city-west-bromwich-albion-2:7937729",
+      "manual_evidence": [
+        {
+          "variant": "West Bromwich Albion",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/lincoln-city-west-bromwich-albion-2:7937729",
+          "registered_at_utc": "2026-12-23T22:51:30.678882+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "QPR",
+      "variants": [
+        "Queens Park Rangers"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/queens-park-rangers-bristol-city-2:7937753",
+      "manual_evidence": [
+        {
+          "variant": "Queens Park Rangers",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/queens-park-rangers-bristol-city-2:7937753",
+          "registered_at_utc": "2026-12-23T22:51:47.235305+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Wolves",
+      "variants": [
+        "Wolverhampton"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/wolverhampton-swansea-city-2:7937755",
+      "manual_evidence": [
+        {
+          "variant": "Wolverhampton",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/wolverhampton-swansea-city-2:7937755",
+          "registered_at_utc": "2026-12-23T22:52:13.961103+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Swansea",
+      "variants": [
+        "Swansea City"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/wolverhampton-swansea-city-2:7937755",
+      "manual_evidence": [
+        {
+          "variant": "Swansea City",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/wolverhampton-swansea-city-2:7937755",
+          "registered_at_utc": "2026-12-23T22:52:14.084367+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Tranmere",
+      "variants": [
+        "Tranmere Rovers"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/tranmere-rovers-accrington-stanley-2:7937866",
+      "manual_evidence": [
+        {
+          "variant": "Tranmere Rovers",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/tranmere-rovers-accrington-stanley-2:7937866",
+          "registered_at_utc": "2026-12-23T22:52:17.528063+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Accrington ST",
+      "variants": [
+        "Accrington Stanley"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/tranmere-rovers-accrington-stanley-2:7937866",
+      "manual_evidence": [
+        {
+          "variant": "Accrington Stanley",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/tranmere-rovers-accrington-stanley-2:7937866",
+          "registered_at_utc": "2026-12-23T22:52:17.639346+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Sutton Utd",
+      "variants": [
+        "Sutton United"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/yeovil-town-sutton-united-2:7939915",
+      "manual_evidence": [
+        {
+          "variant": "Sutton United",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/yeovil-town-sutton-united-2:7939915",
+          "registered_at_utc": "2026-12-23T22:53:32.824920+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Nasr",
+      "variants": [
+        "Al-Nasr Dubai SC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-nasr-dubai-sc-al-khaleej-khor-fakkan-2:7939423",
+      "manual_evidence": [
+        {
+          "variant": "Al-Nasr Dubai SC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-nasr-dubai-sc-al-khaleej-khor-fakkan-2:7939423",
+          "registered_at_utc": "2026-12-24T08:19:56.300169+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Khorfakkan",
+      "variants": [
+        "Al Khaleej Khor Fakkan"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-nasr-dubai-sc-al-khaleej-khor-fakkan-2:7939423",
+      "manual_evidence": [
+        {
+          "variant": "Al Khaleej Khor Fakkan",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-nasr-dubai-sc-al-khaleej-khor-fakkan-2:7939423",
+          "registered_at_utc": "2026-12-24T08:19:56.442415+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Karbala",
+      "variants": [
+        "Karbalaa"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karbalaa-diyala-fc-2:7939502",
+      "manual_evidence": [
+        {
+          "variant": "Karbalaa",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karbalaa-diyala-fc-2:7939502",
+          "registered_at_utc": "2026-12-24T08:21:41.041078+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Diyala",
+      "variants": [
+        "Diyala FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karbalaa-diyala-fc-2:7939502",
+      "manual_evidence": [
+        {
+          "variant": "Diyala FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karbalaa-diyala-fc-2:7939502",
+          "registered_at_utc": "2026-12-24T08:21:41.187796+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Kfar Saba 1928",
+      "variants": [
+        "MK Kfar Saba"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mk-kfar-saba-dimona-sc-2:7939951",
+      "manual_evidence": [
+        {
+          "variant": "MK Kfar Saba",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mk-kfar-saba-dimona-sc-2:7939951",
+          "registered_at_utc": "2026-12-24T08:22:45.018374+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Dimona",
+      "variants": [
+        "Dimona SC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mk-kfar-saba-dimona-sc-2:7939951",
+      "manual_evidence": [
+        {
+          "variant": "Dimona SC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/mk-kfar-saba-dimona-sc-2:7939951",
+          "registered_at_utc": "2026-12-24T08:22:45.140231+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Keçiörengücü",
+      "variants": [
+        "Kecioerenguecue"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kecioerenguecue-kocaelispor-2:7939564",
+      "manual_evidence": [
+        {
+          "variant": "Kecioerenguecue",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kecioerenguecue-kocaelispor-2:7939564",
+          "registered_at_utc": "2026-12-24T08:32:19.183452+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Kahrabaa",
+      "variants": [
+        "Al Kahraba"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-kahraba-al-mosul-sc-2:7939504",
+      "manual_evidence": [
+        {
+          "variant": "Al Kahraba",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-kahraba-al-mosul-sc-2:7939504",
+          "registered_at_utc": "2026-12-24T08:39:22.230260+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Mosul",
+      "variants": [
+        "AL Mosul SC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-kahraba-al-mosul-sc-2:7939504",
+      "manual_evidence": [
+        {
+          "variant": "AL Mosul SC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-kahraba-al-mosul-sc-2:7939504",
+          "registered_at_utc": "2026-12-24T08:39:22.453100+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Sebat Gençlikspor",
+      "variants": [
+        "Sebat Genclik Spor"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/trabzonspor-sebat-genclik-spor-2:7939565",
+      "manual_evidence": [
+        {
+          "variant": "Sebat Genclik Spor",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/trabzonspor-sebat-genclik-spor-2:7939565",
+          "registered_at_utc": "2026-12-24T08:50:49.771033+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Bakaridjan",
+      "variants": [
+        "AS Bakaridjan"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-bakaridjan-centre-sportif-de-bamako-2:7940466",
+      "manual_evidence": [
+        {
+          "variant": "AS Bakaridjan",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-bakaridjan-centre-sportif-de-bamako-2:7940466",
+          "registered_at_utc": "2026-12-24T08:54:58.630351+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "CS Bamako",
+      "variants": [
+        "Centre Sportif de Bamako"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-bakaridjan-centre-sportif-de-bamako-2:7940466",
+      "manual_evidence": [
+        {
+          "variant": "Centre Sportif de Bamako",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/as-bakaridjan-centre-sportif-de-bamako-2:7940466",
+          "registered_at_utc": "2026-12-24T08:54:58.941145+00:00"
+        }
+      ]
     }
   ]
 }

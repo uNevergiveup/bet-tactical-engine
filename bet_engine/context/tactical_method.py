@@ -33,6 +33,30 @@ TIER_ELITE = "ELITE"
 TIER_MEDIA = "MEDIA"
 
 
+# Formato de la eliminatoria (decisión del usuario, 2026-12-23; Kifisia–Kalamata, octavos de la Copa de Grecia a
+# partido único y sin prórroga: el cierre dedujo el formato y lo usó contra el «Más de 3,5», pero no contra su
+# propio respaldo «Multigol 2-5», que perdió con un 0-1 en el 90+7'). Orientación, nunca regla ni veto automático.
+KNOCKOUT_GUIDANCE = (
+    "**Eliminatoria (orientación, no regla; 2026-12-23).** Si la ficha dice ELIMINATORIA, fija primero el formato: "
+    "partido único o ida y vuelta (con el global), y qué pasa si hay empate a los 90' (prórroga o penaltis directos). "
+    "Di de dónde sale: reglamento o prensa; si solo lo deduces (p. ej. el mercado «Método de victoria» del catálogo "
+    "no ofrece prórroga), márcalo INFERIDO, y si no lo sabes, dilo. Después piensa como cada entrenador: en octavos, "
+    "cuartos y semifinales es frecuente, no seguro, un plan más conservador (no encajar primero, menos gente arriba), "
+    "y al equipo inferior, cansado o visitante le puede valer llegar al empate. También hay motivos para lo "
+    "contrario: diferencia grande de nivel, global en contra, un gol temprano que obliga a abrirse o dos equipos que "
+    "no saben cerrar el partido. Di cuál pesa más hoy y por qué, con hechos de estos dos equipos; la ronda por sí "
+    "sola no veta ni elige un mercado. Referencia (caché propia, 2026-12-23, marcador a 90'): 0 o 1 gol en el 23 % de "
+    "990 octavos, el 22 % de 649 cuartos y el 27 % de 530 semifinales, frente al 25 % en liga; de media la ronda "
+    "casi no baja los goles, así que el argumento tiene que salir de este cruce."
+)
+KNOCKOUT_CLOSING = (
+    "Escribe el guion del **0-0 (o 1-0) largo** hasta el 75' y aplica la misma lectura a **todos** tus picks de "
+    "goles y de resultado: candidato, pivotes y respaldo. No vale restar el freno de la eliminatoria a un «Más de» "
+    "y olvidarlo en un «Multigol 2-5», un «Más de 1,5» o un «ambos marcan», que también pierden con 0-0 o 1-0. Si "
+    "va como `context_factor`, con `en_precio` honesto: la ronda es pública y la cuota suele recogerla."
+)
+
+
 def _role_instruction() -> str:
     from bet_engine.context.player_role_zone import INSTRUCTION
 
@@ -164,6 +188,7 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "5. **Guiones:** quién tendrá la pelota y quién correrá; qué pasa con 0-0 al descanso, con gol temprano de "
         "cada lado y con los cambios del 60' (quién entra, qué cambia). Local o visitante, necesidad y cansancio "
         "dentro del guion, no aparte.",
+        "   - " + KNOCKOUT_GUIDANCE + " " + KNOCKOUT_CLOSING,
         "6. **De la lectura al mercado:** qué mercados apoya o desmonta ese plan (goles, por mitades, córners, "
         "tarjetas, resultado, props) y por qué. De aquí salen el candidato, los pivotes y el pick de respaldo; si "
         "tu lectura contradice al candidato, dilo.",

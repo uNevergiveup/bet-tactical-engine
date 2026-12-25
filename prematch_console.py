@@ -989,7 +989,9 @@ def _research_rejection(body: str, target: dict[str, Any], dest: Path) -> dict[s
         "IDENTITY_MISMATCH": (
             f"El informe no se ha guardado: no se reconoce como de este partido. Comprueba que has elegido el partido "
             f"correcto y que arriba están, cada uno en su línea, «fixture_id: {fid}» y «event_id: {event_id}»."),
-        "POST_KICKOFF_CONTAMINATION": "El informe no se ha guardado: declara una hora posterior al inicio del partido.",
+        "POST_KICKOFF_CONTAMINATION": (
+            "El informe no se ha guardado: su hora de generación (generated_at_utc) o de corte (analysis_cutoff_utc) "
+            "es el inicio del partido o posterior. Deja las horas tal como venían en el encargo."),
         "REPORT_WITHOUT_FINDINGS": "El informe no se ha guardado: solo trae la cabecera, sin contenido.",
     }
     return {"reason": reason, "hint": hints.get(reason, f"El informe no se ha guardado: {reason}.")}
