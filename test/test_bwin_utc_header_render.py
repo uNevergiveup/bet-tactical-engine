@@ -1,91 +1,119 @@
-"""Cabecera de Bwin pintada en UTC (2026-12-24, Ramat HaSharon – Hapoel Hadera)."""
+"""Cabecera de Bwin: primero la pinta el servidor en UTC y después el navegador en hora de Madrid
+(2026-12-24, Ramat HaSharon; medido el 2026-12-25 con Barry Town – Penybont)."""
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from unittest import mock
 
 import bwin_discovery as bd
 
-
-def evidence(clock: str) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
-    tomorrow = datetime.now(bd.TZ) + timedelta(days=1)
-    return {"prematch_header": True, "browser_timezone": "Europe/Madrid",
-            "date_label": tomorrow.strftime("%d/%m/%Y"), "time_label": clock,
-            "capture_started_at_utc": now, "captured_at_utc": now}
+SERVER, BROWSER, EMPTY = "server", "browser", None
 
 
-def kickoff(clock: str) -> datetime:
-    return bd.displayed_header_kickoff(evidence(clock))
+class FakeHeader:
+    """Cabecera cuyo contenido depende del tiempo transcurrido: [(desde_ms, origen, hora), …]."""
+
+    def __init__(self, page, part=None):
+        self.page, self.part = page, part
+
+    def count(self):
+        return 1 if self.page.now()[0] is not EMPTY else 0
+
+    def locator(self, part):
+        return FakeHeader(self.page, part)
+
+    def get_attribute(self, name, **_):
+        origin, clock = self.page.now()
+        return f"Mañana{clock}" if origin == SERVER else None
+
+    def inner_text(self, **_):
+        return "Mañana" if self.part == ".date" else self.page.now()[1]
+
+
+class FakePage:
+    url = "https://www.bwin.es/es/sports/eventos/a-b-2:7939515"
+
+    def __init__(self, *loads):
+        self.loads, self.load, self.ms, self.scripts = loads, 0, 0, []
+
+    def now(self):
+        return [(o, c) for since, o, c in self.loads[min(self.load, len(self.loads) - 1)] if self.ms >= since][-1]
+
+    def add_init_script(self, script):
+        self.scripts.append(script)
+
+    def goto(self, *_, **__):
+        return mock.Mock(status=200)
+
+    def reload(self, **_):
+        self.load, self.ms = self.load + 1, 0
+
+    def wait_for_timeout(self, ms):
+        self.ms += ms
+
+    def title(self):
+        return "Hapoel Ramat HaSharon - Hapoel Hadera | bwin"
+
+    def content(self):
+        return "<html></html>"
+
+    def evaluate(self, _):
+        return "Europe/Madrid"
+
+    def locator(self, selector):
+        return mock.Mock(inner_text=lambda **_: "") if selector == "body" else FakeHeader(self)
+
+    def close(self):
+        pass
+
+
+SLOW_HYDRATION = [(0, SERVER, "12:00"), (2000, EMPTY, ""), (6000, BROWSER, ""), (6400, BROWSER, "13:00")]
+STUCK = [(0, SERVER, "12:00")]
 
 
 class UtcRenderTest(unittest.TestCase):
-    def recheck(self, first: str, reloads: list[str], expected: str):
-        page = mock.Mock()
-        with mock.patch.object(bd, "read_prematch_header", side_effect=[evidence(c) for c in reloads]):
-            used, discarded = bd.recheck_utc_render(page, evidence(first), kickoff(expected), 1000)
-        return used["time_label"], discarded, page.reload.call_count
-
-    def utc_clock(self) -> str:
-        local = kickoff("15:00")
-        return (local - local.utcoffset()).strftime("%H:%M")
-
-    def test_reload_recovers_utc_render(self):
-        used, discarded, _ = self.recheck(self.utc_clock(), ["15:00"], "15:00")
-        self.assertEqual(used, "15:00")
-        self.assertEqual(discarded["time_label"], self.utc_clock())
-
-    def test_second_reload_can_recover(self):
-        used, _, reloads = self.recheck(self.utc_clock(), [self.utc_clock(), "15:00"], "15:00")
-        self.assertEqual((used, reloads), ("15:00", 2))
-
-    def test_matching_reading_is_not_reloaded(self):
-        self.assertEqual(self.recheck("15:00", [], "15:00"), ("15:00", None, 0))
-
-    def test_stable_mismatch_stays_a_mismatch(self):
-        used, discarded, _ = self.recheck("20:00", ["20:00", "20:00"], "15:00")
-        self.assertEqual((used, discarded), ("20:00", None))
-
-    def test_later_clock_that_is_not_the_utc_offset_is_ignored(self):
-        used, discarded, _ = self.recheck("12:00", ["15:00", "15:00"], "15:00")
-        self.assertEqual((used, discarded), ("12:00", None))
-
-    def test_earlier_reload_never_replaces_first_reading(self):
-        used, discarded, _ = self.recheck("15:00", [self.utc_clock()] * 2, self.utc_clock())
-        self.assertEqual((used, discarded), ("15:00", None))
-
-    def test_inspect_event_reloads_and_verifies(self):
-        """Recorrido completo: primera carga en UTC, la recarga trae la hora buena."""
-        local = kickoff("15:00")
-        page = mock.MagicMock()
-        page.title.return_value = "Hapoel Ramat HaSharon - Hapoel Hadera | bwin"
-        page.url = "https://www.bwin.es/es/sports/eventos/a-b-2:7939515"
-        page.goto.return_value.status = 200
-        page.content.return_value = "<html></html>"
-        page.locator.return_value.inner_text.return_value = ""
-        browser = mock.Mock()
-        browser.new_page.return_value = page
-        fixture = {"home": "Hapoel Ramat HaSharon", "away": "Hapoel Hadera",
-                   "kickoff_madrid": local.isoformat()}
+    def inspect(self, *loads, expected="13:00"):
+        page = FakePage(*loads)
+        hour, minute = map(int, expected.split(":"))
+        local = (datetime.now(bd.TZ) + timedelta(days=1)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+        fixture = {"home": "Hapoel Ramat HaSharon", "away": "Hapoel Hadera", "kickoff_madrid": local.isoformat()}
         result = {"bwin_url": page.url, "bwin_event_id": bd.extract_event_id(page.url)}
-        with mock.patch.object(bd, "read_prematch_header",
-                               side_effect=[evidence(self.utc_clock()), evidence("15:00")]), \
-             mock.patch.object(bd, "browser_collect_anchors", return_value=[]):
-            obs = bd.inspect_event(browser, result, fixture, 1000)
+        with mock.patch.object(bd, "browser_collect_anchors", return_value=[]):
+            obs = bd.inspect_event(mock.Mock(new_page=lambda **_: page), result, fixture, 1000)
         self.assertEqual(obs["status"], "OPENED", obs.get("error"))
-        self.assertEqual(obs["kickoff_difference_minutes"], 0)
-        self.assertEqual(obs["identity_status"], "NAME_AND_ABSOLUTE_TIME_MATCH")
-        self.assertEqual(obs["discarded_utc_header_evidence"]["time_label"], self.utc_clock())
+        self.assertEqual(page.scripts, [bd.MARK_SERVER_CLOCK_JS])
+        return obs, page
+
+    def test_waits_for_browser_clock(self):
+        obs, page = self.inspect(SLOW_HYDRATION)
+        self.assertEqual((obs["displayed_time_evidence"]["time_label"], obs["kickoff_difference_minutes"], page.load),
+                         ("13:00", 0, 0))
+
+    def test_real_mismatch_stays_a_mismatch(self):
+        obs, _ = self.inspect([(0, SERVER, "19:00"), (800, BROWSER, "20:00")], expected="15:00")
+        self.assertEqual((obs["kickoff_difference_minutes"], obs["identity_status"]), (300, "KICKOFF_MISMATCH_REVIEW"))
+
+    def test_utc_clock_equal_to_expected_does_not_verify_another_hour(self):
+        """La API dice 12:00 y Bwin 13:00: el «12:00» del servidor no puede darlo por bueno."""
+        obs, _ = self.inspect(SLOW_HYDRATION, expected="12:00")
+        self.assertEqual(obs["kickoff_difference_minutes"], 60)
+
+    def test_page_that_never_hydrates_is_reloaded_once(self):
+        obs, page = self.inspect(STUCK, SLOW_HYDRATION)
+        self.assertEqual((obs["kickoff_difference_minutes"], page.load), (0, 1))
+
+    def test_only_server_clock_is_unverified_not_a_conflict(self):
+        obs, _ = self.inspect(STUCK, STUCK)
+        self.assertIsNone(obs["event_start_machine_readable"])
+        self.assertEqual(obs["identity_status"], "NAME_MATCH_TIME_NOT_MACHINE_VERIFIED")
+
+    def test_clock_updated_in_place_counts_as_browser(self):
+        """Si Bwin reutiliza el mismo nodo, la marca queda pero la hora cambia."""
+        page = FakePage([(0, BROWSER, "13:00")])
+        with mock.patch.object(FakeHeader, "get_attribute", return_value="Mañana12:00"):
+            self.assertFalse(bd.read_prematch_header(page)["server_rendered"])
 
     def test_slow_header_is_waited_for(self):
-        """Conexión lenta: la cabecera tarda varios segundos en tener hora."""
-        waits = []
-        page = mock.MagicMock()
-        page.content.return_value = "<html></html>"
-        page.wait_for_timeout.side_effect = waits.append
-        header = page.locator.return_value
-        header.count.return_value = 1
-        header.locator.return_value.count.return_value = 1
-        header.locator.return_value.inner_text.side_effect = lambda: "15:00" if sum(waits) >= 8000 else ""
+        page = FakePage([(0, EMPTY, ""), (8000, BROWSER, "15:00")])
         self.assertEqual(bd.read_prematch_header(page)["time_label"], "15:00")
 
 

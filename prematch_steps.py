@@ -128,10 +128,11 @@ def _print_step_summary(
     reason: str,
     counts: dict[str, Any],
     paths: dict[str, Path | str | None],
+    data: dict[str, Any] | None = None,
 ) -> None:
     import prematch_console  # contrato --json de la consola: registra el resultado, no imprime nada
 
-    prematch_console.record(step, status, reason, counts, paths)
+    prematch_console.record(step, status, reason, counts, paths, data=data)
     print(f"[{step}] status={status} | reason={reason}")
     if counts:
         print("  counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
@@ -336,6 +337,8 @@ def _bwin_reconcile_records(
             "verification_age_minutes": verif_age_min,
             "auto_discovery_path": auto_path,
             "candidates": candidates,
+            # Motivo y pistas de la última búsqueda; None si está enlazado o la búsqueda es anterior a 2026-12-26.
+            "busqueda": None if state == "VERIFIED" else (auto_row or {}).get("busqueda"),
         }
         all_rows.append(rec)
         if temporal_reason:
@@ -645,6 +648,25 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
     if args.fixture_id:
         wanted_fids = {int(x) for x in args.fixture_id}
         candidates = [f for f in candidates if int(f["fixture_id"]) in wanted_fids]
+    max_pages = args.max_country_pages
+    before_links: set[int] | None = None
+    if getattr(args, "pending", False):
+        # Repetir la búsqueda solo de lo que sigue sin enlace (saltados en la consola incluidos). Lo ya
+        # enlazado y lo que tiene un enlace pegado a mano no se toca: eso va por bwin-bind / bwin-verify.
+        prior = _bwin_reconcile_records(eval_dir, {**major_doc, "fixtures": candidates}, now_utc,
+                                        min_lead_minutes=args.min_lead)
+        manual_ids = {int(k) for k in (bml.load_manual_links(eval_dir).get("links") or {})}
+        before_links = {r["fixture_id"] for r in prior["all"] if r["identity_state"] == "VERIFIED"}
+        wanted_fids = {r["fixture_id"] for key in ("pending_manual", "incomplete_search", "conflicts")
+                       for r in prior[key]} - manual_ids
+        candidates = [f for f in candidates if int(f["fixture_id"]) in wanted_fids]
+        # Una página por competición, como en day-run: con pocas quedan ligas sin abrir.
+        max_pages = max(max_pages, min(len({f.get("league_id") for f in candidates}), 40))
+        print(f"[bwin-scan] sin enlace y con margen: {len(candidates)} partidos se vuelven a buscar", flush=True)
+        if not candidates:
+            _print_step_summary("bwin-scan", "SKIPPED", "NO_PENDING_FIXTURES", prior["counts"], {})
+            return 0
+        require_external_confirmation(args.confirm_external)
 
     casa = bookmakers.bind_run_bookmaker(eval_dir, getattr(args, "casa", None))
     if casa == "yosports" and args.catalog_snapshot:
@@ -689,7 +711,7 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
             try:
                 catalog, pages, capture_errors, results = ysd.scan(
                     browser, candidates, timeout=args.timeout,
-                    max_country_pages=max(args.max_country_pages, ysd.MIN_COUNTRY_PAGES))
+                    max_country_pages=max(max_pages, ysd.MIN_COUNTRY_PAGES))
             finally:
                 browser.close()
         _persist_bwin_discovery_with_merge(
@@ -720,14 +742,17 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
                     byid = {e["bwin_event_id"]: e for e in archived}
                     byid.update({e["bwin_event_id"]: e for e in catalog})
                     catalog = list(byid.values())
-                catalog, extended_pages, _ = bd.extend_catalog_for_missing(
-                    browser, bd.BASE, catalog, candidates, args.max_country_pages, args.max_scrolls, args.timeout
+                catalog, extended_pages, extension = bd.extend_catalog_for_missing(
+                    browser, bd.BASE, catalog, candidates, max_pages, args.max_scrolls, args.timeout
                 )
                 pages.extend(extended_pages)
                 results = [
                     bd.summarize(fx, bd.match_catalog(fx, catalog), browser, args.timeout, inspect=True)
                     for fx in candidates
                 ]
+                for row in results:
+                    if row.get("status") != "IDENTITY_VERIFIED_AUTOMATICALLY":
+                        row["busqueda"] = bd.explain_not_linked(row, catalog, extension)
             finally:
                 browser.close()
         _persist_bwin_discovery_with_merge(
@@ -761,6 +786,18 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
         "reconciliation_path": str(recon_path),
     }
     payload["casa"] = casa
+    data = None
+    if before_links is not None:
+        rows = [r for r in recon["all"] if r["fixture_id"] in wanted_fids]
+        found = [r for r in rows if r["identity_state"] == "VERIFIED" and r["fixture_id"] not in before_links]
+        data = {"searched": len(candidates), "newly_linked": [
+                    {k: r.get(k) for k in ("fixture_id", "home", "away", "kickoff_madrid", "bwin_url")} for r in found],
+                "still_unlinked": len(rows) - len(found),
+                "sin_enlace": [{k: r.get(k) for k in ("fixture_id", "home", "away", "kickoff_madrid", "country",
+                                                       "league", "busqueda")}
+                               for r in rows if r["identity_state"] != "VERIFIED"]}
+        payload["pending_rescan"] = data
+        print(f"[bwin-scan] nuevos enlaces: {len(found)} de {len(candidates)}", flush=True)
     md_lines = [
         f"# Paso 3: {bookmakers.NOMBRES[casa]} Scan y Reconciliación",
         "",
@@ -775,7 +812,7 @@ def cmd_bwin_scan(args: argparse.Namespace) -> int:
             f"| `{r['fixture_id']}` | {r['home']} – {r['away']} | `{r['bwin_state']}` | `{r.get('bwin_event_id') or '—'}` | {r['reason']} |"
         )
     step_json, step_md = _write_step_artifacts(eval_dir, "bwin_scan", payload, md_lines)
-    _print_step_summary("bwin-scan", scan_status, scan_reason, counts, {"reconciliation": recon_path, "step_json": step_json, "step_md": step_md})
+    _print_step_summary("bwin-scan", scan_status, scan_reason, counts, {"reconciliation": recon_path, "step_json": step_json, "step_md": step_md}, data=data)
     return 0
 
 
@@ -2981,7 +3018,9 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
         pivots=[pick], response_path=str(response_path), kind=backup_pick.KIND_BACKUP)
     return 0, (f"\nPICK_RESPALDO registrado (sin stake, unidad fija) {counts}: {pick['market_header_literal']} → "
                f"{pick['selection_literal']} @ {pick['odd_at_pivot']} · ancla {anchor['p']} ({anchor.get('fuente')})"
-               f" {context_pp:+g} pp = p {p_llm} · la cuota exige {1 / float(pick['odd_at_pivot']):.1%}{lineup_note}")
+               f" {context_pp:+g} pp = p {p_llm} · la cuota exige {1 / float(pick['odd_at_pivot']):.1%}{lineup_note}"
+               + ("" if backup.get("en_contra") is not None else
+                  "\nAVISO el respaldo no declara `en_contra`: el cierre no dice qué argumentos suyos lo perjudican"))
 
 
 def _set_lineup_wait(args: argparse.Namespace, row: dict, backup: dict, pick: dict, refresh_key: str) -> str:
@@ -3337,6 +3376,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bscan = sub.add_parser("bwin-scan", parents=[common], help="Buscar y reconciliar identidad Bwin para elegibles")
     p_bscan.add_argument("--fixture-id", type=int, action="append", default=[])
+    p_bscan.add_argument("--pending", action="store_true",
+                         help="Volver a buscar solo los partidos sin enlace (saltados incluidos), sin tocar los enlazados")
     p_bscan.add_argument("--catalog-snapshot", type=Path, action="append", default=[])
     p_bscan.add_argument("--confirm-external", action="store_true")
     p_bscan.add_argument("--headless", action="store_true", default=True)

@@ -386,7 +386,8 @@ def parse_research_identity_and_metadata(
     for url in citations:
         try:
             parts = urlsplit(url)
-            placeholder = not parts.hostname or bool(re.search(
+            # Una dirección cortada (`.../`, `…`) no lleva a ninguna página: no es una fuente comprobable.
+            placeholder = not parts.hostname or url.rstrip("/").endswith(("...", "…")) or bool(re.search(
                 r"(?:^|[/=_-])(?:unknown[_-]url|placeholder)(?:$|[/&#?])",
                 unquote(parts.path + "?" + parts.query), re.I,
             ))

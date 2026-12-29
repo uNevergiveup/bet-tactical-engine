@@ -26,7 +26,7 @@ Las etapas individuales siguen disponibles con el mismo `--eval-dir`.
 |---|---|---|
 | Descubrimiento | `discover --date YYYY-MM-DD --start 15:00 --end 03:00` | `fixtures.json` con ventana y auditoría |
 | Filtro deportivo | `filter --policy top-tier-and-senior-cups` | `fixtures_major.json` y `league_filter_review.json` |
-| Identidad Bwin | `bwin-scan --confirm-external`, o `bwin-scan --no-browser` para solo reconciliar lo guardado | `prospective_trial/bwin/bwin_discovery.json` y `bwin_scan_reconciliation.json` |
+| Identidad Bwin | `bwin-scan --confirm-external`, o `bwin-scan --no-browser` para solo reconciliar lo guardado. `bwin-scan --pending --confirm-external` repite la búsqueda solo de los partidos sin enlace (saltados incluidos; los enlazados y los pegados a mano no se tocan) | `prospective_trial/bwin/bwin_discovery.json` y `bwin_scan_reconciliation.json` |
 | Cola Bwin | `bwin-list --include-verified` | `prospective_trial/bwin/pending_manual_bwin_queue.json` |
 | Histórico | `stats-fetch`, o `stats-fetch --fixture-id "$FID"` para un objetivo | `prospective_trial/enriched/preselection.json` |
 | Patrones | `patterns` | `prospective_trial/tactical/tactical_signal_engine.json` |

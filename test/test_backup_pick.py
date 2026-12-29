@@ -29,7 +29,7 @@ CATALOG = [
     {"selection_id": "CAND", "market_family": "RESULT_AT_MINUTE", "canonical_key": "md_res60_home", "odd": "2.25",
      "market_header_literal": "Resultado al min. 60:00", "selection_literal": "FC Barcelona",
      "target_scope": "MATCH", "settlement_status": "VERIFIED_STANDARD", "captured_at_utc": "2026-12-08T14:06:44+00:00"},
-    {"selection_id": "FOUL", "market_family": "PLAYER_FOULS_COMMITTED", "canonical_key": "player_x", "odd": "1.50",
+    {"selection_id": "PROP", "market_family": "PLAYER_ON_TARGET", "canonical_key": "player_x", "odd": "1.50",
      "market_header_literal": "Jugador - Total de faltas (2+)", "selection_literal": "Enzo Fernández",
      "target_scope": "PLAYER", "target_entity": "Enzo Fernández", "settlement_status": "SETTLEMENT_UNVERIFIED",
      "captured_at_utc": "2026-12-08T14:06:44+00:00"},
@@ -54,7 +54,7 @@ NUMBERS = {"filas": [
     # Total (no reparte fuerza entre equipos): el motor fiable muy por debajo lo contradice.
     _fila("HTX", "BTTS", 1.55, 0.60, p_motor=0.40),
     _fila("CAND", "RESULT_AT_MINUTE", 2.25, 0.416, p_motor=0.49),
-    _fila("FOUL", "PLAYER_FOULS_COMMITTED", 1.50, 0.62, p_motor=0.70, requiere_titular=True),
+    _fila("PROP", "PLAYER_ON_TARGET", 1.50, 0.62, p_motor=0.70, requiere_titular=True),
 ]}
 
 
@@ -88,7 +88,7 @@ class BackupRulesTest(TestCase):
         self.assertEqual(backup_pick.board([low]), [])
         self.assertFalse(any("CUOTA_FUERA" in r for r in backup_pick.rejection_reasons(rows["O25"])))
         self.assertTrue(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(rows["HTX"])))
-        self.assertTrue(any("PROP" in r for r in backup_pick.rejection_reasons(rows["FOUL"])))
+        self.assertTrue(any("PROP" in r for r in backup_pick.rejection_reasons(rows["PROP"])))
         self.assertTrue(any("CONTEXTO_EN_CONTRA" in r
                             for r in backup_pick.rejection_reasons(rows["U45"], context_pp=-1.0)))
         # La p del motor entre ligas sin Elo no cuenta: con aviso, el motor ya no lo contradice.
@@ -254,7 +254,7 @@ class BackupCheckCommandTest(TestCase):
         self.assertEqual(kinds, ["AJUSTE_LLM", "RESPALDO"])
 
     def test_rules_reject_out_of_band_prop_and_contradicted(self):
-        for sid, token in (("FOUL", "PROP_SIN_PERFIL"), ("HTX", "CONTRA_MOTOR")):
+        for sid, token in (("PROP", "PROP_SIN_PERFIL"), ("HTX", "CONTRA_MOTOR")):
             rc, out = self._run(_block({"selection_id": sid, "reason": "x"}))
             self.assertEqual(rc, 1, (sid, out))
             self.assertIn(token, out)
@@ -265,33 +265,40 @@ class BackupCheckCommandTest(TestCase):
 
     def test_reliable_prop_can_be_the_backup(self):
         """2026-12-20: un prop es respaldo como cualquier mercado si es titular sólido, rol estable y probable."""
-        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "lateral con 11 faltas en 12 titularidades"}),
+        rc, out = self._run(_block({"selection_id": "PROP", "reason": "lateral con 11 faltas en 12 titularidades"}),
                             numbers=self._prop_numbers())
         self.assertEqual(rc, 0, out)
         self.assertIn("PICK_RESPALDO registrado", out)
-        self.assertEqual([r["selection_id"] for r in llm_pivots.pivots(self.db) if r["kind"] == "RESPALDO"], ["FOUL"])
+        self.assertEqual([r["selection_id"] for r in llm_pivots.pivots(self.db) if r["kind"] == "RESPALDO"], ["PROP"])
 
     def test_prop_backup_rejected_without_minutes_role_or_starter(self):
-        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}))  # fila sin perfiles
+        rc, out = self._run(_block({"selection_id": "PROP", "reason": "x"}))  # fila sin perfiles
         self.assertEqual(rc, 1, out)
         self.assertIn("RESPALDO_PROP_SIN_PERFIL_MINUTOS", out)
         unstable = dict(STABLE_ROLE, habitual={"clase_habitual": "MEDIO", "nivel": "VARIABLE"})
         numbers = self._prop_numbers()
         numbers["filas"][-1]["perfil_rol"] = unstable
-        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}), numbers=numbers)
+        rc, out = self._run(_block({"selection_id": "PROP", "reason": "x"}), numbers=numbers)
         self.assertEqual(rc, 1, out)
         self.assertIn("RESPALDO_PROP_ROL_NO_ESTABLE(VARIABLE)", out)
         # Con XI confirmado, un suplente no vale.
         lineup = {"confirmed_complete_22": True,
                   "api_roster": [{"name": "Enzo Fernández", "role": "SUPLENTE", "side": "home"}]}
-        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}), numbers=self._prop_numbers(),
+        rc, out = self._run(_block({"selection_id": "PROP", "reason": "x"}), numbers=self._prop_numbers(),
                             row_extra={"lineup": lineup})
         self.assertEqual(rc, 1, out)
         self.assertIn("RESPALDO_PROP_JUGADOR_NO_TITULAR(SUPLENTE)", out)
         lineup["api_roster"][0]["role"] = "TITULAR"
-        rc, out = self._run(_block({"selection_id": "FOUL", "reason": "x"}), numbers=self._prop_numbers(),
+        rc, out = self._run(_block({"selection_id": "PROP", "reason": "x"}), numbers=self._prop_numbers(),
                             row_extra={"lineup": lineup})
         self.assertEqual(rc, 0, out)
+
+    def test_shots_fouls_and_tackles_are_paper_only(self):
+        """2026-12-29: nunca son el respaldo que se juega, aunque cumplan minutos y rol."""
+        for fam in ("PLAYER_SHOTS", "PLAYER_FOULS_COMMITTED", "PLAYER_TACKLES"):
+            row = _fila("X", fam, 1.50, 0.62, requiere_titular=True, perfil_minutos=SOLID, perfil_rol=STABLE_ROLE)
+            self.assertEqual(backup_pick.rejection_reasons(row), [f"RESPALDO_PROP_SOLO_PAPEL({fam})"])
+            self.assertEqual(backup_pick.board([row]), [])
 
     def test_prop_family_must_be_settleable(self):
         row = _fila("X", "PLAYER_FIRST_SCORER", 3.0, 0.55, requiere_titular=True, perfil_minutos=SOLID,

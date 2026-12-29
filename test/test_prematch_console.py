@@ -401,6 +401,8 @@ class BatchAndLlmTests(ConsoleTestBase):
         code, doc, _ = run_json(self.common("llm-import", "--hour", "21:00", "--fixture-id", "1003",
                                             "--file", str(report), "--source", "Perplexity"))
         self.assertEqual(doc["data"]["fuente_real"], "perplexity")
+        doc_review = doc["data"]["revision"]  # el color sobrevive a recargar la consola
+        self.assertEqual(doc_review["semaforo"], "SIN_COMPROBAR")
         self.assertIn("fuente_real: perplexity", dest.read_text(encoding="utf-8"))
         self.assertEqual(dest.read_text(encoding="utf-8").count("fuente_real:"), 1)
         # El estado del lote expone la fuente real por partido y cuenta el informe como guardado.
@@ -408,6 +410,7 @@ class BatchAndLlmTests(ConsoleTestBase):
         filled = [b for b in doc["data"]["batches"] if b.get("research_sources")]
         self.assertEqual(len(filled), 1)
         self.assertEqual(filled[0]["research_sources"], {"1003": "perplexity"})
+        self.assertEqual(filled[0]["research_reviews"], {"1003": doc_review})
         self.assertEqual((filled[0]["research_responses"], filled[0]["research_pending"]), (1, 0))
 
     def test_llm_research_import_keeps_header(self) -> None:

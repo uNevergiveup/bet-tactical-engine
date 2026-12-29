@@ -129,8 +129,9 @@ class PlayerSettlementTest(unittest.TestCase):
                                  facts=f2, literal="Nicolas Raskin"), False)
         self.assertIs(settle_any("PLAYER_FOULS_COMMITTED", "player_player_fouls_committed_1_plus_n_raskin", hg=2, ag=1,
                                  facts=f2, literal="Nicolas Raskin"), True)
-        self.assertIs(settle_any("PLAYER_SHOTS", "player_player_shots_1_plus_n_raskin", hg=2, ag=1,
-                                 facts=f2, literal="Nicolas Raskin"), False)
+        # 0 remates sin saber si le falta algún bloqueado: revisión a mano, no perdida (2026-12-29).
+        self.assertEqual(settle_any("PLAYER_SHOTS", "player_player_shots_1_plus_n_raskin", hg=2, ag=1,
+                                    facts=f2, literal="Nicolas Raskin"), "NOT_SUPPORTED")
         aet = MatchFacts(hg=2, ag=1, status="AET", players=ps.player_summary({**fx, "fixture": {"status": {"short": "AET"}}}))
         self.assertEqual(settle_any("PLAYER_SHOTS", "player_player_shots_1_plus_n_raskin", hg=2, ag=1,
                                     facts=aet, literal="Nicolas Raskin"), "NOT_SUPPORTED")

@@ -2322,7 +2322,11 @@
       "type": "LEAGUE",
       "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Albania · 1st Division"
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Albania · 1st Division",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-26T22:15:27+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -4111,7 +4115,11 @@
       "type": "LEAGUE",
       "national_tier": 1,
       "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Tunisia · Ligue 1"
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Tunisia · Ligue 1",
+      "maintenance": {
+        "decision": "KEEP",
+        "at": "2026-12-26T22:15:30+00:00"
+      }
     },
     {
       "provider": "API_FOOTBALL",
@@ -4401,11 +4409,28 @@
         "National Soccer League"
       ],
       "gender": "M",
-      "season": 2026,
-      "type": "LEAGUE",
-      "national_tier": 1,
-      "level": "SENIOR",
-      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Rwanda · National Soccer League"
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in league maintenance (all seasons): Sin partidos en la casa (0 de 9)",
+      "discarded_at": "2026-12-28T00:12:23+00:00",
+      "restore": [
+        {
+          "provider": "API_FOOTBALL",
+          "league_id": 405,
+          "country": "Rwanda",
+          "names": [
+            "National Soccer League"
+          ],
+          "gender": "M",
+          "season": 2026,
+          "type": "LEAGUE",
+          "national_tier": 1,
+          "level": "SENIOR",
+          "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Rwanda · National Soccer League"
+        }
+      ]
     },
     {
       "provider": "API_FOOTBALL",
@@ -4434,6 +4459,62 @@
       "national_tier": 2,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Scotland · League Two"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 591,
+      "country": "Trinidad-And-Tobago",
+      "names": [
+        "Pro League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Trinidad-And-Tobago · Pro League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 278,
+      "country": "Malaysia",
+      "names": [
+        "Super League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Malaysia · Super League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 708,
+      "country": "Albania",
+      "names": [
+        "Super Cup"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Albania · Super Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 298,
+      "country": "Thailand",
+      "names": [
+        "FA Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Thailand · FA Cup"
     }
   ]
 }

@@ -44,8 +44,9 @@ _PAIR_HEADER_RES = (re.compile(r"(?i)^duelo de jugadores: (.+?) vs (.+?) - "),
                     re.compile(r"(?i)^cualquiera de los dos marca: (.+?) / (.+?)(?: \|.*)?$"))
 # Estadística de jugador de API-Football por clave (null dentro de un bloque presente = 0). Las faltas
 # de Bwin sin "a favor" son solo cometidas (regla 60, confirmado por el usuario el 2026-12-08).
-# Remates y a puerta siguen la definición de la API,
-# que cuenta el bloqueado como remate y el palo como no a puerta, igual que Bwin/Opta.
+# A puerta sigue la definición de la API (el palo no es a puerta), igual que Bwin/Opta. Remates: Bwin cuenta
+# a puerta, fuera y bloqueados, pero la API suele dejar los bloqueados fuera del jugador (2026-12-29); los que
+# faltan en su equipo van en `shots_missing` y, si con ellos podría llegar a la línea, no se da por perdido.
 _STAT_FIELDS = {"shots": (("shots", "total"),), "on_target": (("shots", "on"),),
                 "fouls_committed": (("fouls", "committed"),), "assists": (("goals", "assists"),),
                 "tackles": (("tackles", "total"),), "offsides": (("offsides", None),),
@@ -82,6 +83,8 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
 
     Se casa por id de jugador: los eventos y las alineaciones de API-Football escriben el nombre
     distinto ("M'Bala Nzola" frente a "G. Mancini")."""
+    from bet_engine.context.hour_batch_players import missing_blocked_shots
+
     lineups = fx.get("lineups")
     if not isinstance(lineups, list) or len(lineups) != 2:
         return None
@@ -92,8 +95,10 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
         return None
     subs = [(p.get("player") or {}).get("name") for team in lineups for p in team.get("substitutes") or []]
     stats: dict[str, dict[str, int]] = {}
+    shots_missing: dict[str, int | None] = {}
     played: list[list[Any]] = []  # [id, nombre] de quien jugó minutos (goleador: el suplente que entra cuenta)
     for block in fx.get("players") or []:
+        missing = missing_blocked_shots(fx, (block.get("team") or {}).get("id"))
         for p in block.get("players") or []:
             pid = (p.get("player") or {}).get("id")
             st = (p.get("statistics") or [{}])[0]
@@ -106,6 +111,7 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
                 if all(v is not None for v in vals):
                     row[kind] = sum(vals)
             stats[str(pid)] = row
+            shots_missing[str(pid)] = missing
     status = ((fx.get("fixture") or {}).get("status") or {}).get("short")
     goals, cards, goals_h1, assists = [], [], [], []
     for ev in fx.get("events") or []:
@@ -124,7 +130,8 @@ def player_summary(fx: dict) -> dict[str, Any] | None:
             cards.append(pid)
     # Las estadísticas de jugador incluyen la prórroga: solo valen para partidos terminados en 90'.
     return {"starters": starters, "subs": [n for n in subs if n], "goals": goals, "cards": cards,
-            "goals_h1": goals_h1, "assist_events": assists, "played": played, "stats": stats if status == "FT" else {}}
+            "goals_h1": goals_h1, "assist_events": assists, "played": played, "stats": stats if status == "FT" else {},
+            "shots_missing": shots_missing if status == "FT" else {}}
 
 
 def _stat(stats: dict, block: str, key: str | None) -> int | None:
@@ -235,4 +242,11 @@ def settle(market_family: str | None, canonical_key: str | None, literal: Any,
         events = summary.get({"scorer": "goals", "scorer_h1": "goals_h1", "cards": "cards"}[kind]) or []
         return sum(1 for pid in events if pid == hits[0]) >= threshold
     value = ((summary.get("stats") or {}).get(str(hits[0])) or {}).get(kind)
-    return NOT_SUPPORTED if value is None else value >= threshold
+    if value is None:
+        return NOT_SUPPORTED
+    if kind == "shots" and value < threshold:
+        # Sin saber cuántos bloqueados faltan, o si con ellos llegaría a la línea: revisión a mano.
+        missing = (summary.get("shots_missing") or {}).get(str(hits[0]))
+        if missing is None or value + missing >= threshold:
+            return NOT_SUPPORTED
+    return value >= threshold

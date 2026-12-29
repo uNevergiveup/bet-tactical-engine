@@ -1135,6 +1135,16 @@ def _closing_method_lines(row):
     return closing_method_lines(row.get("home") or "local", row.get("away") or "visitante", _competition_of(row))
 
 
+def _research_contrast_lines(path):
+    """Avisos del contraste automático informe–ficha (`research_check`); sin red y sin poder romper el refresh."""
+    from bet_engine.context import research_check
+
+    try:
+        return research_check.brief_lines(research_check.review(Path(path)))
+    except Exception as exc:  # noqa: BLE001
+        return [f"  - **Contraste automático:** falló ({type(exc).__name__}). Comprueba tú los datos del informe."]
+
+
 def _backup_pick_instruction():
     from bet_engine.context.backup_pick import INSTRUCTION
 
@@ -2364,6 +2374,12 @@ def research(args, steps):
             "redacta un informe claro y estructurado con: hechos confirmados/probables, fuentes enlazadas con medio y fecha de publicación, "
             "contradicciones detectadas, impacto concreto en cada candidato evaluado, faltantes críticos y una conclusión cualitativa. "
             "No emitas la decisión financiera final (BET/NO BET/stake).",
+            "**Antes de entregar, cruza el XI probable con las bajas y sanciones** que tú mismo citas (también las de tu lista de "
+            "fuentes): ningún sancionado ni baja confirmada puede aparecer como titular probable. Si falta un habitual, di quién "
+            "ocupa su puesto. No describas el estilo de un equipo a partir de un solo partido: contrástalo con el resto de la ficha.",
+            "Termina con una sección `## Fuentes` con todas las páginas usadas, una por línea y con la dirección completa escrita "
+            "en el texto: `- [Medio, fecha](https://direccion-completa) — dato que respalda`. No bastan los números de cita del "
+            "chat, porque se pierden al copiar. No acortes direcciones con `...` ni las inventes: si no la tienes, escribe `sin URL`.",
         ]
         _write_markdown(prompt, lines)
         print(f"[hour-batch-research] {fid} {provider} {research_mode} | research_need: {need}")
@@ -3744,6 +3760,7 @@ def refresh(args, steps):
                 lines.append("  - **SIN FUENTES ENLAZADAS:** nadie puede comprobar lo que afirma. Trata sus bajas, alineaciones y "
                              "árbitro como `NO_VERIFICADO` salvo que los confirme la ficha u otro informe, y no los uses "
                              "para sumar puntos en `context_factors`.")
+            lines.extend(_research_contrast_lines(acc_rep.get("path")))
         if row.get("brief_cierre"):
             lines.append(f"- Dossier compacto de cierre (inicio rápido sin anclaje) `{row['brief_cierre']}`.")
         initial_dossier = ((previous_by_fixture.get(row["fixture_id"]) or {}).get("match_dossier") or {})

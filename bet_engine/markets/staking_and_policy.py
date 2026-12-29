@@ -109,6 +109,12 @@ def _player_rate_scale(fam: str) -> float:
     return float(params.get("rate_scale", 1.0))
 
 
+def _model_value(game: dict[str, Any]) -> float:
+    """Valor para la tasa: el compensado por remates bloqueados (`value_model`, 2026-12-29) o el de la API."""
+    value = game.get("value_model")
+    return float((game.get("value") if value is None else value) or 0)
+
+
 def _player_prior_and_shrink(fam: str, position: str) -> tuple[float, float]:
     params = (player_props_params().get("families") or {}).get(fam) or {}
     priors = params.get("priors") or _PLAYER_PRIOR_PER90.get(fam, _PLAYER_PRIOR_PER90["PLAYER_SHOTS"])
@@ -418,7 +424,7 @@ def _evaluate_player_prop_quant_core(
     starters = [g for g in sample if g.get("role") == "STARTER" and (g.get("minutes") or 0) >= 45]
     usable = starters if len(starters) >= 4 else [g for g in sample if (g.get("minutes") or 0) >= 25]
     total_mins = float(sum(float(g.get("minutes") or 0) for g in usable))
-    total_events = float(sum(float(g.get("value") or 0) for g in usable))
+    total_events = float(sum(_model_value(g) for g in usable))
     starter_n = len(starters)
     n_valid = int(player_evidence.get("n_valid") or len(sample))
     n_missing = int(player_evidence.get("n_missing_metric_in_observed_appearances") or 0)
@@ -490,7 +496,7 @@ def _evaluate_player_prop_quant_core(
         if len(ordered_usable) >= w_size:
             w_games = ordered_usable[:w_size]
             w_mins = float(sum(float(g.get("minutes") or 0) for g in w_games))
-            w_ev = float(sum(float(g.get("value") or 0) for g in w_games))
+            w_ev = float(sum(_model_value(g) for g in w_games))
             w_hits = sum(1 for g in w_games if float(g.get("value") or 0) >= threshold)
             w_per90 = (w_ev / w_mins) * 90.0 if w_mins > 0 else 0.0
             w_exp = w_per90 * (expected_mins / 90.0) * period_share
@@ -505,6 +511,9 @@ def _evaluate_player_prop_quant_core(
     # Reglas anti-fuga específicas por subtipo de prop y control de sesgo por datos ausentes
     blocks: list[str] = []
     tactical_warnings: list[str] = []
+    estimated = sum(1 for g in usable if g.get("value_model") is not None)
+    if estimated:
+        tactical_warnings.append(f"REMATES_BLOQUEADOS_ESTIMADOS({estimated}/{len(usable)} partidos)")
     if not settlement_verified:
         tactical_warnings.append("LIQUIDACION_OPTA_PENDIENTE_RECONCILIACION_AUTOMATICA")
     total_appearances = n_valid + max(0, n_missing)

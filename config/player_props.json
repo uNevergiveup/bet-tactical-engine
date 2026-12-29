@@ -1,18 +1,5 @@
 {
   "families": {
-    "PLAYER_SHOTS": {
-      "priors": {
-        "D": 0.4957,
-        "DEFAULT": 0.9696,
-        "M": 1.1756,
-        "F": 2.1373,
-        "G": 0.0025
-      },
-      "shrink_minutes": 360.0,
-      "rate_scale": 1.0,
-      "test_logloss": 0.48143,
-      "test_logloss_anterior": 0.49408
-    },
     "PLAYER_ON_TARGET": {
       "priors": {
         "D": 0.1663,
@@ -119,13 +106,24 @@
       "test_logloss": 0.44835,
       "test_logloss_anterior": 0.4796,
       "cut_utc": "2026-09-07T00:00:00+00:00"
+    },
+    "PLAYER_SHOTS": {
+      "priors": {
+        "D": 0.6151,
+        "DEFAULT": 1.1607,
+        "M": 1.4149,
+        "F": 2.6221,
+        "G": 0.0025
+      },
+      "shrink_minutes": 540.0,
+      "rate_scale": 0.9,
+      "blocked_factor": 1.3632,
+      "test_logloss": 0.49347,
+      "test_logloss_anterior": 0.50698,
+      "cut_utc": "2026-10-25T14:00:00+00:00"
     }
   },
   "opponent": {
-    "PLAYER_SHOTS": {
-      "k_matches": 5.0,
-      "beta": 1.0
-    },
     "PLAYER_ON_TARGET": {
       "k_matches": 10.0,
       "beta": 0.5
@@ -139,6 +137,10 @@
       "beta": 0.5
     },
     "PLAYER_FOULS_COMMITTED": {
+      "k_matches": 10.0,
+      "beta": 1.0
+    },
+    "PLAYER_SHOTS": {
       "k_matches": 10.0,
       "beta": 1.0
     }

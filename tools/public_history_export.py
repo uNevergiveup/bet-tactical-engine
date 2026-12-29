@@ -16,10 +16,16 @@ Publica SOLO el pick principal (el de respaldo); nunca ideas en papel. Las unida
 por pick: el historial no afirma que se apostara cada uno (auditoría, 2026-12-25).
 Un pick registrado a la hora del inicio o después no se publica: se cuenta en `excluidos.fuera_de_plazo`. La
 comprobación se hace aquí con las horas guardadas, además de la que ya hace `picks_view`.
-Publica solo picks liquidados (ganada, perdida, nula) desde el corte de versión
+El historial (`partidos` y sus resúmenes) lleva solo picks liquidados (ganada, perdida, nula) desde el corte de versión
 (`config/ledger_epoch.json`). Nunca exporta rutas locales, ids internos (fixture_id, selection_id,
 id de fila), marcas de analista ni la casa de apuestas. Un archivo opcional de notas editoriales
 (`--notes`, por defecto `<proyecto web>/notas_editoriales.json`) pisa lo automático por clave de pick.
+
+`abiertos` (decisión del usuario, 2026-12-28) es la única excepción a «nunca pendientes»: el pick principal
+JUGABLE que aún no tiene resultado, sin tocar el historial ni su balance. No salen los de papel, descartados,
+retirados por la casa, fuera de plazo ni bajo la cuota mínima (`picks_view._playable`), ni ninguno con el carril
+PAUSADO; con el carril RETENIDO (temporal) solo siguen los de partidos ya empezados. Al liquidarse, el pick
+sale de `abiertos` y entra en `partidos`: nunca está en los dos.
 
 Clasificación de un fallo (solo perdidas), por orden:
 1. IMPREVISTO: roja antes del 70' que rompe el plan (al equipo que el pick necesitaba, o a cualquiera
@@ -55,6 +61,7 @@ LATE_MINUTE = 88          # gol «tardío»: minuto 88 o descuento
 RED_MINUTE = 70           # roja que rompe el plan: antes del 70'
 SUB_MINUTE = 60           # jugador del prop sustituido antes del 60'
 SETTLED = {"GANADA", "PERDIDA", "NULA"}
+OPEN = {None, "SIN_LIQUIDACION"}  # sin resultado: pendiente, o a la espera de liquidarse a mano
 
 # Tipo interno → (grupo público, etiqueta llana, subtipo).
 PUBLIC_TYPES: dict[str, tuple[str, str, str]] = {
@@ -69,6 +76,44 @@ FAILURE_LABELS = {
     "SIN_DATOS_SUFICIENTES": "Sin datos suficientes para juzgarlo",
 }
 PLAYER_FAMILIES_PREFIX = "PLAYER_"
+# País de la competición (`fixtures.country`, nombre de API-Football) → texto público. Sin entrada sale el original.
+INTERNATIONAL = {"world", "europe", "asia", "africa", "south-america", "north-america", "oceania"}
+COUNTRIES_ES = {
+    "Albania": "Albania", "Algeria": "Argelia", "Andorra": "Andorra", "Angola": "Angola",
+    "Antigua-And-Barbuda": "Antigua y Barbuda", "Argentina": "Argentina", "Armenia": "Armenia", "Aruba": "Aruba",
+    "Australia": "Australia", "Austria": "Austria", "Azerbaijan": "Azerbaiyán", "Bahrain": "Baréin",
+    "Belarus": "Bielorrusia", "Belgium": "Bélgica", "Benin": "Benín", "Bolivia": "Bolivia",
+    "Bosnia": "Bosnia y Herzegovina", "Botswana": "Botsuana", "Brazil": "Brasil", "Bulgaria": "Bulgaria",
+    "Burkina-Faso": "Burkina Faso", "Burundi": "Burundi", "Cambodia": "Camboya", "Cameroon": "Camerún",
+    "Canada": "Canadá", "Chile": "Chile", "China": "China", "Colombia": "Colombia", "Congo": "Congo",
+    "Congo-DR": "RD del Congo", "Costa-Rica": "Costa Rica", "Croatia": "Croacia", "Cyprus": "Chipre",
+    "Czech-Republic": "República Checa", "Denmark": "Dinamarca", "Dominican-Republic": "República Dominicana",
+    "Ecuador": "Ecuador", "Egypt": "Egipto", "El-Salvador": "El Salvador", "England": "Inglaterra",
+    "Estonia": "Estonia", "Eswatini": "Esuatini", "Ethiopia": "Etiopía", "Faroe-Islands": "Islas Feroe",
+    "Finland": "Finlandia", "France": "Francia", "Gabon": "Gabón", "Gambia": "Gambia", "Georgia": "Georgia",
+    "Germany": "Alemania", "Ghana": "Ghana", "Gibraltar": "Gibraltar", "Greece": "Grecia",
+    "Guatemala": "Guatemala", "Honduras": "Honduras", "Hong-Kong": "Hong Kong", "Hungary": "Hungría",
+    "Iceland": "Islandia", "India": "India", "Indonesia": "Indonesia", "Iran": "Irán", "Iraq": "Irak",
+    "Ireland": "Irlanda", "Israel": "Israel", "Italy": "Italia", "Ivory-Coast": "Costa de Marfil",
+    "Jamaica": "Jamaica", "Japan": "Japón", "Jordan": "Jordania", "Kazakhstan": "Kazajistán", "Kenya": "Kenia",
+    "Kosovo": "Kosovo", "Kuwait": "Kuwait", "Latvia": "Letonia", "Lebanon": "Líbano", "Lesotho": "Lesoto",
+    "Liberia": "Liberia", "Libya": "Libia", "Lithuania": "Lituania", "Luxembourg": "Luxemburgo",
+    "Macedonia": "Macedonia del Norte", "Malawi": "Malaui", "Malaysia": "Malasia", "Mali": "Malí",
+    "Malta": "Malta", "Mauritania": "Mauritania", "Mexico": "México", "Moldova": "Moldavia",
+    "Montenegro": "Montenegro", "Morocco": "Marruecos", "Netherlands": "Países Bajos",
+    "New-Zealand": "Nueva Zelanda", "Nicaragua": "Nicaragua", "Nigeria": "Nigeria",
+    "Northern-Ireland": "Irlanda del Norte", "Norway": "Noruega", "Oman": "Omán", "Panama": "Panamá",
+    "Paraguay": "Paraguay", "Peru": "Perú", "Poland": "Polonia", "Portugal": "Portugal", "Qatar": "Catar",
+    "Romania": "Rumanía", "Russia": "Rusia", "Rwanda": "Ruanda", "San-Marino": "San Marino",
+    "Saudi-Arabia": "Arabia Saudí", "Scotland": "Escocia", "Senegal": "Senegal", "Serbia": "Serbia",
+    "Singapore": "Singapur", "Slovakia": "Eslovaquia", "Slovenia": "Eslovenia", "South-Africa": "Sudáfrica",
+    "South-Korea": "Corea del Sur", "Spain": "España", "Sudan": "Sudán", "Suriname": "Surinam",
+    "Sweden": "Suecia", "Switzerland": "Suiza", "Syria": "Siria", "Tanzania": "Tanzania", "Thailand": "Tailandia",
+    "Trinidad-And-Tobago": "Trinidad y Tobago", "Tunisia": "Túnez", "Turkey": "Turquía",
+    "Turkmenistan": "Turkmenistán", "USA": "Estados Unidos", "Uganda": "Uganda", "Ukraine": "Ucrania",
+    "United-Arab-Emirates": "Emiratos Árabes Unidos", "Uruguay": "Uruguay", "Uzbekistan": "Uzbekistán",
+    "Venezuela": "Venezuela", "Vietnam": "Vietnam", "Wales": "Gales", "Zambia": "Zambia", "Zimbabwe": "Zimbabue",
+}
 
 
 # --------------------------------------------------------------------------------------------- lectura
@@ -99,6 +144,20 @@ def _rows(conn: sqlite3.Connection, sql: str, params: Iterable[Any] = ()) -> lis
         return []
     cols = [c[0] for c in cur.description]
     return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def _countries(db_path: Path) -> dict[int, str | None]:
+    """País de la competición por partido, tal como consta en el ledger."""
+    with sqlite3.connect(db_path) as conn:
+        return {r["fixture_id"]: r["country"] for r in _rows(conn, "SELECT fixture_id, country FROM fixtures")}
+
+
+def country_text(value: Any) -> str | None:
+    """País en español; None si no consta o el torneo es internacional; el original si no hay traducción."""
+    name = str(value or "").strip()
+    if not name or name.lower() == "unknown" or name.lower() in INTERNATIONAL:
+        return None
+    return COUNTRIES_ES.get(name.replace(" ", "-"), name)
 
 
 def _pivot_rows(db_path: Path) -> dict[tuple[int, str, str], dict[str, Any]]:
@@ -227,14 +286,53 @@ def _late(match: dict[str, Any], pick: dict[str, Any]) -> bool:
     return pick_validity.has_started(match.get("kickoff_utc") or match.get("kickoff_madrid"), pick.get("registrado_utc"))
 
 
-def collect(db_path: Path, outputs_root: Path) -> list[dict[str, Any]]:
-    """Partidos con picks públicos y todo lo que hace falta para explicarlos (estructura interna)."""
-    from bet_engine.ledger import artifact_store, picks_view
-    from bet_engine.ledger.match_facts import FactsLookup
+def load_view(db_path: Path, outputs_root: Path) -> dict[str, Any]:
+    """Lectura única de `picks_view`, compartida por el historial y los abiertos (misma foto del ledger)."""
+    from bet_engine.ledger import picks_view
 
     with read_only_sqlite():
-        view = picks_view.list_picks(db_path, outputs_root=outputs_root)
+        return picks_view.list_picks(db_path, outputs_root=outputs_root)
+
+
+def collect_open(db_path: Path, view: dict[str, Any], *, now_utc: str | None = None) -> list[dict[str, Any]]:
+    """Partidos cuyo pick principal es jugable y aún no tiene resultado (estructura interna, un pick por partido)."""
+    from bet_engine.ledger import artifact_store, llm_pivots, pick_validity
+
+    lane = ((view.get("respaldo") or {}).get("carril") or {}).get("state")
+    if lane not in (llm_pivots.LANE_PLAYABLE, llm_pivots.LANE_HELD):
+        return []
+    now = now_utc or datetime.now(timezone.utc).isoformat()
+    out = []
+    with read_only_sqlite():
         pivots = _pivot_rows(db_path)
+        countries = _countries(db_path)
+        for m in view.get("matches") or []:
+            playable = m.get("pick_jugable")
+            if not playable:
+                continue
+            pick = next((p for p in m.get("picks") or [] if p.get("tipo") in PUBLIC_TYPES and p.get("vigente")
+                         and p.get("es_apuesta") and p.get("selection_id") == playable.get("selection_id")), None)
+            if pick is None or pick.get("liquidacion") not in OPEN or _late(m, pick):
+                continue
+            if lane == llm_pivots.LANE_HELD and not pick_validity.has_started(
+                    m.get("kickoff_utc") or m.get("kickoff_madrid"), now):
+                continue
+            row = pivots.get((m["fixture_id"], pick["selection_id"], pick["tipo"])) or {}
+            path = row.get("response_path")
+            out.append({**m, "country": countries.get(m["fixture_id"]), "picks": [{**pick, "reason_full": row.get("reason") or pick.get("motivo")}],
+                        "plan": extract_plan(artifact_store.read_text(path, db_path)) if path else None})
+    return out
+
+
+def collect(db_path: Path, outputs_root: Path, view: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Partidos con picks públicos y todo lo que hace falta para explicarlos (estructura interna)."""
+    from bet_engine.ledger import artifact_store
+    from bet_engine.ledger.match_facts import FactsLookup
+
+    view = view if view is not None else load_view(db_path, outputs_root)
+    with read_only_sqlite():
+        pivots = _pivot_rows(db_path)
+        countries = _countries(db_path)
         matches = []
         late_ids = {m["fixture_id"] for m in view.get("matches") or []
                     if any(p.get("tipo") in PUBLIC_TYPES and p.get("liquidacion") in SETTLED and _late(m, p)
@@ -252,7 +350,7 @@ def collect(db_path: Path, outputs_root: Path) -> list[dict[str, Any]]:
                 p["canonical_key"] = row.get("canonical_key")
                 p["reason_full"] = row.get("reason") or p.get("motivo")
                 p["response_path"] = row.get("response_path")
-            matches.append({**m, "picks": picks})
+            matches.append({**m, "country": countries.get(fid), "picks": picks})
         ids = [m["fixture_id"] for m in matches]
         observations: dict[int, list[dict]] = {}
         if ids:
@@ -311,6 +409,7 @@ _JARGON = re.compile(
     r"\bunidad|\b1 u\b|jugable|\bpp\b|perfil_minutos|ROTATIVO|TITULAR_SOLIDO|ESTABLE|VARIABLE|"
     r"INFERIDO|PROBABLE|CONFIRMADO|PUBLICADO|liquidaci|yosports|bwin|kambi|research|\bedge\b|piso de cuota|\bficha\b|sustituye a|\bgrid\b|guion resultado|"
     r"\bu\b|unidad|apuesta contraria|\b[A-Z]{2,}_[A-Z_]+\b|_|`|\{|\})")
+_RELATIVE = re.compile(r"\s*(?:que|quien|quienes|cuyo|cuya|cuyos|cuyas|(?:el|la|los|las|lo) (?:que|cual|cuales)|sin \w+[aei]r)\b", re.I)
 _LEVEL = {"TOP": "de la zona alta", "MEDIO": "de mitad de tabla", "BAJO": "de la zona baja"}
 _LEVEL_SHORT = {"TOP": "de arriba", "MEDIO": "de mitad de tabla", "BAJO": "de abajo"}
 _ODD = re.compile(r"@\s*(\d+)[.,](\d+)")
@@ -366,7 +465,12 @@ def plain_spanish(text: Any, limit: int = 600) -> str | None:
     kept: list[str] = []
     for sent in sentences:
         clauses = _top_level_clauses(sent)
-        good = [c for c in clauses if c.strip() and not _JARGON.search(c)]
+        good, orphan = [], False
+        for c in clauses:
+            # Una subordinada («que…») no se sostiene sin la parte que se acaba de quitar: se va con ella.
+            orphan = bool(c.strip()) and (bool(_JARGON.search(c)) or (orphan and bool(_RELATIVE.match(c))))
+            if c.strip() and not orphan:
+                good.append(c)
         if not good:
             continue
         joined = ", ".join(c.strip() for c in good)
@@ -386,7 +490,7 @@ def plain_spanish(text: Any, limit: int = 600) -> str | None:
 
 _CONCLUSION_RE = re.compile(r"^#{2,3}[^\n]*conclusi[oó]n[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", re.I | re.M | re.S)
 _READING_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?:\d\.[ \t]*)?\**[ \t]*(?:\(a\)[ \t]*)?\**[ \t]*(?:\(a\)[ \t]*)?"
-                         r"(?:Mejor[ \t]+)?lectura[^\n:.]{0,40}?[:.][ \t]*\**[ \t]*:?[ \t]*(.*)$", re.I | re.M)
+                         r"(?:(?:Mejor[ \t]+)?lectura[^\n:.]{0,40}?|futbol[ií]stica[ \t]*)[:.][ \t]*\**[ \t]*:?[ \t]*(.*)$", re.I | re.M)
 
 
 def extract_plan(markdown: str | None) -> str | None:
@@ -417,6 +521,28 @@ def market_text(header: Any) -> str:
     s = re.sub(r"\s*\|\s*2ª parte", " (2.ª parte)", s)
     s = re.sub(r"\s*\|\s*", " · ", s)
     return s
+
+
+_HANDICAP_LINE = re.compile(r"\(([+-]?\d+(?:[.,]\d+)?)\)")
+_SELECTION_LINE = re.compile(r"(?<=[ (])(\d+(?:[.,]\d+)?)(\)?)$")
+
+
+def selection_text(header: Any, selection: Any) -> str | None:
+    """Selección con «+» en la línea positiva de un hándicap: la casa escribe «Marítimo 2» y «Braga -2».
+
+    El signo es el de la propia selección en el ledger (la negativa ya trae «-»), no el del título, que va
+    siempre desde el lado local. Solo actúa si el número final es la línea del título, para no tocar un
+    nombre que acabe en cifra; los totales no son hándicap y quedan igual."""
+    if selection is None:
+        return None
+    text = str(selection)
+    line, own = _HANDICAP_LINE.search(str(header or "")), _SELECTION_LINE.search(text)
+    if "hándicap" not in str(header or "").lower() or not line or not own:
+        return text
+    value = float(own.group(1).replace(",", "."))
+    if value == 0 or value != abs(float(line.group(1).replace(",", "."))):
+        return text
+    return f"{text[:own.start()]}+{text[own.start():]}"
 
 
 def _slug(text: Any) -> str:
@@ -746,8 +872,9 @@ def public_pick(match: dict[str, Any], pick: dict[str, Any], notes: dict[str, An
         profit = (odd - 1.0 if state == "GANADA" else -1.0 if state == "PERDIDA" else 0.0) if odd else None
     out = {
         "clave": key, "grupo": group, "tipo": label, "subtipo": subtype,
-        "mercado": market_text(pick.get("mercado")), "seleccion": pick.get("seleccion"),
-        "cuota": odd, "resultado": state, "unidades": _round(profit, 3),
+        "mercado": market_text(pick.get("mercado")),
+        "seleccion": selection_text(pick.get("mercado"), pick.get("seleccion")),
+        "cuota": odd, "registrado_utc": _iso_utc(pick.get("registrado_utc")), "resultado": state, "unidades": _round(profit, 3),
         "clv_pct": _round(pick.get("clv_pct")),
         "bajo_cuota_minima": bool(odd is not None and odd < 1.30 and group == "principal"),
         "por_que": plain_spanish(pick.get("reason_full") or pick.get("motivo")),
@@ -769,6 +896,49 @@ def public_pick(match: dict[str, Any], pick: dict[str, Any], notes: dict[str, An
             fallo.setdefault("datos", [])
             out["fallo"] = fallo
         out["nota_editorial"] = True
+    return out
+
+
+def _without_private_names(text: str | None) -> str | None:
+    """Quita las frases que nombran una casa de apuestas o a un analista (el texto se publica antes del partido)."""
+    if not text:
+        return None
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", text) if not _PRIVATE_NAMES.search(s)]
+    return " ".join(kept) or None
+
+
+def _drop_heading(text: str | None, pick: dict[str, Any]) -> str | None:
+    """Quita la frase inicial que solo repite mercado, selección y cuota (ya van en sus campos)."""
+    m = re.match(r"([^.]{0,160}?) a cuota \d+,\d+\.\s+", text or "")
+    return text[m.end():] if m and m.group(1).endswith(str(pick.get("seleccion"))) else text
+
+
+def open_matches(matches: list[dict[str, Any]], notes: dict[str, Any], *, epoch_start: date | None = None,
+                 published: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """`abiertos`: por hora de inicio. `published` = claves de pick ya liquidadas, que no pueden repetirse aquí."""
+    skip, out = set(published), []
+    for m in sorted(matches, key=lambda x: (x.get("kickoff_utc") or x.get("kickoff_madrid") or "")):
+        kickoff = m.get("kickoff_utc") or m.get("kickoff_madrid")
+        day, pick = _madrid_day(kickoff), m["picks"][0]
+        key = pick_key(m, pick)
+        if key in skip or (epoch_start is not None and (day is None or day < epoch_start.isoformat())):
+            continue
+        note = notes.get(key)
+        editorial = note.get("por_que") if isinstance(note, dict) else None
+        why = str(editorial) if editorial else _drop_heading(
+            plain_spanish(pick.get("reason_full") or pick.get("motivo")), pick)
+        out.append({
+            "clave": f"{day}-{_slug(m.get('home'))}-{_slug(m.get('away'))}",
+            "fecha": day, "inicio_utc": _iso_utc(kickoff), "liga": m.get("competition"),
+            "pais": country_text(m.get("country")),
+            "local": m.get("home"), "visitante": m.get("away"),
+            "lectura_partido": _without_private_names(m.get("plan")),
+            "pick": {"clave": key, "mercado": market_text(pick.get("mercado")),
+        "seleccion": selection_text(pick.get("mercado"), pick.get("seleccion")),
+                     "cuota": _round(pick.get("cuota"), 3),
+                     # Hora en que el pick entró en el ledger; null si no consta, nunca la de exportación.
+                     "registrado_utc": _iso_utc(pick.get("registrado_utc")), "por_que": _without_private_names(why)},
+        })
     return out
 
 
@@ -810,7 +980,7 @@ def summarize(picks: list[dict[str, Any]], day_of: dict[str, str]) -> dict[str, 
             "evolucion": curve}
 
 
-def build(matches: list[dict[str, Any]], *, notes: dict[str, Any] | None = None,
+def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None = None, notes: dict[str, Any] | None = None,
           epoch_start: date | None = None, generated_utc: str | None = None) -> dict[str, Any]:
     """Documento público a partir de la estructura de `collect` (función pura: los tests la usan directamente)."""
     notes = {k: v for k, v in (notes or {}).items() if not str(k).startswith("_")}
@@ -836,6 +1006,7 @@ def build(matches: list[dict[str, Any]], *, notes: dict[str, Any] | None = None,
         out_matches.append({
             "clave": f"{day}-{_slug(m.get('home'))}-{_slug(m.get('away'))}",
             "fecha": day, "inicio_utc": _iso_utc(kickoff), "liga": m.get("competition"),
+            "pais": country_text(m.get("country")),
             "local": m.get("home"), "visitante": m.get("away"),
             "lectura_partido": m.get("plan"),
             "hechos": match_facts_public(m), "picks": pub,
@@ -856,6 +1027,7 @@ def build(matches: list[dict[str, Any]], *, notes: dict[str, Any] | None = None,
         "etiquetas_fallo": FAILURE_LABELS,
         # Partidos cuyo pick no se publica porque entró en el registro con el partido empezado.
         "excluidos": {"fuera_de_plazo": late},
+        "abiertos": open_matches(open_ or [], notes, epoch_start=epoch_start, published=day_of),
         "partidos": out_matches,
     }
 
@@ -884,6 +1056,8 @@ def _iso_utc(value: Any) -> str | None:
 
 _PRIVATE_PATTERNS = (re.compile(r"/Users/|/home/|[A-Za-z]:\\\\"), re.compile(r"@[\w.-]+\.\w{2,}"),
                      re.compile(r"\.sqlite|\.md\b|resultado_cierre|outputs/"))
+_PRIVATE_NAMES = re.compile(r"(?i)\b(?:yo ?sports|bwin|kambi|pinnacle|bet365|betfair|william hill|codere|sportium|"
+                            r"winamax|claude[ _]code|deepseek|gemini|perplexity)\b")
 _PRIVATE_KEYS = {"fixture_id", "selection_id", "id", "analista", "analista_origen", "analyst", "response_path",
                  "refresh_id", "packet_id", "casa", "canonical_key", "autor", "db"}
 
@@ -930,8 +1104,9 @@ def main(argv: list[str] | None = None) -> int:
             notes_path = args.out.resolve().parents[2] / "notas_editoriales.json"
         except IndexError:
             notes_path = None
-    matches = collect(args.db, args.outputs_root)
-    doc = build(matches, notes=load_notes(notes_path), epoch_start=epoch.start())
+    view = load_view(args.db, args.outputs_root)
+    open_ = collect_open(args.db, view)
+    doc = build(collect(args.db, args.outputs_root, view), open_=open_, notes=load_notes(notes_path), epoch_start=epoch.start())
     problems = privacy_problems(doc)
     if problems:
         print("ERROR: el historial público contiene datos privados:", *problems[:20], sep="\n  ", file=sys.stderr)
@@ -942,6 +1117,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Historial público: {len(doc['partidos'])} partidos ({doc['desde']} → {doc['hasta']}) → {args.out}")
     print(f"  Pick principal: {rp['ganados']}/{rp['liquidados']} (acierto {rp['acierto']}, exige {rp['acierto_exigido']}), "
           f"{rp['unidades']:+.2f} u, ROI {rp['roi']}, nulos {rp['nulos']}")
+    print(f"  Abiertos (pick principal sin resultado): {len(doc['abiertos'])}")
     print(f"  Fallos: {doc['fallos_por_tipo']}")
     print(f"  Fuera por registrarse tras el inicio: {doc['excluidos']['fuera_de_plazo']} partido(s)")
     print(f"  Notas editoriales aplicadas: {sum(1 for m in doc['partidos'] for p in m['picks'] if p['nota_editorial'])}")

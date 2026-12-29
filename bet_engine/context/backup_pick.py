@@ -103,6 +103,12 @@ def prop_settleable(family: Any) -> bool:
     return fam in player_settlement.FAMILIES and fam not in player_settlement.PAIR_FAMILIES
 
 
+# Props de jugador solo en papel (decisión del usuario, 2026-12-29): nunca son el respaldo que se juega.
+# Con cuota >= 1,30 y >= 50 % estimado, «1+ faltas» se cumplió el 43 % en Bwin (n = 102) y exigía el 72 %;
+# entradas 42 % frente a 67 %; remates, hasta medir el conteo corregido con los bloqueados.
+PAPER_ONLY_PROPS = frozenset({"PLAYER_SHOTS", "PLAYER_FOULS_COMMITTED", "PLAYER_TACKLES"})
+
+
 def prop_reasons(row: dict[str, Any]) -> list[str]:
     """Condiciones de fiabilidad de un prop como respaldo (2026-12-20): completa los partidos y mantiene su rol.
 
@@ -167,6 +173,8 @@ def rejection_reasons(row: dict[str, Any], *, context_pp: float = 0.0) -> list[s
     if prop_row(row):
         if not prop_settleable(row.get("familia")):
             reasons.append(f"RESPALDO_NO_LIQUIDABLE({row.get('familia')})")
+        if str(row.get("familia") or "").upper() in PAPER_ONLY_PROPS:
+            reasons.append(f"RESPALDO_PROP_SOLO_PAPEL({row.get('familia')})")
         reasons.extend(prop_reasons(row))
     elif not settleable_family(row.get("familia")):
         reasons.append(f"RESPALDO_NO_LIQUIDABLE({row.get('familia')})")
@@ -298,7 +306,8 @@ INSTRUCTION = (
     "cualquier otro mercado si son lo más probable, pero el jugador debe ser **titular sólido** (perfil de minutos "
     "`TITULAR_SOLIDO`: completa los partidos, sin salidas tempranas), con **rol habitual estable** (no lo mueven "
     "entre extremo, medio y defensa) que hoy no sea adverso al mecanismo, y sin XI se decide con el titular "
-    "probable (si no sale, la casa anula). Con XI, escribe en `reason` qué rol cumple hoy, quién le marca y por "
+    "probable (si no sale, la casa anula). **Remates, faltas y entradas de jugador no valen como respaldo** "
+    "(solo papel, 2026-12-29). Con XI, escribe en `reason` qué rol cumple hoy, quién le marca y por "
     "qué el rival (flojo, deja espacios, defensa caída) favorece el mecanismo. Un prop no puede ir contra tu guion. Escríbelo en el bloque como "
     '`"pick_respaldo": {{"selection_id": "<de catalogo_cierre.json>", "reason": "...", "context_factors": [...]}}` '
     "(los `context_factors` son opcionales, con el mismo formato que arriba, y su suma no puede ser negativa: "
@@ -306,7 +315,12 @@ INSTRUCTION = (
     "concretos (filas de la ficha, research) y qué lo rompería. **Coherencia con tu propio plan (2026-12-13; "
     "Napoli–Milan: el plan decía «0-0 al descanso frecuente en ambos» y el respaldo fue «Más de 0,5 goles 1.ª parte»):** "
     "el respaldo no puede ir contra el guion que tú mismo marcaste como más probable; si tu plan dice partido "
-    "cerrado, el respaldo expresa eso (u otro mercado) o explica por qué el plan se equivoca. En una "
+    "cerrado, el respaldo expresa eso (u otro mercado) o explica por qué el plan se equivoca. **Prueba final contra "
+    "tu propio documento (2026-12-29; Marítimo–Braga: el veto decía que la sequía del Braga era de puntería y el "
+    "respaldo se apoyó en esa misma sequía):** relee tus motivos de veto, tus hallazgos y los avisos del contraste "
+    "automático de los informes, y añade al objeto `\"en_contra\": [\"...\"]` con los que perjudican a este pick y, en "
+    "cada uno, por qué aun así se sostiene (`[]` si no hay ninguno). Un hecho no puede restar en el candidato y sumar "
+    "en el respaldo; si no puedes responder a uno, elige otro respaldo. En una "
     "**eliminatoria**, di en `reason` qué le pasa a este pick con un 0-0 o 1-0 largo según el formato (prórroga o "
     "penaltis directos); es orientación, no un veto. **Cifras:** cita "
     "PARTIDOS (con gol, ganados, 0-0 al descanso), nunca goles sumados como si fueran partidos (14 goles en 10 "

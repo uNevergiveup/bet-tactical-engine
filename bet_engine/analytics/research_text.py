@@ -3,6 +3,8 @@
 - `strip_images`: deja el informe en texto puro. Los exports de Gemini Deep Research traen imágenes
   incrustadas en base64 (hasta el 90 % del archivo, 1 MB para ~90 KB de texto) que no aportan nada al
   cierre y encarecen cada lectura.
+- `clean_links`: repara los enlaces que el chat de DeepSeek estropea al copiar (2026-12-28): negritas dentro
+  de la dirección y direcciones duplicadas `https://[www.x.com](https://www.x.com)`.
 - `normalize_source` / `declared_source` / `set_source_header`: la fuente real del informe (Gemini,
   Perplexity, DeepSeek...) se guarda en la cabecera como `fuente_real:`. El nombre del archivo y el campo
   `provider: gemini` siguen siendo el *hueco* del paquete (lo leen la auditoría, el refresh y el ledger);
@@ -23,6 +25,10 @@ _REF_DEFINITION_DATA = re.compile(r"^[ \t]*\[[^\]]+\]:[ \t]*<?data:image/[^\s>]+
 _DATA_URI = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=_-]+")
 # `<img ...>`
 _HTML_IMG = re.compile(r"<img\b[^>]*>", re.I)
+
+# `](https://[www.x.com/a](https://www.x.com/a))`: el destino lleva dentro otro enlace completo
+_NESTED_LINK = re.compile(r"\]\(\s*https?://\[[^\]\n]*\]\(\s*(https?://[^\s)]+)\s*\)\s*\)", re.I)
+_NESTED_MARK = "](\x00"  # marca interna: ese enlace venía duplicado (se cuenta una sola vez)
 
 CANONICAL_SOURCES = {
     "gemini": "gemini", "gemini deep research": "gemini", "deep research": "gemini", "google gemini": "gemini",
@@ -58,6 +64,23 @@ def strip_images(text: str) -> tuple[str, dict[str, int]]:
     # Líneas que quedaron vacías por la limpieza: no dejes huecos de más de una línea en blanco.
     out = re.sub(r"\n{4,}", "\n\n\n", out)
     return out, {"imagenes": count, "caracteres": max(original - len(out), 0)}
+
+
+def clean_links(text: str) -> tuple[str, int]:
+    """Repara enlaces estropeados al copiar. Devuelve (texto, enlaces reparados). No inventa ni completa direcciones."""
+    fixed = 0
+
+    def _unbold(match: re.Match[str]) -> str:
+        nonlocal fixed
+        url = match.group(2).replace("**", "")
+        nested = match.group(0).startswith(_NESTED_MARK)
+        if nested or url != match.group(2):
+            fixed += 1
+        return "](" + url if nested else match.group(1) + url
+
+    out = _NESTED_LINK.sub(lambda m: f"{_NESTED_MARK}{m.group(1)})", text)
+    out = re.sub(rf"({re.escape(_NESTED_MARK)}|\]\(\s*<?)(https?://[^\s)>]+)", _unbold, out, flags=re.I)
+    return out, fixed
 
 
 def normalize_source(label: Any) -> str:

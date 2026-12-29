@@ -233,6 +233,11 @@ def _validate_backup_pick(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
         return None, "DECISION_BLOCK_PICK_RESPALDO_" + once_reason
     factors = lineup_dependency.neutralize_disputed(factors, once)
     out: dict[str, Any] = {"selection_id": sid.strip(), "reason": reason.strip()}
+    against = raw.get("en_contra")
+    if against is not None:
+        if not isinstance(against, list) or not all(isinstance(a, str) and a.strip() for a in against):
+            return None, "DECISION_BLOCK_INVALID_PICK_RESPALDO(en_contra: lista de textos, [] si no hay ninguno)"
+        out["en_contra"] = [a.strip() for a in against]
     if once is not None:
         out["once"] = once
     if factors:

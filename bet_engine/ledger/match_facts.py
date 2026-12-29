@@ -255,7 +255,9 @@ class FactsLookup:
         # Resúmenes de final_scores anteriores a P8 fase 2 no traen la línea de goles: se completa
         # desde la caché si el marcador coincide.
         # Igual con goleadores y tarjetas por jugador (2026-12-07).
-        no_goals = {f for f, s in self.summaries.items() if "goals" not in s or "players" not in s}
+        # Y con los remates bloqueados que faltan por jugador (2026-12-29).
+        no_goals = {f for f, s in self.summaries.items() if "goals" not in s or "players" not in s
+                    or (isinstance(s["players"], dict) and "shots_missing" not in s["players"])}
         cached = {f: oriented for f, s in scan_cache(self.outputs_root, missing | no_goals).items()
                   if (oriented := match_orientation.orient_summary(s, self.reference.get(f))) is not None}
         for fid in no_goals:

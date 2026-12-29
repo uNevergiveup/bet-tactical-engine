@@ -184,6 +184,7 @@ def _appearances(records, match, cutoff):
                 if row.get("venue") in ("home", "away") and (row["venue"] == "home") != home:
                     continue
                 fx_ctx, grid_by_pid, coach_name = _extract_fixture_team_context(raw, team_id, home)
+                missing_shots = missing_blocked_shots(raw, team_id)
                 if coach_name and side not in coaches:
                     coaches[side] = coach_name
                 reported = blocks[0]["players"]
@@ -207,6 +208,8 @@ def _appearances(records, match, cutoff):
                         "league_id": row.get("league_id"), "league_name": row.get("league_name"),
                         "same_competition": same_comp,
                     }
+                    if missing_shots != 0:  # al jugador le pueden faltar remates bloqueados (None = no se sabe)
+                        entry_row["blocked_shots_missing"] = missing_shots
                     if pid in grid_by_pid:
                         entry_row["grid"] = grid_by_pid[pid]
                     players[side, pid][fid] = entry_row
@@ -293,6 +296,27 @@ def resolve_player(offered, names):
     return set(), None
 
 
+def missing_blocked_shots(raw, team_id):
+    """Remates de equipo que no aparecen en los remates de sus jugadores (2026-12-29); None = no se sabe.
+
+    API-Football casi siempre deja los bloqueados fuera de `shots.total` del jugador, pero los cuenta en
+    "Total Shots" del equipo; Bwin sí se los cuenta al jugador (confirmado por el usuario). En 9.435
+    partidos la suma de jugadores = total del equipo menos bloqueados, salvo en una minoría que ya los
+    incluye: por eso se mira partido a partido y no se corrige siempre."""
+    block = next((b for b in raw.get("players") or [] if (b.get("team") or {}).get("id") == team_id), None)
+    stats = next((b for b in raw.get("statistics") or [] if (b.get("team") or {}).get("id") == team_id), None)
+    if not block or not block.get("players") or not stats:
+        return None
+    total = next((_count(s.get("value")) for s in stats.get("statistics") or [] if s.get("type") == "Total Shots"), None)
+    if total is None:
+        return None
+    counted = 0
+    for player in block["players"]:
+        shots = ((player.get("statistics") or [{}])[0] or {}).get("shots") or {}
+        counted += _count(shots.get("total")) or 0
+    return int(total - counted) if counted <= total else None
+
+
 def stat_value(stats, block, key):
     """Valor de una estadística de jugador con minutos. API-Football escribe el cero como `0` o
     como `null` según el partido (nunca mezcla ambos en el mismo partido: 2.200 partidos de la
@@ -370,6 +394,11 @@ def link_player_props(entries, history, match, cutoff, duel_factors=None):
         side, pid = next(iter(matches))
         games = players[side, pid]
         metric, fields = METRICS[base]
+        blocked_factor = None
+        if base == "PLAYER_SHOTS":
+            from bet_engine.markets.staking_and_policy import player_props_params
+
+            blocked_factor = ((player_props_params().get("families") or {}).get(base) or {}).get("blocked_factor")
         sample = []
         for game in sorted(games.values(), key=lambda item: item["kickoff_utc"], reverse=True):
             values = [stat_value(game["stats"], block, key) for block, key in fields]
@@ -379,6 +408,12 @@ def link_player_props(entries, history, match, cutoff, duel_factors=None):
                 if micro:
                     row_out["micro"] = micro
                 row_out["value"] = sum(values)
+                missing = "blocked_shots_missing" in row_out
+                if base != "PLAYER_SHOTS":
+                    row_out.pop("blocked_shots_missing", None)
+                elif missing and blocked_factor:
+                    # `value` sigue siendo lo que da la API; la tasa del motor usa el valor compensado.
+                    row_out["value_model"] = round(row_out["value"] * float(blocked_factor), 4)
                 sample.append(row_out)
         sample, sample_scope = choose_sample_scope(sample)
         minutes = sum(game["minutes"] for game in sample)

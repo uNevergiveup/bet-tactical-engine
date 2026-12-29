@@ -2287,6 +2287,534 @@
           "registered_at_utc": "2026-12-24T08:54:58.941145+00:00"
         }
       ]
+    },
+    {
+      "canonical": "Al Thaid",
+      "variants": [
+        "Al-Dhaid"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-dhaid-al-bataeh-uae-2:7939858",
+      "manual_evidence": [
+        {
+          "variant": "Al-Dhaid",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-dhaid-al-bataeh-uae-2:7939858",
+          "registered_at_utc": "2026-12-26T08:41:28.020940+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "AS Marsa",
+      "variants": [
+        "Avenir Spoortif de La Marsa"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/es-hammam-sousse-avenir-spoortif-de-la-marsa-2:7940031",
+      "manual_evidence": [
+        {
+          "variant": "Avenir Spoortif de La Marsa",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/es-hammam-sousse-avenir-spoortif-de-la-marsa-2:7940031",
+          "registered_at_utc": "2026-12-26T09:02:20.608291+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Cambrian & Clydach",
+      "variants": [
+        "Cambrian United"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/cambrian-united-cardiff-metropolitan-university-2:7939962",
+      "manual_evidence": [
+        {
+          "variant": "Cambrian United",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/cambrian-united-cardiff-metropolitan-university-2:7939962",
+          "registered_at_utc": "2026-12-26T10:01:56.759041+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Cardiff MET",
+      "variants": [
+        "Cardiff Metropolitan University"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/cambrian-united-cardiff-metropolitan-university-2:7939962",
+      "manual_evidence": [
+        {
+          "variant": "Cardiff Metropolitan University",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/cambrian-united-cardiff-metropolitan-university-2:7939962",
+          "registered_at_utc": "2026-12-26T10:01:57.000713+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "GAP Connah S Quay FC",
+      "variants": [
+        "Connah´s Quay Nomads FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/connah%C2%B4s-quay-nomads-fc-the-new-saints-fc-2:7939964",
+      "manual_evidence": [
+        {
+          "variant": "Connah´s Quay Nomads FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/connah%C2%B4s-quay-nomads-fc-the-new-saints-fc-2:7939964",
+          "registered_at_utc": "2026-12-26T10:07:56.767276+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "The New Saints",
+      "variants": [
+        "The New Saints FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/connah%C2%B4s-quay-nomads-fc-the-new-saints-fc-2:7939964",
+      "manual_evidence": [
+        {
+          "variant": "The New Saints FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/connah%C2%B4s-quay-nomads-fc-the-new-saints-fc-2:7939964",
+          "registered_at_utc": "2026-12-26T10:07:57.006652+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Holywell",
+      "variants": [
+        "Holywell Town"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/holywell-town-flint-town-utd-2:7939965",
+      "manual_evidence": [
+        {
+          "variant": "Holywell Town",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/holywell-town-flint-town-utd-2:7939965",
+          "registered_at_utc": "2026-12-26T10:09:36.363595+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Flint Town United",
+      "variants": [
+        "Flint Town Utd"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/holywell-town-flint-town-utd-2:7939965",
+      "manual_evidence": [
+        {
+          "variant": "Flint Town Utd",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/holywell-town-flint-town-utd-2:7939965",
+          "registered_at_utc": "2026-12-26T10:09:36.601093+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Riadi Salmi",
+      "variants": [
+        "Jeunesse Sportive Soualem"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kac-kenitra-jeunesse-sportive-soualem-2:7940791",
+      "manual_evidence": [
+        {
+          "variant": "Jeunesse Sportive Soualem",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/kac-kenitra-jeunesse-sportive-soualem-2:7940791",
+          "registered_at_utc": "2026-12-26T10:19:58.636397+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Union Sportive Boujaad",
+      "variants": [
+        "Sportive Boujaad"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/sportive-boujaad-mouloudia-oujda-2:7940790",
+      "manual_evidence": [
+        {
+          "variant": "Sportive Boujaad",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/sportive-boujaad-mouloudia-oujda-2:7940790",
+          "registered_at_utc": "2026-12-26T10:30:25.054638+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Chabab Atl. Khenifra",
+      "variants": [
+        "Chabab Atlas Khenifra"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/usm-oujda-chabab-atlas-khenifra-2:7940792",
+      "manual_evidence": [
+        {
+          "variant": "Chabab Atlas Khenifra",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/usm-oujda-chabab-atlas-khenifra-2:7940792",
+          "registered_at_utc": "2026-12-26T10:30:25.272987+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Faisaly",
+      "variants": [
+        "Al Faisaly Amman"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/al-faisaly-amman-al-baqaa-sc-amman-2:7940025",
+      "manual_evidence": [
+        {
+          "variant": "Al Faisaly Amman",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/al-faisaly-amman-al-baqaa-sc-amman-2:7940025",
+          "registered_at_utc": "2026-12-26T10:30:25.493215+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Buqa'a",
+      "variants": [
+        "Al Baqaa SC Amman"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/al-faisaly-amman-al-baqaa-sc-amman-2:7940025",
+      "manual_evidence": [
+        {
+          "variant": "Al Baqaa SC Amman",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/al-faisaly-amman-al-baqaa-sc-amman-2:7940025",
+          "registered_at_utc": "2026-12-26T10:30:25.714578+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Hapoel Nazareth Illit",
+      "variants": [
+        "Hapoel Nof Hagalil FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/maccabi-neve-sha-anan-hapoel-nof-hagalil-fc-2:7939738",
+      "manual_evidence": [
+        {
+          "variant": "Hapoel Nof Hagalil FC",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/maccabi-neve-sha-anan-hapoel-nof-hagalil-fc-2:7939738",
+          "registered_at_utc": "2026-12-26T10:30:25.936452+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Maccabi Haifa",
+      "variants": [
+        "Maccabi Haifa FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/maccabi-haifa-fc-hapoel-raanana-2:7939994",
+      "manual_evidence": [
+        {
+          "variant": "Maccabi Haifa FC",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/maccabi-haifa-fc-hapoel-raanana-2:7939994",
+          "registered_at_utc": "2026-12-26T10:59:28.650139+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Hapoel Ra'anana",
+      "variants": [
+        "Hapoel Raanana"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/maccabi-haifa-fc-hapoel-raanana-2:7939994",
+      "manual_evidence": [
+        {
+          "variant": "Hapoel Raanana",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/maccabi-haifa-fc-hapoel-raanana-2:7939994",
+          "registered_at_utc": "2026-12-26T10:59:28.871070+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "US Bougouba",
+      "variants": [
+        "Unión Sportive Bougouba"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/uni%C3%B3n-sportive-bougouba-binga-fc-2:7940811",
+      "manual_evidence": [
+        {
+          "variant": "Unión Sportive Bougouba",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/uni%C3%B3n-sportive-bougouba-binga-fc-2:7940811",
+          "registered_at_utc": "2026-12-26T10:59:29.438490+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Binga",
+      "variants": [
+        "Binga FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/uni%C3%B3n-sportive-bougouba-binga-fc-2:7940811",
+      "manual_evidence": [
+        {
+          "variant": "Binga FC",
+          "evidence": "Confirmado a mano el enlace https://www.bwin.es/es/sports/eventos/uni%C3%B3n-sportive-bougouba-binga-fc-2:7940811",
+          "registered_at_utc": "2026-12-26T10:59:29.684846+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "CS Hammam-Lif",
+      "variants": [
+        "Club S Hammam-Lif"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/club-africain-club-s-hammam-lif-2:7940164",
+      "manual_evidence": [
+        {
+          "variant": "Club S Hammam-Lif",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/club-africain-club-s-hammam-lif-2:7940164",
+          "registered_at_utc": "2026-12-26T22:36:13.777391+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "US Monastirienne",
+      "variants": [
+        "US Monastir"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-monastir-olympique-de-beja-2:7940167",
+      "manual_evidence": [
+        {
+          "variant": "US Monastir",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-monastir-olympique-de-beja-2:7940167",
+          "registered_at_utc": "2026-12-26T22:36:52.203583+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Olympique Béja",
+      "variants": [
+        "Olympique de Beja"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-monastir-olympique-de-beja-2:7940167",
+      "manual_evidence": [
+        {
+          "variant": "Olympique de Beja",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/us-monastir-olympique-de-beja-2:7940167",
+          "registered_at_utc": "2026-12-26T22:36:52.338152+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Dundela",
+      "variants": [
+        "Dundela FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/dundela-fc-harland-and-wolff-welders-fc-2:7940152",
+      "manual_evidence": [
+        {
+          "variant": "Dundela FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/dundela-fc-harland-and-wolff-welders-fc-2:7940152",
+          "registered_at_utc": "2026-12-26T22:40:15.488497+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "H&W Welders",
+      "variants": [
+        "Harland and Wolff Welders FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/dundela-fc-harland-and-wolff-welders-fc-2:7940152",
+      "manual_evidence": [
+        {
+          "variant": "Harland and Wolff Welders FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/dundela-fc-harland-and-wolff-welders-fc-2:7940152",
+          "registered_at_utc": "2026-12-26T22:40:15.610751+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Khalidiya",
+      "variants": [
+        "Al Khalidiyah"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-khalidiyah-sitra-club-2:7940156",
+      "manual_evidence": [
+        {
+          "variant": "Al Khalidiyah",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-khalidiyah-sitra-club-2:7940156",
+          "registered_at_utc": "2026-12-26T22:42:36.470174+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Sitra",
+      "variants": [
+        "Sitra Club"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-khalidiyah-sitra-club-2:7940156",
+      "manual_evidence": [
+        {
+          "variant": "Sitra Club",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-khalidiyah-sitra-club-2:7940156",
+          "registered_at_utc": "2026-12-26T22:42:36.591875+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Pusamania Borneo",
+      "variants": [
+        "Borneo FC Samarinda"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/borneo-fc-samarinda-madura-united-2:7940314",
+      "manual_evidence": [
+        {
+          "variant": "Borneo FC Samarinda",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/borneo-fc-samarinda-madura-united-2:7940314",
+          "registered_at_utc": "2026-12-27T20:53:35.262653+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Persepam Madura Utd",
+      "variants": [
+        "Madura United"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/borneo-fc-samarinda-madura-united-2:7940314",
+      "manual_evidence": [
+        {
+          "variant": "Madura United",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/borneo-fc-samarinda-madura-united-2:7940314",
+          "registered_at_utc": "2026-12-27T20:53:35.381305+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Taee",
+      "variants": [
+        "Al-Tai FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-tai-fc-al-jeel-2:7940368",
+      "manual_evidence": [
+        {
+          "variant": "Al-Tai FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-tai-fc-al-jeel-2:7940368",
+          "registered_at_utc": "2026-12-27T20:54:07.588158+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Bukayriyah",
+      "variants": [
+        "Al-Bukiryah"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-bukiryah-al-najma-club-2:7940478",
+      "manual_evidence": [
+        {
+          "variant": "Al-Bukiryah",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-bukiryah-al-najma-club-2:7940478",
+          "registered_at_utc": "2026-12-28T15:00:22.523496+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Najma",
+      "variants": [
+        "Al Najma Club"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-bukiryah-al-najma-club-2:7940478",
+      "manual_evidence": [
+        {
+          "variant": "Al Najma Club",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-bukiryah-al-najma-club-2:7940478",
+          "registered_at_utc": "2026-12-28T15:00:22.646772+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Ironi Kiryat Shmona",
+      "variants": [
+        "Hapoel Ironi Kiryat Shmona FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/hapoel-ironi-kiryat-shmona-fc-hapoel-jerusalem-f-2:7940455",
+      "manual_evidence": [
+        {
+          "variant": "Hapoel Ironi Kiryat Shmona FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/hapoel-ironi-kiryat-shmona-fc-hapoel-jerusalem-f-2:7940455",
+          "registered_at_utc": "2026-12-28T15:03:17.660487+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Hapoel Katamon",
+      "variants": [
+        "Hapoel Jerusalem FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/hapoel-ironi-kiryat-shmona-fc-hapoel-jerusalem-f-2:7940455",
+      "manual_evidence": [
+        {
+          "variant": "Hapoel Jerusalem FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/hapoel-ironi-kiryat-shmona-fc-hapoel-jerusalem-f-2:7940455",
+          "registered_at_utc": "2026-12-28T15:03:17.779627+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Okhdood",
+      "variants": [
+        "Al-Akhdoud"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-akhdoud-al-orubah-2:7940477",
+      "manual_evidence": [
+        {
+          "variant": "Al-Akhdoud",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-akhdoud-al-orubah-2:7940477",
+          "registered_at_utc": "2026-12-28T15:30:48.881122+00:00"
+        }
+      ]
     }
   ]
 }

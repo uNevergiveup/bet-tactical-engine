@@ -41,6 +41,31 @@ class StripImagesTests(unittest.TestCase):
         self.assertEqual(removed["imagenes"], 1)
 
 
+class CleanLinksTests(unittest.TestCase):
+    """Enlaces tal como llegan al copiar del chat de DeepSeek (El Geish–Ceramica, 2026-12-28)."""
+
+    def test_nested_and_bold(self) -> None:
+        text = ("- [Youm7, 26-12-**2026**](https://[www.youm7.com/story/**2026**/12/رابطة/**7669544**]"
+                "(https://www.youm7.com/story/**2026**/12/رابطة/**7669544**)) — sanción\n"
+                "- [Al Ahly](https://new.el-ahly.com/pages/news?aid=**218055**) — **50.000** EGP\n")
+        out, fixed = rt.clean_links(text)
+        self.assertEqual(fixed, 2)
+        self.assertIn("](https://www.youm7.com/story/2026/12/رابطة/7669544) — sanción", out)
+        self.assertIn("](https://new.el-ahly.com/pages/news?aid=218055) — **50.000** EGP", out)
+        self.assertNotIn("\x00", out)
+
+    def test_good_links_untouched(self) -> None:
+        text = "[BBC](https://bbc.co.uk/x) y [A](<https://a.com/b>) **negrita** https://c.com\n"
+        self.assertEqual(rt.clean_links(text), (text, 0))
+
+    def test_truncated_url_is_not_a_valid_citation(self) -> None:
+        from bet_engine.context.research_parser import parse_research_identity_and_metadata as parse
+
+        parsed = parse("[A](https://www.fotmob.com/match/...) [B](https://b.com/nota)")
+        self.assertEqual(parsed["citation_urls"], ["https://b.com/nota"])
+        self.assertEqual(parsed["invalid_citation_urls"], ["https://www.fotmob.com/match/..."])
+
+
 class SourceTests(unittest.TestCase):
     def test_normalize(self) -> None:
         self.assertEqual(rt.normalize_source("Gemini Deep Research"), "gemini")

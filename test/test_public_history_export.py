@@ -3,12 +3,17 @@ filtro de liquidados y de corte de versión, notas editoriales y que no salgan d
 
 import json
 import sqlite3
+import sys
 import tempfile
 from datetime import date
 from pathlib import Path
 from unittest import TestCase
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bet_engine.ledger import llm_pivots
 from bet_engine.markets.stats_settlement import MatchFacts
+from test_pick_validity import LedgerCase
 from tools import public_history_export as phe
 
 
@@ -176,6 +181,11 @@ class TextTest(TestCase):
         out = phe.plain_spanish(txt)
         self.assertEqual(out, "El Dinamo marcó en 6/7 con Leko. Lo rompería un gol temprano seguido de repliegue.")
 
+    def test_dropped_clause_takes_its_relative_with_it(self):
+        self.assertEqual(phe.plain_spanish("Gana corto. Sin respaldo del motor, que en resultado no ajusta por rival. "
+                                           "El Porto, que es líder, ganó 1-2."),
+                         "Gana corto. El Porto, que es líder, ganó 1-2.")
+
     def test_extract_plan_variants(self):
         md1 = "## 8. Doble conclusión\n\n- **(a) Lectura futbolística.** Partido abierto con goles.\n- **(b) Veredicto.** NO BET\n"
         md2 = "## 8. Doble conclusión\n\n**(a) Lectura futbolística.**\n\nEl Ahli es favorito y marca en casa.\n\n**(b)** x\n"
@@ -183,7 +193,35 @@ class TextTest(TestCase):
         self.assertEqual(phe.extract_plan(md1), "Partido abierto con goles.")
         self.assertEqual(phe.extract_plan(md2), "El Ahli es favorito y marca en casa.")
         self.assertEqual(phe.extract_plan(md3), "Duelo asimétrico en Múnich.")
+        md4 = "## 8. Conclusión\n\n- **Futbolística:** Al Ahly superior ante un bloque ordenado.\n- **Financiera:** sin apuesta.\n"
+        self.assertEqual(phe.extract_plan(md4), "Al Ahly superior ante un bloque ordenado.")
         self.assertIsNone(phe.extract_plan("## 2. Ficha\nnada"))
+
+
+class HandicapSignTest(TestCase):
+    def test_sign_comes_from_the_selection_not_the_header(self):
+        for header, literal, expected in (
+                ("Hándicap 1X2 (2) - Tiempo reglamentario", "CS Marítimo Funchal 2", "CS Marítimo Funchal +2"),
+                ("Hándicap 1X2 (-3) - Tiempo reglamentario", "Torino 3", "Torino +3"),
+                ("Hándicap 1X2 (1) - Tiempo reglamentario", "Al Hilal Saudi FC -1", "Al Hilal Saudi FC -1"),
+                ("Hándicap 1-2 (-1,5)", "AFC Bournemouth (1,5)", "AFC Bournemouth (+1,5)"),
+                ("Hándicap 1-2 (-1,5)", "Arsenal (-1,5)", "Arsenal (-1,5)"),
+                ("Hándicap 1X2 (1) - 1ª parte", "Schalke 04", "Schalke 04"),
+                ("Total de goles | Tiempo reglamentario", "Menos de 2,5", "Menos de 2,5"),
+                ("Multigol", "2-5", "2-5")):
+            self.assertEqual(phe.selection_text(header, literal), expected)
+
+    def test_missing_registration_time_is_null(self):
+        m = _match([_pick(liquidacion=None, registrado_utc=None)])
+        self.assertIsNone(phe.build([], open_=[m])["abiertos"][0]["pick"]["registrado_utc"])
+
+
+class CountryTest(TestCase):
+    def test_spanish_null_and_untranslated(self):
+        for raw, want in (("Egypt", "Egipto"), ("Saudi-Arabia", "Arabia Saudí"), ("Saudi Arabia", "Arabia Saudí"),
+                          ("England", "Inglaterra"), ("World", None), ("Europe", None), ("Unknown", None), ("", None), (None, None),
+                          ("Bhutan", "Bhutan")):
+            self.assertEqual(phe.country_text(raw), want, raw)
 
 
 class ReadOnlyTest(TestCase):
@@ -197,3 +235,106 @@ class ReadOnlyTest(TestCase):
                 with self.assertRaises(sqlite3.OperationalError):
                     conn.execute("INSERT INTO t VALUES (1)")
                 conn.close()
+
+
+class OpenPicksTest(LedgerCase):
+    """`abiertos` (2026-12-28) contra un ledger temporal real: qué entra, qué no y el paso al historial."""
+    KICK = "2026-12-20T20:00:00+00:00"
+    BEFORE, AFTER = "2026-12-20T18:00:00+00:00", "2026-12-21T09:00:00+00:00"
+
+    def doc(self, now=BEFORE, notes=None, lane=None):
+        view = phe.load_view(self.db, Path(self.tmp.name))
+        if lane:
+            view["respaldo"]["carril"]["state"] = lane
+        return phe.build(phe.collect(self.db, Path(self.tmp.name), view),
+                         open_=phe.collect_open(self.db, view, now_utc=now), notes=notes)
+
+    def sql(self, statement, *params):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute(statement, params)
+
+    def add(self, fid=1, **kw):
+        self.fixture(fid, self.KICK)
+        self.record(fid, **kw)
+
+    def test_empty_list_without_open_picks(self):
+        self.assertEqual(self.doc()["abiertos"], [])
+
+    def test_shape_and_move_to_history_when_settled(self):
+        self.add()
+        doc = self.doc()
+        self.assertEqual((len(doc["abiertos"]), doc["partidos"], doc["resumen_principal"]["liquidados"]), (1, [], 0))
+        item = doc["abiertos"][0]
+        self.assertEqual(set(item), {"clave", "fecha", "inicio_utc", "liga", "pais", "local", "visitante", "lectura_partido",
+                                     "pick"})
+        self.assertEqual(set(item["pick"]), {"clave", "mercado", "seleccion", "cuota", "registrado_utc", "por_que"})
+        self.assertEqual(item["pick"]["registrado_utc"], "2026-12-20T15:00:00Z")
+        self.assertEqual((item["fecha"], item["inicio_utc"], item["pick"]["cuota"]),
+                         ("2026-12-20", "2026-12-20T20:00:00Z", 1.5))
+        self.assertEqual(phe.privacy_problems(doc), [])
+        self.assertEqual(len(self.doc(now=self.AFTER)["abiertos"]), 1)  # empezado y sin liquidar: sigue
+        self.settle(1, True)
+        doc = self.doc(now=self.AFTER)
+        self.assertEqual((doc["abiertos"], len(doc["partidos"])), ([], 1))
+        self.assertEqual(doc["partidos"][0]["picks"][0]["registrado_utc"], "2026-12-20T15:00:00Z")
+        self.assertEqual(doc["partidos"][0]["picks"][0]["clave"], item["pick"]["clave"])  # misma clave al pasar
+
+    def test_country_in_open_and_history(self):
+        self.add(1)
+        self.add(2)
+        self.sql("UPDATE fixtures SET country='Egypt' WHERE fixture_id=1")
+        self.assertEqual({m["pais"] for m in self.doc()["abiertos"]}, {"Egipto", None})  # el 2 no lo tiene en el ledger
+        self.settle(1, True)
+        self.assertEqual([m["pais"] for m in self.doc(now=self.AFTER)["partidos"]], ["Egipto"])
+
+    def test_void_leaves_and_manual_settlement_stays(self):
+        self.add()
+        self.sql("UPDATE llm_pivots SET settlement_status='NOT_SUPPORTED'")
+        self.assertEqual(len(self.doc()["abiertos"]), 1)
+        self.sql("UPDATE llm_pivots SET settlement_status='VOID', profit_units=0")
+        doc = self.doc()
+        self.assertEqual((doc["abiertos"], len(doc["partidos"])), ([], 1))
+
+    def test_not_playable_picks_stay_out(self):
+        self.add(1, odd=1.25)                                  # bajo la cuota mínima
+        self.add(2)                                            # retirado por la casa
+        self.sql("UPDATE llm_pivots SET settlement_status='WITHDRAWN' WHERE fixture_id=2")
+        self.add(3, at=self.KICK)                              # registrado al empezar
+        self.add(4)                                            # descartado por un cierre posterior
+        self.sql("INSERT INTO backup_discards (fixture_id, refresh_id, reason, registered_at_utc) "
+                 "VALUES (4, 'R2', 'x', ?)", self.BEFORE)
+        self.add(5)                                            # en papel: espera el once
+        self.sql("UPDATE llm_pivots SET lineup_wait='{}' WHERE fixture_id=5")
+        self.fixture(6, self.KICK)                             # otra idea en papel, no el principal
+        self.record(6)
+        self.sql("UPDATE llm_pivots SET kind='PIVOT' WHERE fixture_id=6")
+        self.assertEqual(self.doc()["abiertos"], [])
+
+    def test_only_the_replacement_is_open(self):
+        self.add(sel="A")
+        self.record(1, sel="B", refresh="R2", at="2026-12-20T16:00:00+00:00")
+        self.assertEqual([m["pick"]["seleccion"] for m in self.doc()["abiertos"]], ["B"])
+
+    def test_lane_paused_hides_all_and_held_keeps_the_started(self):
+        self.add()
+        self.assertEqual(self.doc(self.AFTER, lane=llm_pivots.LANE_PAUSED)["abiertos"], [])
+        self.assertEqual(self.doc(self.BEFORE, lane=llm_pivots.LANE_HELD)["abiertos"], [])
+        self.assertEqual(len(self.doc(self.AFTER, lane=llm_pivots.LANE_HELD)["abiertos"]), 1)
+
+    def test_texts_have_no_bookmaker_or_analyst(self):
+        self.add()
+        self.sql("UPDATE llm_pivots SET market_header_literal='Total de goles', selection_literal='Menos de 2,5', reason=?",
+                 "Total de goles Menos de 2,5 @ 1.50. El local marca poco. Yo Sports paga bien esta línea. "
+                 "Según Gemini habrá lluvia.")
+        self.assertEqual(self.doc()["abiertos"][0]["pick"]["por_que"], "El local marca poco.")
+
+    def test_open_picks_do_not_change_the_history(self):
+        self.add(1)
+        self.settle(1, True)
+        before = self.doc()
+        self.add(2)
+        after = self.doc()
+        self.assertEqual((len(before.pop("abiertos")), len(after.pop("abiertos"))), (0, 1))
+        for d in (before, after):
+            d.pop("generado_utc")
+        self.assertEqual(before, after)

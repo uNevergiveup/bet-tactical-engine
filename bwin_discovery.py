@@ -722,6 +722,8 @@ def displayed_header_kickoff(evidence: dict) -> datetime | None:
     """Resolve only an event-scoped PREMATCH clock with an observed date anchor."""
     if evidence.get('browser_timezone') != 'Europe/Madrid' or evidence.get('prematch_header') is not True:
         return None
+    if evidence.get('server_rendered'):  # hora de la página del servidor: va en UTC
+        return None
     try:
         start = datetime.fromisoformat(evidence['capture_started_at_utc'].replace('Z','+00:00'))
         end = datetime.fromisoformat(evidence['captured_at_utc'].replace('Z','+00:00'))
@@ -754,68 +756,81 @@ def displayed_header_kickoff(evidence: dict) -> datetime | None:
         return None
 
 
-def is_utc_render_of(shown: datetime | None, later: datetime | None) -> bool:
-    """¿`shown` es la hora de `later` pintada en UTC y leída como si fuera de Madrid?
+# Bwin envía la página ya pintada por su servidor con la hora en UTC y, segundos después, su JavaScript
+# la sustituye por la de Madrid (medido el 2026-12-25, Barry Town: «12:00» al abrir y «13:00» entre 0,8 y
+# 6 s después; las recargas repiten lo mismo). Al terminar de leer el HTML del servidor, antes de que
+# corra ese JavaScript, se anota en la cabecera lo que decía: así se sabe si lo que se lee sigue siendo suyo.
+SERVER_CLOCK_ATTR = "data-server-clock"
+MARK_SERVER_CLOCK_JS = """document.addEventListener('readystatechange', () => {
+  if (document.readyState !== 'interactive') return;
+  for (const e of document.querySelectorAll('ms-event-details-main ms-prematch-scoreboard .event-time'))
+    e.setAttribute('%s', e.textContent.replace(/\\s+/g, ''));
+  for (const a of document.querySelectorAll('a[href]')) a.setAttribute('data-server-link', '');
+});""" % SERVER_CLOCK_ATTR
+HEADER_WAIT_POLLS = 50  # x 400 ms = 20 s
 
-    Bwin a veces pinta la cabecera con la hora UTC (2026-12-24, Ramat HaSharon: «14:00» en una carga y
-    «15:00», la correcta, en las demás). Solo vale en ese sentido: la buena es la posterior, justo el
-    desfase de Madrid. No mira la hora del partido buscado, así que no puede forzar una coincidencia.
-    """
-    if shown is None or later is None:
-        return False
-    later = later.astimezone(TZ)
-    return later.replace(tzinfo=None) - shown.astimezone(TZ).replace(tzinfo=None) == later.utcoffset()
+
+MIN_MENU_LINKS = 30  # el menú completo trae más de 100 enlaces; los atajos de arriba son 4
+
+
+def wait_for_browser_links(page, href_part: str, polls: int = 38, enough: int = 1) -> bool:
+    """Espera (hasta 15 s) a que los enlaces sean los que pinta el navegador, no los del servidor.
+
+    Entre una versión y otra la página se queda vacía varios segundos (2026-12-26, medido en «hoy»: 50
+    enlaces al abrir, 0 entre 0,8 y 4,4 s, 50 después). Leer en ese hueco dejaba el calendario de hoy y el
+    menú de países a cero, y los partidos salían como «no aparece en Bwin». `enough`: el menú pinta primero
+    unos pocos atajos y luego los países; con menos enlaces de esos no está completo."""
+    js = f"""() => document.querySelectorAll('a[href*="{href_part}"]:not([data-server-link])').length"""
+    for _ in range(polls):
+        try:
+            if page.evaluate(js) >= enough:
+                return True
+        except Exception:  # la página se está recargando
+            pass
+        page.wait_for_timeout(400)
+    return False
 
 
 def read_prematch_header(page) -> dict | None:
-    """Lee el reloj de la cabecera del propio evento, esperando a que cargue.
+    """Lee el reloj de la cabecera del propio evento, esperando a que lo pinte el navegador.
 
-    La espera es larga (hasta 12 s) porque con una conexión lenta la cabecera tarda en rellenarse
-    (2026-12-24, red abierta); con una rápida sale en cuanto hay hora.
+    La espera es larga (hasta 20 s) porque con una conexión lenta tarda; en cuanto sale la hora de Madrid,
+    sigue. Si solo llegó a verse la del servidor, se devuelve con `server_rendered`: no acredita la hora.
     """
     header = page.locator('ms-event-details-main ms-prematch-scoreboard .event-time')
     started = datetime.now(timezone.utc).isoformat()
 
-    def ready() -> bool:
-        return (header.count() == 1 and header.locator('.date').count() == 1 and header.locator('.time').count() == 1
-                and bool(header.locator('.time').inner_text().strip()))
+    def read() -> tuple[str, str, bool] | None:
+        if not (header.count() == 1 and header.locator('.date').count() == 1 and header.locator('.time').count() == 1):
+            return None
+        try:  # el cambio de la página del servidor a la del navegador puede caer justo entre dos lecturas
+            before = header.get_attribute(SERVER_CLOCK_ATTR, timeout=1000)
+            date, clock = (header.locator(c).inner_text(timeout=1000) for c in ('.date', '.time'))
+            if header.get_attribute(SERVER_CLOCK_ATTR, timeout=1000) != before:
+                return None
+        except Exception:
+            return None
+        if not clock.strip():
+            return None
+        return date, clock, isinstance(before, str) and clock.strip() in before
 
-    for _ in range(30):
+    seen = None
+    for _ in range(HEADER_WAIT_POLLS):
+        seen = read() or seen
         # con JSON-LD la hora ya está en la página: no hace falta esperar a la cabecera
-        if ready() or event_absolute_kickoff(page.content()) is not None:
+        if (seen and not seen[2]) or event_absolute_kickoff(page.content()) is not None:
             break
         page.wait_for_timeout(400)
-    if not ready():
+    if not seen:
         return None
     return {'prematch_header': True,
             'browser_timezone': page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone'),
-            'date_label': header.locator('.date').inner_text(),
-            'time_label': header.locator('.time').inner_text(),
+            'date_label': seen[0],
+            'time_label': seen[1],
+            'server_rendered': seen[2],
             'capture_started_at_utc': started,
             'captured_at_utc': datetime.now(timezone.utc).isoformat(),
             'selector': 'ms-event-details-main ms-prematch-scoreboard .event-time'}
-
-
-def recheck_utc_render(page, evidence: dict | None, expected: datetime | None,
-                       timeout: int, reloads: int = 2) -> tuple[dict | None, dict | None]:
-    """Si la cabecera no cuadra, recarga por si Bwin la pintó en UTC.
-
-    Devuelve (evidencia a usar, lectura descartada). La lectura nueva solo sustituye a la primera si
-    esta era exactamente su versión en UTC; en cualquier otro caso se conserva la primera y el
-    desajuste se sigue tratando como conflicto.
-    """
-    shown = displayed_header_kickoff(evidence or {})
-    if shown is None or expected is None or abs((expected - shown).total_seconds()) <= 15 * 60:
-        return evidence, None
-    for _ in range(reloads):
-        try:
-            page.reload(wait_until="domcontentloaded", timeout=timeout)
-            fresh = read_prematch_header(page)
-        except Exception:
-            continue
-        if is_utc_render_of(shown, displayed_header_kickoff(fresh or {})):
-            return fresh, evidence
-    return evidence, None
 
 
 def catalog_relative_kickoff(event: dict) -> datetime | None:
@@ -1051,6 +1066,8 @@ def fetch_catalog(browser, base_url: str, page_paths: list[str], max_scrolls: in
                   navigation_timeout: int) -> tuple[list[dict], list[dict]]:
     catalog, diagnostics = {}, []
     page = browser.new_page(locale="es-ES", timezone_id="Europe/Madrid", viewport={"width": 1440, "height": 900})
+    if hasattr(page, 'add_init_script'):
+        page.add_init_script(MARK_SERVER_CLOCK_JS)
     request_count=0;failed_requests=[]
     if hasattr(page,'on'):
         def requested(_request):
@@ -1069,6 +1086,7 @@ def fetch_catalog(browser, base_url: str, page_paths: list[str], max_scrolls: in
             page.wait_for_timeout(1300)
             if response and response.status >= 400:
                 raise RuntimeError(f"HTTP {response.status}")
+            d['browser_rendered'] = wait_for_browser_links(page, '/eventos/')
             # Do not click sportsbook controls: this stage is read-only.
             trace={};found = browser_collect_anchors(page, max_scrolls=max_scrolls,trace=trace)
             d["events_found"] = len(found)
@@ -1116,6 +1134,17 @@ COUNTRY_ES = {
     "bolivia": "bolivia", "peru": "peru", "mexico": "mexico",
     "japan": "japon", "south korea": "corea", "saudi arabia": "arabia saudi",
     "morocco": "marruecos", "egypt": "egipto", "south africa": "sudafrica",
+    # Sin su nombre en español no se abría la página del país (2026-12-26: Túnez y Jordania).
+    "wales": "gales", "northern ireland": "irlanda del norte", "ireland": "irlanda", "tunisia": "tunez",
+    "algeria": "argelia", "jordan": "jordania", "syria": "siria", "rwanda": "ruanda", "cyprus": "chipre",
+    "ivory coast": "costa de marfil", "cameroon": "camerun", "botswana": "botsuana", "bahrain": "bahrein",
+    "iraq": "iraq", "ethiopia": "etiopia", "united arab emirates": "emiratos arabes unidos", "russia": "rusia",
+    "hungary": "hungria", "slovakia": "eslovaquia", "slovenia": "eslovenia", "ukraine": "ucrania",
+    "belarus": "bielorrusia", "iceland": "islandia", "luxembourg": "luxemburgo", "lithuania": "lituania",
+    "latvia": "letonia", "bosnia": "bosnia herzegovina", "macedonia": "macedonia del norte", "moldova": "moldavia",
+    "azerbaijan": "azerbaiyan", "uzbekistan": "uzbekistan", "lebanon": "libano", "thailand": "tailandia",
+    "malaysia": "malasia", "singapore": "singapur", "cambodia": "camboya", "philippines": "filipinas",
+    "new zealand": "nueva zelanda", "kenya": "kenia", "dominican republic": "republica dominicana",
 }
 
 
@@ -1191,7 +1220,13 @@ def competition_navigation_url(fixture: dict, navigation: dict[str,str], base_ur
     if fixture.get('league_id') != 5 and lookup(fixture) is None:
         return None,'NO_CURATED_COMPETITION_ROUTE'
     scored=[]
+    home_country=country_label(fixture.get('country',''))
     for label,url in navigation.items():
+        # «Premier League» de Gales o Siria no es la inglesa: el país va en la propia URL.
+        path=unquote(urlparse(url).path).split('/apuestas/',1)[-1].split('/')
+        page_country=norm(re.sub(r'-\d+$','',path[0]).replace('-',' '))
+        if len(path)>1 and home_country not in {'','world','mundo','international'} and page_country!=home_country:
+            continue
         score=competition_similarity(fixture.get('league',''),label,league_id=fixture.get('league_id'),
             country=fixture.get('country'),season=fixture.get('season'))
         if score>=.95:scored.append((score,url,label))
@@ -1210,10 +1245,13 @@ def read_country_navigation(browser, base_url: str, nav_page_url: str, timeout: 
     diag = {"catalog_page": nav_page_url, "kind": "COUNTRY_NAV_DISCOVERY",
             "status": "NOT_ATTEMPTED", "countries_found": 0, "events_found": 0, "error": None}
     try:
+        if hasattr(page, 'add_init_script'):
+            page.add_init_script(MARK_SERVER_CLOCK_JS)
         response = page.goto(nav_page_url, wait_until="domcontentloaded", timeout=timeout)
         page.wait_for_timeout(900)
         if response and response.status >= 400:
             raise RuntimeError(f"HTTP {response.status}")
+        diag['browser_rendered'] = wait_for_browser_links(page, '/apuestas/', enough=MIN_MENU_LINKS)
         js = r"""() => Array.from(document.querySelectorAll('a[href*="/apuestas/"]')).map(a=>({
             url:a.href, text:(a.innerText || a.textContent || a.getAttribute('aria-label') || '')
             .trim().replace(/\s+/g,' ').slice(0,150)
@@ -1350,6 +1388,8 @@ def extend_catalog_for_missing(browser, base_url: str, catalog: list[dict],
         "country_pages": resolved, "country_url_sources": sources,
         "competition_pages":competition_pages,"competition_url_sources":competition_sources,
         "navigation_urls_deduplicated":len(competition_pages)+sum(bool(u) for u in resolved.values())-len(set(competition_pages.values())|set(u for u in resolved.values() if u)),
+        "countries_in_menu":len(nav),"menu_labels":sorted(nav),
+        "opened_urls":[d.get("catalog_page") for d in diagnostics if d.get("status")=="OK"],
         "unresolved_contexts":[k for k,v in resolved.items() if not v],
         "deferred_navigation_urls":[u for u in dict.fromkeys(resolved.values()) if u and u not in urls and u not in competition_urls],
         "duration_seconds":round(time.perf_counter()-started,6),
@@ -1403,6 +1443,58 @@ def match_catalog(fixture: dict, catalog: list[dict]) -> list[dict]:
                            "category_compatibility": category_status,
                            "competition_similarity": competition_score})
     return sorted(candidates, key=lambda i: i["name_score"], reverse=True)
+
+
+def explain_not_linked(row: dict, catalog: list[dict], extension: dict) -> dict:
+    """Por qué un partido buscado sigue sin enlace, en datos que la consola puede enseñar.
+
+    `parecidos` son eventos vistos a la misma hora (±15 min) con un equipo reconocido, o con los dos a medias:
+    una pista para comprobar a mano, nunca un enlace."""
+    kickoff = local_kickoff(row.get("kickoff_madrid"))
+    national = is_national_team_context(row)
+    near = []
+    for event in catalog:
+        start = catalog_relative_kickoff(event)
+        if kickoff is None or start is None or abs((start - kickoff).total_seconds()) > 15 * 60:
+            continue
+        slug = unquote(urlparse(event["bwin_url"]).path).split("/eventos/")[-1].rsplit(":", 1)[0]
+        evidence = identity_name_evidence(event.get("text", ""), re.sub(r"-2$", "", slug))
+        home, away = (team_similarity(row[k], evidence, national_context=national) for k in ("home", "away"))
+        if max(home, away) < .82 and (min(home, away) < .4 or home + away < .9):
+            continue
+        if category_compatibility(row, f"{event.get('text', '')} {slug}") in {"GENDER_CONFLICT", "NON_ADULT_CONFLICT"}:
+            continue
+        label = re.split(r"\s+(?:Hoy|Mañana)\s*/", event.get("text") or "", maxsplit=1)[0].strip()
+        near.append((home + away, {"bwin_nombre": label or slug, "bwin_url": event["bwin_url"],
+                                   "bwin_hora_madrid": start.isoformat(), "local_reconocido": home >= .82,
+                                   "visitante_reconocido": away >= .82}))
+    near = [item for _, item in sorted(near, key=lambda x: x[0], reverse=True)[:3]]
+    out = {"motivo": None, "parecidos": near, "bwin_url": row.get("bwin_url"), "bwin_nombre": None,
+           "bwin_hora_madrid": None}
+    seen = row.get("inspection") or {}
+    if seen:
+        out.update(bwin_nombre=seen.get("page_title"), bwin_hora_madrid=seen.get("event_start_machine_readable"))
+        identity = str(row.get("identity_status") or "")
+        out["motivo"] = ("ERROR_AL_ABRIR" if seen.get("status") == "ERROR" else
+                         "CATEGORIA_DISTINTA" if identity == "CATEGORY_CONFLICT" else
+                         "HORA_DISTINTA" if "KICKOFF" in identity or "TIME_SOURCES" in identity else
+                         "NOMBRE_NO_COINCIDE" if identity == "TITLE_MISMATCH_REVIEW" else "HORA_SIN_CONFIRMAR")
+    elif row.get("status") == "AMBIGUOUS_MULTIPLE_EVENTS":
+        out["motivo"] = "VARIOS_POSIBLES"
+    elif near or row.get("status") == "LOW_CONFIDENCE_REVIEW":
+        out["motivo"] = "NOMBRE_NO_COINCIDE"
+    else:
+        label = country_label(row.get("country", ""))
+        opened = set(extension.get("opened_urls") or [])
+        own_pages = {(extension.get("country_pages") or {}).get(label),
+                     (extension.get("competition_pages") or {}).get(str(row.get("league_id")))} - {None}
+        if label in {"world", "mundo", "international"} or own_pages & opened:
+            out["motivo"] = "NO_APARECE"
+        elif (extension.get("countries_in_menu") or 0) >= MIN_MENU_LINKS and label not in extension["menu_labels"]:
+            out["motivo"] = "PAIS_NO_ESTA_EN_BWIN"
+        else:
+            out["motivo"] = "BUSQUEDA_INCOMPLETA"
+    return out
 
 
 def candidate_possibilities(fixture: dict, catalog: list[dict], direct_bindings: dict[int, dict]) -> list[dict]:
@@ -1554,6 +1646,8 @@ def inspect_event(browser, result: dict, fixture: dict, navigation_timeout: int,
                    "is_live": None, "identity_status": "NOT_VERIFIED", "time_evidence_type": "NONE",
                    "competition_match_score": None,'load_method':load_method}
     try:
+        if hasattr(page, 'add_init_script'):
+            page.add_init_script(MARK_SERVER_CLOCK_JS)
         wait_until='commit' if load_method=='COMMIT_THEN_VALIDATE' else 'domcontentloaded'
         method_timeout=min(navigation_timeout,6000) if load_method=='COMMIT_THEN_VALIDATE' else navigation_timeout
         navigation_error=None
@@ -1595,11 +1689,13 @@ def inspect_event(browser, result: dict, fixture: dict, navigation_timeout: int,
                 except Exception:
                     break
         header_evidence = read_prematch_header(page)
-        if event_absolute_kickoff(page.content()) is None:
-            header_evidence, discarded = recheck_utc_render(
-                page, header_evidence, local_kickoff(fixture["kickoff_madrid"]), navigation_timeout)
-            if discarded:
-                observation['discarded_utc_header_evidence'] = discarded
+        if (header_evidence or {}).get('server_rendered') and event_absolute_kickoff(page.content()) is None:
+            # El JavaScript de Bwin no llegó a pintar la página: una recarga (con caché tarda < 1 s).
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=navigation_timeout)
+                header_evidence = read_prematch_header(page) or header_evidence
+            except Exception:
+                pass
         observation["observed_at_utc"] = datetime.now(timezone.utc).isoformat()
         observation["page_title"] = page.title()
         observation["event_id_from_url"] = extract_event_id(page.url)

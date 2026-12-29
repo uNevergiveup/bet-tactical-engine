@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from bet_engine.context.hour_batch_players import (  # noqa: E402
-    METRICS, OPPONENT_METRIC, opponent_factor_from_rows, stat_value,
+    METRICS, OPPONENT_METRIC, missing_blocked_shots, opponent_factor_from_rows, stat_value,
 )
 from bet_engine.markets import staking_and_policy as sp  # noqa: E402
 
@@ -44,7 +44,8 @@ CONFIG = ROOT / "config" / "player_props.json"
 THRESHOLDS = {"PLAYER_SHOTS": (1, 2, 3), "PLAYER_ON_TARGET": (1, 2), "PLAYER_FOULS_COMMITTED": (1, 2, 3),
               "PLAYER_SCORER": (1, 2), "PLAYER_CARDS": (1,), "PLAYER_ASSISTS": (1,), "PLAYER_GOAL_OR_ASSIST": (1,),
               "PLAYER_TACKLES": (1, 2, 3, 4), "PLAYER_OFFSIDES": (1, 2)}
-TEAM_STAT = {"Total Shots": "shots", "Shots on Goal": "on_target", "Fouls": "fouls", "Yellow Cards": "yellow"}
+TEAM_STAT = {"Total Shots": "shots", "Shots on Goal": "on_target", "Fouls": "fouls", "Yellow Cards": "yellow",
+             "Blocked Shots": "blocked"}
 SHRINK_GRID = (180.0, 360.0, 540.0, 900.0, 1350.0)
 OPP_GRID = ((10.0, 0.5), (10.0, 1.0), (5.0, 1.0), (20.0, 1.0))
 SCALE_GRID = (0.8, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15, 1.2)
@@ -92,7 +93,22 @@ def team_rows(fx):
     return {tid: {"own": own.get(tid, {}), "conceded": own.get(ids[1] if tid == ids[0] else ids[0], {})} for tid in ids}
 
 
-def build_events(fixtures):
+def blocked_factor(fixtures, before=None):
+    """Remates de equipo / remates que la API reparte entre jugadores, en los partidos donde faltan los
+    bloqueados (2026-12-29). Compensa la tasa del jugador en esos partidos."""
+    total = counted = 0
+    for fx in fixtures:
+        if before and datetime.fromisoformat(fx["fixture"]["date"].replace("Z", "+00:00")) >= before:
+            continue
+        for tid, row in team_rows(fx).items():
+            missing, shots = missing_blocked_shots(fx, tid), row["own"].get("shots")
+            if missing and shots and missing < shots:
+                total += shots
+                counted += shots - missing
+    return round(total / counted, 4) if counted else 1.0
+
+
+def build_events(fixtures, shots_factor=1.0):
     """Apariciones por (liga, temporada, equipo) con valores nuevos (nulo = 0) y antiguos (nulo = sin dato)."""
     apps = defaultdict(list)       # (lg, season, team) -> [(kickoff, fid, pid, row)]
     team_hist = defaultdict(list)  # (lg, season, team) -> [(kickoff, rows)]
@@ -107,6 +123,7 @@ def build_events(fixtures):
         for block in fx["players"]:
             tid = (block.get("team") or {}).get("id")
             opp = ids[1] if tid == ids[0] else ids[0]
+            missing = missing_blocked_shots(fx, tid)
             for p in block.get("players") or []:
                 stats = (p.get("statistics") or [{}])[0]
                 games = stats.get("games") or {}
@@ -120,10 +137,14 @@ def build_events(fixtures):
                     new[fam] = sum(vals) if all(v is not None for v in vals) else None
                     raw = [stats.get(b) if k is None else (stats.get(b) or {}).get(k) for b, k in fields]
                     old[fam] = sum(raw) if all(isinstance(v, (int, float)) for v in raw) else None
+                if missing != 0 and new["PLAYER_SHOTS"] is not None:
+                    new["PLAYER_SHOTS"] *= shots_factor
                 apps[(league["id"], league["season"], tid)].append((kickoff, fx["fixture"]["id"], pid, {
                     "fid": fx["fixture"]["id"], "pid": pid, "tid": tid, "stats": stats,
                     "minutes": minutes, "role": "SUBSTITUTE" if games.get("substitute") else "STARTER",
                     "position": games.get("position"), "kickoff_utc": kickoff.isoformat(), "new": new, "old": old,
+                    # Solo se puede puntuar un prop de remates si la API contó también los bloqueados.
+                    "shots_complete": missing == 0 and bool((rows.get(tid) or {}).get("own", {}).get("blocked")),
                     "opp": opp}))
     return apps, team_hist
 
@@ -359,7 +380,9 @@ def main() -> int:
     if args.config:
         CONFIG = args.config
     fixtures = load_fixtures()
-    apps, team_hist = build_events(fixtures)
+    dates = sorted(fx["fixture"]["date"] for fx in fixtures)
+    factor = blocked_factor(fixtures, datetime.fromisoformat(dates[len(dates) // 2].replace("Z", "+00:00")))
+    apps, team_hist = build_events(fixtures, factor)
     allc = cases(apps, team_hist)
     cut = allc[len(allc) // 2][0]
     train = [c for c in allc if c[0] < cut]
@@ -374,6 +397,8 @@ def main() -> int:
     for fam in (args.families or THRESHOLDS):
         tr = [c for c in train if c[1] == fam]
         te = [c for c in test if c[1] == fam]
+        if fam == "PLAYER_SHOTS":
+            tr, te = ([c for c in part if c[7]["shots_complete"]] for part in (tr, te))
         base_params = {}
         p_old = [predict(c, "old", base_params) for c in te]
         p_null0 = [predict(c, "new", base_params) for c in te]
@@ -416,6 +441,8 @@ def main() -> int:
             use_opp = best_opp and fitted["logloss"] < no_opp["logloss"]
             if not use_opp:
                 fam_doc["ajustado"] = no_opp
+            if fam == "PLAYER_SHOTS":
+                entry["blocked_factor"] = factor
             entry["test_logloss"] = fam_doc["ajustado"]["logloss"]
             entry["test_logloss_anterior"] = old["logloss"]
             config["families"][fam] = entry

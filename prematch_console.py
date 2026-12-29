@@ -576,6 +576,7 @@ def _batch_state(folder: Path) -> dict[str, Any]:
     packet, lote = _latest_packet(folder)
     info: dict[str, Any] = {"state": "SIN_PREPARAR", "packet_dir": None, "prefinalistas": False,
                             "research_requests": 0, "research_responses": 0, "research_pending": 0, "research_sources": {},
+                            "research_reviews": {},
                             "refresh_dir": None,
                             "cierres_llm": 0, "cierres_total": 0}
     if packet is None:
@@ -597,12 +598,16 @@ def _batch_state(folder: Path) -> dict[str, Any]:
     # Fuente real de cada informe ya pegado (fixture_id -> gemini/perplexity/deepseek/no_declarada).
     from bet_engine.analytics.research_text import SOURCE_UNDECLARED, declared_source
     sources: dict[str, str] = {}
+    reviews: dict[str, Any] = {}
     for f in responses:
         if f in pending:
             continue
         head = f.read_text(encoding="utf-8", errors="replace")[:4000]
         sources[f.parent.parent.parent.name] = declared_source(head) or SOURCE_UNDECLARED
+        reviews[f.parent.parent.parent.name] = _saved_contrast(f)
     info["research_sources"] = sources
+    # Contraste informe–ficha por fixture_id, mismo formato que `data.revision` de llm-import (2026-12-29).
+    info["research_reviews"] = reviews
     if info["research_requests"]:
         info["state"] = "RESEARCH"
     refresh = _latest_refresh(packet)
@@ -1009,6 +1014,30 @@ def _research_other_match(body: str, target: dict[str, Any]) -> dict[str, Any] |
     return research_match_check.check_match(body, row, research_match_check.run_fixtures(Path(target["eval_dir"])))
 
 
+def _saved_contrast(report: Path) -> dict[str, Any] | None:
+    """Contraste de un informe ya guardado, sin red ni escritura; None si no se pudo hacer."""
+    from bet_engine.context import research_check
+
+    try:
+        return research_check.review(report)
+    except Exception:  # noqa: BLE001 - es un aviso: nunca rompe batch-list
+        return None
+
+
+def _research_contrast(dest: Path) -> dict[str, Any] | None:
+    """Contrasta el informe guardado con la ficha y abre sus enlaces; deja el resultado junto al informe.
+    Es un aviso: si falla, el informe queda guardado igual."""
+    from bet_engine.context import research_check
+
+    try:
+        result = research_check.review(dest, with_links=True)
+        research_check.sidecar(dest).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        return result
+    except Exception as exc:  # noqa: BLE001
+        print(f"[llm-import] AVISO: no se pudo contrastar el informe con la ficha ({type(exc).__name__}: {exc})")
+        return None
+
+
 def _install_file(source: Path, dest: Path) -> None:
     """Copia `source` a `dest` sobrescribiendo la respuesta anterior, sin dejar copias `.bak` (decisión del usuario, 2026-12-09)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1074,6 +1103,8 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
             body = header + "\n\n" + body.lstrip("\n")
         # Solo texto: fuera las imágenes (Gemini las incrusta en base64 y pueden ser el 90 % del archivo).
         body, removed = research_text.strip_images(body)
+        # Enlaces que el copiado del chat estropea (negritas dentro de la dirección, dirección duplicada).
+        body, links_fixed = research_text.clean_links(body)
         # Fuente real: la que indique el usuario/la consola; si no, la que declare el propio informe.
         declared = research_text.declared_source(body)
         chosen = getattr(args, "source", None)
@@ -1100,10 +1131,17 @@ def cmd_llm_import(args: argparse.Namespace, steps) -> int:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(body, encoding="utf-8")
         print(f"[llm-import] informe de research guardado en {dest} · fuente: {real_source}"
-              + (f" · {removed['imagenes']} imágenes quitadas ({removed['caracteres']} caracteres)" if removed["imagenes"] else ""))
+              + (f" · {removed['imagenes']} imágenes quitadas ({removed['caracteres']} caracteres)" if removed["imagenes"] else "")
+              + (f" · {links_fixed} enlaces reparados" if links_fixed else ""))
+        checked = _research_contrast(dest)
+        if checked:
+            print(f"[llm-import] contraste con la ficha: {checked['semaforo']}")
+            for notice in checked["avisos"]:
+                print(f"  - [{notice['nivel']}] {notice['detalle']}")
         record("llm-import", "COMPLETED", "RESEARCH_IMPORTED", {"fuente_real": real_source, **removed}, paths,
                data={"stage": stage, "fuente_real": real_source, "imagenes_quitadas": removed["imagenes"],
-                     "aviso_partido": other})
+                     "enlaces_reparados": links_fixed,
+                     "aviso_partido": other, "revision": checked})
         return 0
 
     # cierre: copiar y validar con la comprobación existente (check-cierre-decision).
