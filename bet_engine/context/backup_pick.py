@@ -59,6 +59,11 @@ BOARD_SIZE = 10
 # añade la mejor apta de cada tema que falte (en goles, córners y tarjetas, la mejor «Más» y la mejor
 # «Menos»). No quita hueco a nadie, no cambia las reglas y no obliga a elegirlas.
 TWO_SIDED_THEMES = ("GOLES", "CÓRNERS", "TARJETAS")
+# Aprobado por el usuario, 2026-12-29: los goles no llenan la tabla (227 filas de goles frente a 19 de córners en
+# los cierres desde el 21-dic) y se pide comparar siempre una opción de cuota media (las 131 tablas
+# medidas ya la traían). En 118 respaldos liquidados, <= 1,35 dio −4,1 u; 1,36–1,45, +4,9 u; 1,46–1,60, +2,3 u. Es para comparar: no obliga a elegirla ni cambia las reglas.
+MAX_GOAL_ROWS = 4
+ALL_THEMES = ("GOLES", "RESULTADO", "CÓRNERS", "TARJETAS", "REMATES", "FALTAS", "FUERAS_DE_JUEGO", "JUGADOR")
 ONE_SLOT_THEMES = ("REMATES", "FALTAS", "FUERAS_DE_JUEGO", "JUGADOR")
 
 # Más lejos que esto del mercado, la p del motor en esas familias no cuenta: hasta 5 pp empata con el
@@ -209,12 +214,65 @@ def _theme_and_side(item: dict[str, Any]) -> tuple[str | None, str | None]:
     return theme, side
 
 
+def _themes(family: Any, selection_id: Any = None) -> set[str]:
+    from bet_engine.context.paper_pick_rules import script_themes
+
+    return {t.split(":", 1)[0] for t in script_themes({"market_family": family, "selection_id": selection_id})}
+
+
+def _first_rows(ranked: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Las `limit` primeras con un máximo de `MAX_GOAL_ROWS` que dependan de los goles (combinados incluidos)."""
+    out, goals = [], 0
+    for item in ranked:
+        if len(out) >= limit:
+            break
+        if "GOLES" in _themes(item.get("familia")):
+            if goals >= MAX_GOAL_ROWS:
+                continue
+            goals += 1
+        out.append(item)
+    return out
+
+
+def theme_status(rows: Iterable[dict[str, Any]], offered_families: Iterable[Any] | None = None) -> dict[str, str]:
+    """Por tema: CON_OPCION_APTA, SIN_OPCION_APTA, SIN_NUMERO_DEL_MOTOR o NO_CAPTURADO (no está en el catálogo
+    de este cierre: la casa no lo ofrecía a esa hora o la captura no lo trajo)."""
+    offered: set[str] = set()
+    for fam in offered_families or []:
+        offered |= _themes(fam)
+    priced: set[str] = set()
+    valid: set[str] = set()
+    for row in rows or []:
+        themes = _themes(row.get("familia"))
+        priced |= themes
+        if not rejection_reasons(row):
+            valid |= themes
+    return {t: "CON_OPCION_APTA" if t in valid else "SIN_OPCION_APTA" if t in priced
+            else "SIN_NUMERO_DEL_MOTOR" if t in offered else "NO_CAPTURADO" for t in ALL_THEMES}
+
+
+def theme_status_lines(status: dict[str, str]) -> list[str]:
+    texts = (("NO_CAPTURADO", "No están en el catálogo de este cierre (la casa no los ofrecía a esa hora o no se capturaron)"),
+             ("SIN_OPCION_APTA", "Ofrecidos, pero ninguna opción cumple las reglas del respaldo"),
+             ("SIN_NUMERO_DEL_MOTOR", "Ofrecidos, pero sin número del motor"))
+    lines = []
+    for code, text in texts:
+        names = [t.lower().replace("_", " ") for t, value in status.items() if value == code]
+        if names:
+            lines.append(f"- {text}: {', '.join(names)}.")
+    return lines
+
+
 def _with_missing_themes(ranked: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
-    """Las `limit` primeras y, detrás, la mejor apta de cada tema que se haya quedado fuera."""
-    out = list(ranked[:limit])
+    """Las `limit` primeras (con tope de goles) y, detrás, la mejor apta de cada tema que se haya quedado
+    fuera."""
+    out = _first_rows(ranked, limit)
+    chosen = {id(b) for b in out}
     slots = {_theme_and_side(b) for b in out}
     present = {theme for theme, _ in slots}
-    for item in ranked[limit:]:
+    for item in ranked:
+        if id(item) in chosen:
+            continue
         theme, side = _theme_and_side(item)
         if theme in TWO_SIDED_THEMES and side is not None:
             missing = (theme, side) not in slots
@@ -233,7 +291,7 @@ def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[
     """Selecciones que cumplen las reglas, para el encargo. Orden: primero las que Pinnacle respalda
     (su justa >= ancla), luego las que el motor fiable ve por encima del ancla, y por ancla. La p del
     motor silenciada por `motor_signal` en familias de fuerza relativa ordena como neutra (0 pp). Detrás de
-    las `limit` primeras va la mejor de cada tema que falte (`_with_missing_themes`)."""
+    las `limit` primeras (máximo `MAX_GOAL_ROWS` de goles) va la mejor de cada tema que falte (`_with_missing_themes`)."""
     out = []
     for r in rows or []:
         if rejection_reasons(r):
@@ -264,9 +322,9 @@ def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[
     return _with_missing_themes(out, limit)
 
 
-def board_lines(items: list[dict[str, Any]]) -> list[str]:
-    """Tabla del encargo de cierre."""
-    lines = ["", "### Candidatos a pick de respaldo (sin stake)", "",
+def board_lines(items: list[dict[str, Any]], status: dict[str, str] | None = None) -> list[str]:
+    """Tabla del encargo de cierre; con `status` (`theme_status`) dice qué temas faltan y por qué."""
+    lines = ["", "### Candidatos a pick principal (`pick_respaldo`)", "",
              f"Selecciones liquidables (props de jugador incluidos si cumplen titular sólido, minutos y rol estable), con ancla >= {MIN_ANCHOR:.0%} y cuota >= {MIN_ODD:g} que ni "
              "Pinnacle ni el motor contradicen. Es solo un punto de partida: el respaldo puede ser cualquier "
              "selección del catálogo que cumpla las reglas.",
@@ -274,7 +332,12 @@ def board_lines(items: list[dict[str, Any]]) -> list[str]:
              "en «Más» y en «Menos»: un tema con una o dos opciones vale igual si tu guion lo sostiene. Las filas "
              "**[por tema]** son la mejor opción apta de un tema que no entraba entre las primeras: no son peores ni "
              "mejores por eso. En tarjetas cruza el árbitro, cómo llegan los dos equipos y la tensión del partido (un "
-             "derbi no implica muchas tarjetas). No fuerces ninguno: si el dato no está o el guion no lo pide, descártalo.", ""]
+             "derbi no implica muchas tarjetas). No fuerces ninguno: si el dato no está o el guion no lo pide, descártalo.",
+             f"Hay como mucho {MAX_GOAL_ROWS} filas de goles entre las primeras, para que quepan los demás temas. **Compara siempre al menos una "
+             "opción de cuota 1,36–1,60** si la tabla la tiene y di en `reason` "
+             "cuál fue y por qué gana tu elección. Una cuota de 1,30–1,35 exige acertar un 74–77 %: elígela solo si la ves "
+             "claramente más segura que esa otra.", ""]
+    lines.extend(theme_status_lines(status or {}))
     if not items:
         lines.append("- Ninguna selección de este partido cumple las reglas: el respaldo puede quedar vacío.")
         return lines
@@ -297,8 +360,8 @@ def board_lines(items: list[dict[str, Any]]) -> list[str]:
 
 
 INSTRUCTION = (
-    "**Pick de respaldo (obligatorio en cada partido, también con NO_BET; decisión del usuario, 2026-12-08).** "
-    "Además de la decisión, señala la selección **más sólida del partido** según todo lo que has leído: la "
+    "**Pick principal, clave `pick_respaldo` (obligatorio en cada partido, también con NO_BET; decisión del usuario, "
+    "2026-12-08).** Señala la selección **más sólida del partido** según todo lo que has leído: la "
     "lectura de entrenador, la ficha, el research, el motor y Pinnacle deben apuntar al mismo lado. No busca "
     "precio sino acierto: ancla del motor >= {anchor:.0%}, **cuota >= {min_odd:g}** (piso desde el 2026-12-18; sin techo), un mercado que se "
     "liquide solo (goles, resultado, doble oportunidad, córners, tarjetas, mitades y **props de jugador**) y que "

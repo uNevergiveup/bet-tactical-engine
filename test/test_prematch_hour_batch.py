@@ -421,6 +421,28 @@ class HourBatchTests(TestCase):
         self.assertIn(final_path.with_name("resultado_cierre_llm.md"), files.values())
         self.assertIn((shortlist, steps._sha256_file(shortlist)), recorded)
 
+    def test_closing_brief_with_frozen_value_lane_asks_only_for_the_main_pick(self):
+        """2026-12-29: con el carril de valor congelado, el encargo no pide ni explica picks de valor."""
+        directory, shortlist = self.initial_shortlist()
+        self.now = self.now.replace(hour=12, minute=55)
+        raw = {"response": [
+            {"team": {"id": team}, "formation": "4-3-3", "startXI": [
+                {"player": {"id": offset + i, "name": f"Jugador {offset + i}"}} for i in range(1, 12)
+            ]}
+            for team, offset in ((529, 100), (533, 200))
+        ], "_acquired_at_utc": self.now.isoformat()}
+        with patch.object(batch, "_fetch_lineups", return_value=raw), \
+                patch("bet_engine.ledger.flow_lanes.value_frozen", return_value=True), \
+                patch.object(batch, "_capture", side_effect=lambda _, root, run, target, **kw: self.local_capture(target)):
+            self.cli("hour-batch-refresh", "--shortlist", str(shortlist), "--confirm-external")
+        final = next(directory.glob(f"refresh/*/{self.fid}/revision_final_codex_argon.md")).read_text(encoding="utf-8")
+        self.assertIn("un solo pick principal", final)
+        self.assertIn('"decision": "NO_BET", "selection_id": null', final)
+        self.assertIn("pick_respaldo", final)
+        self.assertNotIn("dos carriles", final)
+        self.assertNotIn("PICK_LLM (pick propio", final)
+        self.assertEqual(final.count("PICK_LLM"), 1)  # solo la línea que dice que no se admite
+
     def test_check_cierre_decision_validates_existing_llm_response(self):
         """Hallazgo 10: comando standalone que valida resultado_cierre_llm.md contra el
         esquema de CLAUDE.md §4, en vez de dejarlo sin auditar como hoy."""

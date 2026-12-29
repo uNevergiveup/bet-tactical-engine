@@ -2521,6 +2521,7 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     """
     from bet_engine.analytics import analyst_mark
     from bet_engine.context.cierre_decision_schema import validate_cierre_llm_markdown
+    from bet_engine.ledger import flow_lanes
 
     response_path = args.response.expanduser().resolve()
     if not response_path.is_file():
@@ -2555,6 +2556,13 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
     verdict = validate_cierre_llm_markdown(
         response_path.read_text(encoding="utf-8"), offered_selection_ids=offered_ids, allocations=allocations
     )
+    chosen = (verdict.get("decision_block") or {}).get("decision")
+    if args.cierre_json and verdict["status"] == "OK" and chosen in flow_lanes.VALUE_DECISIONS \
+            and flow_lanes.value_frozen(cierre_doc.get("evaluated_at_utc")):
+        # 2026-12-29: antes de registrar nada. Los cierres preparados antes de la congelación siguen valiendo.
+        print(f"INVALIDO_FORMATO fixture={args.fixture_id} reason=CARRIL_VALOR_CONGELADO({chosen}: escribe NO_BET y "
+              f"pon tu elección en pick_respaldo, que es el pick principal) response={response_path}{analyst_note}")
+        return 1
     decision_note = _record_llm_decision(args, response_path, offered_ids, allocations) if args.cierre_json else ""
     if args.cierre_json and fallback_note:
         decision_note = fallback_note + decision_note

@@ -100,7 +100,7 @@ class BackupRulesTest(TestCase):
     def test_board_lists_only_valid_rows_with_pinnacle_first(self):
         board = backup_pick.board(NUMBERS["filas"])
         self.assertEqual([b["selection_id"] for b in board], ["U45"])
-        self.assertIn("Candidatos a pick de respaldo", "\n".join(backup_pick.board_lines(board)))
+        self.assertIn("Candidatos a pick principal", "\n".join(backup_pick.board_lines(board)))
 
     def test_schema_shape(self):
         ok = validate_cierre_llm_markdown(_md(_block({"selection_id": "U45", "reason": "partido de 2-3 goles"})),
@@ -189,17 +189,36 @@ class BoardThemesTest(TestCase):
                 self._row("C2", "CORNERS_TOTAL", "Más de 7,5", 0.64), self._row("K1", "CARDS_TOTAL", "Menos de 5,5", 0.63),
                 self._row("K2", "CARDS_TOTAL", "Menos de 6,5", 0.62), self._row("KX", "CARDS_TOTAL", "Más de 2,5", 0.40)]
         board = backup_pick.board(goals + rest)
-        self.assertEqual([b["selection_id"] for b in board[:10]], [f"G{i}" for i in range(10)])
+        # 2026-12-29: como mucho 4 de goles entre las primeras; los demás temas ocupan los huecos libres.
+        self.assertEqual([b["selection_id"] for b in board[:4]], ["G0", "G1", "G2", "G3"])
         # La mejor de cada tema y lado; KX no cumple las reglas (el motor la contradice) y no se fuerza.
-        self.assertEqual([b["selection_id"] for b in board[10:]], ["GU", "C1", "K1"])
+        self.assertEqual([b["selection_id"] for b in board[4:]], ["C1", "C2", "K1", "K2", "GU"])
         text = "\n".join(backup_pick.board_lines(board))
-        self.assertEqual(text.count("- **[por tema]** `"), 3)
+        self.assertEqual(text.count("- **[por tema]** `"), 1)
+
+    def test_combined_goal_markets_count_for_the_goal_cap(self):
+        rows = [self._row(f"G{i}", "GOALS_FT" if i % 2 else "RESULT_AND_GOALS", "Más de 1,5", 0.80 - i / 1000)
+                for i in range(8)]
+        rows += [self._row(f"R{i}", "DOUBLE_CHANCE", "1X", 0.60, anchor=0.60) for i in range(3)]
+        board = backup_pick.board(rows)
+        ids = [b["selection_id"] for b in board]
+        self.assertEqual(sum(sid.startswith("G") for sid in ids), backup_pick.MAX_GOAL_ROWS)
+        self.assertEqual([sid for sid in ids if sid.startswith("R")], ["R0", "R1", "R2"])
+
+    def test_status_says_why_a_theme_is_missing(self):
+        rows = [self._row("G", "GOALS_FT", "Más de 1,5", 0.80), self._row("K", "CARDS_TOTAL", "Más de 2,5", 0.40)]
+        status = backup_pick.theme_status(rows, ["GOALS_FT", "CARDS_TOTAL", "FOULS_COLLECTIVE"])
+        self.assertEqual((status["GOLES"], status["TARJETAS"], status["FALTAS"], status["CÓRNERS"]),
+                         ("CON_OPCION_APTA", "SIN_OPCION_APTA", "SIN_NUMERO_DEL_MOTOR", "NO_CAPTURADO"))
+        text = "\n".join(backup_pick.board_lines(backup_pick.board(rows), status))
+        self.assertIn("No están en el catálogo de este cierre", text)
+        self.assertNotIn("No están en el catálogo", "\n".join(backup_pick.board_lines([])))
 
     def test_theme_already_present_is_not_repeated(self):
         rows = [self._row("K0", "CARDS_TOTAL", "Menos de 5,5", 0.90)]
         rows += [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.80 - i / 1000) for i in range(9)]
         rows += [self._row("K1", "CARDS_TOTAL", "Menos de 6,5", 0.65)]
-        self.assertEqual(len(backup_pick.board(rows)), 10)
+        self.assertEqual([b["selection_id"] for b in backup_pick.board(rows, limit=5)], ["K0", "G0", "G1", "G2", "G3"])
 
 
 class BackupCheckCommandTest(TestCase):

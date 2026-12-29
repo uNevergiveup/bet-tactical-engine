@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from bet_engine.context.lineup_dependency import _tokens
+from bet_engine.context.match_dossier import same_coach
 
 # DUDOSO se muestra pero no cambia el semáforo: sin fecha no se sabe seguro de qué partido habla el texto.
 GRAVE, REVISAR, DUDOSO = "GRAVE", "REVISAR", "DUDOSO"
@@ -52,6 +53,28 @@ NAME = re.compile(r"[A-ZÀ-ÞĀ-Ž][\w'’\-]+(?:\s+(?:(?:de|da|do|dos|van|der|d
 BANNED = re.compile(rf"(?P<a>{NAME.pattern})\s+(?:est[aá]\s+|sigue\s+|fue\s+)?(?:sancionado|suspendido|\d+ partidos?\b(?=$|\s*(?:de |y multa)))"
                     rf"|(?:[Ss]anción|[Ss]uspensión)\s+(?:oficial\s+)?(?:de|a)\s+(?P<b>{NAME.pattern})")
 URL = re.compile(r"https?://[^\s<>\]\"]+")
+
+
+# Reparto del balón que el informe atribuye a un equipo (2026-12-29; El Geish–Ceramica: «Ceramica cede el balón» salía
+# de un solo partido, con 63, 64 y 80 % de posesión en los demás).
+CEDES = re.compile(r"\bced(?:e|er|er[aá]|iendo|e[nr]?)\s+(?:la |el )?(?:pelota|bal[oó]n|posesi[oó]n|iniciativa)|"
+                   r"\besper(?:a|ar[aá])\s+(?:atr[aá]s|para (?:correr|salir))|\bconcede posesi[oó]n", re.I)
+DOMINATES = re.compile(r"\b(?:tendr[aá]|domina(?:r[aá]|ndo)?|acapara|monopoliza)\s+(?:m[aá]s |la |el )*(?:pelota|bal[oó]n|posesi[oó]n)", re.I)
+# Conductas de un tramo o de un tipo de rival, no una descripción general.
+ONLY_SOMETIMES = re.compile(r"ante rivales|por delante|ventaja|tras (?:marcar|adelantarse)|\bsi\b|puede|no (?:cede|domina)|"
+                            r"a veces|alterna|m[aá]s posesi[oó]n que", re.I)
+HIGH, LOW, MIN_POSSESSION = 55, 45, 3
+# Qué debe hacer el analista final con cada fallo: se añade al aviso y va escrito en su encargo.
+GUIDANCE = {
+    "SANCIONADO_EN_EL_ONCE": "No lo cuentes como titular ni uses los duelos en que aparece hasta confirmarlo; di quién ocuparía su puesto.",
+    "JUGADOR_DEL_RIVAL": "Descarta los duelos y roles que el informe le da en ese equipo.",
+    "BAJA_EN_EL_ONCE": "Comprueba si llega y si la sanción vale para esta competición; mientras tanto, no apoyes nada en su presencia.",
+    "ENTRENADOR_DISTINTO": "Comprueba a qué entrenador describe el informe; si es al anterior, no uses su lectura táctica.",
+    "RESULTADO_NO_COINCIDE": "Usa el marcador de la ficha y no la racha que el informe saca del suyo, salvo que hable de otro partido.",
+    "ENLACES_QUE_NO_EXISTEN": "Los datos que solo se apoyan en esos enlaces son NO_VERIFICADO.",
+    "ESTILO_NO_COINCIDE": "No des ese guion por hecho: razona con toda la muestra quién tendrá el balón hoy, según el rival, y dilo en tu plan. "
+                          "Si aun así lo mantienes, explica por qué este partido sería distinto.",
+}
 
 
 def _plain(text: str) -> str:
@@ -156,6 +179,46 @@ def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any],
     return sum(len(n) for n in xi.values())
 
 
+def _check_style(plain: str, dossier: dict[str, Any], add: Callable) -> int:
+    """«Cede el balón» / «domina la posesión» frente a la posesión real con el entrenador actual."""
+    names = {s: {t for t in _tokens(dossier.get(s)) if len(t) >= 3 and t not in GENERIC} for s in ("home", "away")}
+    both = names["home"] & names["away"]
+    names = {s: v - both for s, v in names.items()}
+    samples = {}
+    for s in names:
+        side = dossier["sides"][s]
+        coach = (side.get("coach_regime") or {}).get("current")
+        samples[s] = [m for m in side.get("matches") or [] if m.get("possession") is not None
+                      and m.get("comp_kind") != "AMISTOSO" and coach and same_coach(m.get("coach"), coach)][:10]
+    section, seen, checked = None, set(), 0
+    for line in plain.splitlines():
+        words = _tokens(line)
+        if line.lstrip().startswith("#"):
+            here = [s for s in names if names[s] & set(words)]
+            section = here[0] if len(here) == 1 else None
+            continue
+        for sentence in re.split(r"[.;|]\s|[.;|]$", line):
+            for cedes, pattern in ((True, CEDES), (False, DOMINATES)):
+                for hit in pattern.finditer(sentence):
+                    # El sujeto es el último equipo nombrado antes del verbo; si no hay, el del apartado.
+                    before = [s for t in _tokens(sentence[:hit.start()]) for s in names if t in names[s]]
+                    team = before[-1] if before else section
+                    sample = samples.get(team) or []
+                    if ONLY_SOMETIMES.search(sentence) or re.search(r"\b(?:rival|oponente|adversario)\b[^,;]{0,25}$", sentence[:hit.start()], re.I) or len(sample) < MIN_POSSESSION:
+                        continue
+                    checked += 1
+                    against = [m for m in sample if (m["possession"] >= HIGH if cedes else m["possession"] <= LOW)]
+                    if len(against) * 3 < len(sample) * 2 or (team, cedes) in seen:
+                        continue
+                    seen.add((team, cedes))
+                    values = ", ".join(f"{m['possession']:.0f} % ante {m['opponent']}" for m in sample[:6])
+                    add(REVISAR, "ESTILO_NO_COINCIDE",
+                        f"Dice que {dossier[team]} {'cede el balón' if cedes else 'domina la posesión'} "
+                        f"(«…{' '.join(sentence[max(0, hit.start() - 70):hit.end() + 50].split())}…»). En la ficha, con el entrenador actual, tuvo "
+                        f"{f'{HIGH} % o más' if cedes else f'{LOW} % o menos'} en {len(against)} de {len(sample)} partidos con dato: {values}.")
+    return checked
+
+
 def _opponents(dossier: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     """Palabra distintiva del rival -> sus partidos en la ficha (de cualquiera de los dos equipos)."""
     today = {t for s in ("home", "away") for t in _tokens(dossier.get(s))}
@@ -226,15 +289,16 @@ def check_report(text: str, dossier: dict[str, Any] | None) -> dict[str, Any]:
     notices: list[dict[str, str]] = []
 
     def add(level: str, code: str, detail: str) -> None:
-        row = {"nivel": level, "codigo": code, "detalle": detail}
+        row = {"nivel": level, "codigo": code, "detalle": detail, "aclaracion": GUIDANCE[code]}
         if row not in notices:
             notices.append(row)
 
-    checked = {"resultados": 0, "jugadores": 0, "entrenadores": 0}
+    checked = {"resultados": 0, "jugadores": 0, "entrenadores": 0, "estilo": 0}
     if dossier and isinstance(dossier.get("sides"), dict):
         plain = _plain(text)
         checked["resultados"] = _check_scores(plain, dossier, add)
         checked["jugadores"] = _check_players(plain, probable_xi(text), dossier, add)
+        checked["estilo"] = _check_style(plain, dossier, add)
         words = set(_tokens(plain))
         for s in ("home", "away"):
             coach = (dossier["sides"][s].get("coach_regime") or {}).get("current")
@@ -328,7 +392,8 @@ def review(report: Path, *, with_links: bool = False, fetch: Callable[[str], str
     if links and links["no_existen"]:
         result["avisos"].append({"nivel": REVISAR, "codigo": "ENLACES_QUE_NO_EXISTEN",
                                  "detalle": f"{len(links['no_existen'])} de {links['total']} enlaces no existen: "
-                                            + ", ".join(links["no_existen"][:3])})
+                                            + ", ".join(links["no_existen"][:3]),
+                                 "aclaracion": GUIDANCE["ENLACES_QUE_NO_EXISTEN"]})
     return {"informe": report.name, "sha256": digest, "semaforo": level(result["avisos"], result["comprobado"]),
             **result, "enlaces": links}
 
@@ -341,10 +406,11 @@ def brief_lines(result: dict[str, Any]) -> list[str]:
     # Solo hay dudosos: no cambian el semáforo, pero «SIN_AVISOS» encima de una lista confundiría.
     label = "SOLO DUDOSOS" if result["semaforo"] == "SIN_AVISOS" and result["avisos"] else result["semaforo"]
     head = (f"  - **Contraste automático con la ficha: {label}** ({c['resultados']} resultados, "
-            f"{c['jugadores']} jugadores y {c['entrenadores']} entrenadores comprobados).")
+            f"{c['jugadores']} jugadores, {c['entrenadores']} entrenadores y {c.get('estilo', 0)} frases sobre la posesión comprobados).")
     if not result["avisos"]:
         return [head + " Sin avisos no significa que todo sea cierto: lo no comprobado sigue siendo del informe."]
     return [head + " Cada aviso puede ser un error del informe o de lectura: resuélvelo con la ficha u otra fuente y di "
             "en el documento qué concluyes. Mientras no lo resuelvas, trata ese dato y lo que se deduce de él como "
             "`NO_VERIFICADO`: no suma en `context_factors` ni sostiene el respaldo.",
-            *(f"    - [{n['nivel']}] {n['detalle']}" for n in result["avisos"])]
+            "  - **Aclaración para el analista final (automática):**",
+            *(f"    - [{n['nivel']}] {n['detalle']} **Qué hacer:** {n.get('aclaracion') or GUIDANCE[n['codigo']]}" for n in result["avisos"])]

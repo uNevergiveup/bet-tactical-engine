@@ -2899,7 +2899,7 @@ def _previous_backup(refresh_root: Path, current_output: Path, fixture_id: int) 
 
 
 def _previous_backup_lines(backup: dict) -> list[str]:
-    lines = [f"- **Respaldo anterior (es lo que se juega):** `{backup['selection_id']}` {backup['label']} @ {backup['odd']} "
+    lines = [f"- **Pick principal anterior (es lo que se juega):** `{backup['selection_id']}` {backup['label']} @ {backup['odd']} "
              f"(`{backup['refresh_id']}`). Compruébalo también contra el XI: si aguanta, repite el mismo `pick_respaldo`; si "
              "el XI lo desmonta, elige otro o escribe `\"respaldo_descartado\": \"motivo\"`."]
     if backup["disputed"]:
@@ -2911,8 +2911,19 @@ def _previous_backup_lines(backup: dict) -> list[str]:
     return lines
 
 
-def _previous_close_lines(previous: dict) -> list[str]:
+def _previous_close_lines(previous: dict, *, value_frozen: bool = False) -> list[str]:
     """Bloque del encargo cuando ya hubo cierre anticipado: modo solo-veto."""
+    if value_frozen:
+        return [
+            "## 0. Cierre anticipado ya hecho: modo solo-veto", "",
+            f"Este partido ya tuvo cierre en `{previous['refresh_id']}` (`{previous['response']}`). No vuelvas a decidir "
+            "desde cero ni busques un mercado nuevo: comprueba si el XI confirmado o el precio actual **rompen** el pick "
+            "principal. Una apuesta ya colocada conserva su cuota: el veto solo afecta a lo no colocado.",
+            *(_previous_backup_lines(previous["backup"]) if previous.get("backup") else
+              ["- Aquel cierre no dejó pick principal vigente: sigue sin haberlo salvo que el XI aporte un hecho nuevo, "
+               "fuerte y fechado; dilo explícitamente."]),
+            "",
+        ]
     pick = f"`{previous['selection_id']}` {previous.get('selection_label') or ''} @ {previous.get('odd')}" \
         if previous.get("selection_id") else "veto global"
     return [
@@ -3082,7 +3093,45 @@ def _merge_prop_estimates(packet, refreshed):
     return out
 
 
-def _external_value_lines(numbers_doc):
+# Encargo de cierre con el carril de valor congelado (decisión del usuario, 2026-12-29; `flow_lanes.py`).
+_MAIN_PICK_INTRO = [
+    "## Qué se decide aquí: un solo pick principal", "",
+    "El resultado de este cierre es **el pick principal del partido**: la selección más sólida según tu lectura, la única que se "
+    "juega. Va en la clave `pick_respaldo` (nombre interno); donde una instrucción diga «respaldo», se refiere a él. "
+    "**No busques cuotas de valor ni propongas `PICK`, `PICK_TACTICO_PROP` o `PICK_LLM`:** ese carril está congelado y "
+    "`check-cierre-decision` los rechaza. El prefinalista es solo una idea de partida: puede ser el pick principal si es lo "
+    "más sólido, y si no, otra selección del catálogo.", "",
+]
+
+
+def _main_pick_block_lines(summary):
+    """Secciones 2 (final) y 3 del encargo con el carril de valor congelado: solo pick principal y papel."""
+    return [
+        "El stake del motor, la boleta y `match_decision` no deciden nada en este cierre: no los cites como motivo a "
+        "favor ni en contra.",
+        "", "## 3. Contraste con el motor y cierre", "",
+        f"Después de la evaluación independiente, lee `{summary}` solo para este fixture y revisa `comparisons`: es el "
+        "contraste cuantitativo de los prefinalistas. `SETTLEMENT_UNVERIFIED` y `MARKET_NOT_MODELED` dicen que el motor no "
+        "modela ese mercado, no que tu lectura esté mal.",
+        "Si el margen anterior al inicio se agotó o hay bloqueo de identidad, emite únicamente auditoría retrospectiva sin "
+        "recomendación ejecutable.",
+    ]
+
+
+_MAIN_PICK_JSON = (
+    "Cierra el documento con un bloque ```json``` (el ÚLTIMO del archivo). Las cinco primeras claves son fijas: "
+    '`{"decision": "NO_BET", "selection_id": null, "stake_pct": 0.0, "veto_reasons": ["..."], '
+    '"ratifies_quant_decision": false, "pick_respaldo": {...}}`. '
+    "`NO_BET` es aquí un valor técnico (el carril de valor está congelado): **no significa que no haya pick**. En "
+    "`veto_reasons` di en una línea por prefinalista por qué lo descartas o que es tu pick principal. Un formato distinto "
+    "se marca INVALIDO_FORMATO. "
+    "**`context_factors`** (opcionales, solo dentro de `pick_respaldo`): 1 a 5 hechos de entrenador, "
+    '`{"factor": "...", "pp": 2.0, "evidence": "...", "en_precio": false}`, cada uno entre -5 y +5 puntos y con su fuente; '
+    "`en_precio: true` si la cuota ya lo recoge (cuenta 0). No calcules tú probabilidades. "
+)
+
+
+def _external_value_lines(numbers_doc, *, value_frozen=False):
     """Cierre: selecciones donde Bwin paga >= +2 % sobre la justa de Pinnacle (carril de valor, 2026-12-10)."""
     rows = [r for r in numbers_doc.get("filas") or []
             if (r.get("referencia_externa") or {}).get("ev_bwin_vs_ref") is not None
@@ -3094,8 +3143,10 @@ def _external_value_lines(numbers_doc):
              f"Bwin paga >= {EXTERNAL_VALUE_MIN_EV:+.0%} sobre el precio justo de Pinnacle. Es la señal que ha batido "
              "al cierre en todos los casos medidos; no necesita contexto propio. Ponla en `paper_pivots` con "
              "`reason` que empiece por `VALOR_PINNACLE` salvo que tu plan de partido la desmonte (entonces dilo con "
-             "el motivo futbolístico). No es un PICK_LLM ni cambia la monotonía; `tools/odds_api_cli.py value-report` "
-             "la mide aparte.", ""]
+             "el motivo futbolístico). "
+             + ("Es solo papel: se apunta para medirla, no se juega ni sustituye al pick principal; "
+                if value_frozen else "No es un PICK_LLM ni cambia la monotonía; ")
+             + "`tools/odds_api_cli.py value-report` la mide aparte.", ""]
     for r in rows[:5]:
         ref = r["referencia_externa"]
         lines.append(f"- `{r['selection_id']}` {r.get('mercado')} → {r.get('seleccion')} @ {r.get('cuota')} · justa "
@@ -3698,6 +3749,10 @@ def refresh(args, steps):
             root=root,
             now_utc=published.isoformat(),
         )
+    from bet_engine.ledger import flow_lanes
+
+    # Misma hora que `check-cierre-decision` leerá en `evaluated_at_utc` de este refresh.
+    value_frozen = flow_lanes.value_frozen(cierre_payload.get("evaluated_at_utc"))
     generated_prompts = []
     previous_by_fixture = {f.get("fixture_id"): f for f in (steps._read_json(original).get("fixtures") or [])}
     for row in results:
@@ -3717,7 +3772,8 @@ def refresh(args, steps):
         lines = [
             f"# Revisión final · {row['fixture_id']} · {row['home']} – {row['away']}", "",
             *_incomplete_packet_lines(row),
-            *(_previous_close_lines(previous_close) if previous_close else []),
+            *(_previous_close_lines(previous_close, value_frozen=value_frozen) if previous_close else []),
+            *(_MAIN_PICK_INTRO if value_frozen else []),
             f"Analiza exclusivamente el fixture {row['fixture_id']} y el Event ID {row['bwin_event_id']}. "
             "No incorpores candidatos, datos ni conclusiones de otros partidos del lote.",
             f"Usa el lote inicial `{original}` solo para localizar los datos y candidatos de este evento. "
@@ -3797,14 +3853,18 @@ def refresh(args, steps):
             lines.append(
                 f"Tabla completa en `{row['engine_numbers']}`: para cada selección con precio verificado, cuota, "
                 "probabilidad de equilibrio, mercado sin margen, motor (con banda y calibración), estado de la "
-                "política, **ancla** y puntos de contexto que harían falta para un PICK_LLM. Es grande: busca las "
+                "política"
+                + (" y **ancla**. " if value_frozen else ", **ancla** y puntos de contexto que harían falta para un PICK_LLM. ")
+                + "Es grande: busca las "
                 "filas por `selection_id` en vez de leerla entera. "
-                + numbers_doc.get("regla_ancla", ""))
+                + ("El **ancla** es la probabilidad de partida del motor o, sin calibración, la del precio sin margen movida "
+                   "por los datos; las columnas `pp_para_pick_llm` y `pp_hasta_ev_minimo` no se usan."
+                   if value_frozen else numbers_doc.get("regla_ancla", "")))
             if numbers_doc.get("referencias_externas_adjuntas"):
                 lines.append("**Referencia de casa afilada (Pinnacle vía The Odds API).** "
                              + numbers_doc.get("referencia_externa_nota", ""))
-                lines.extend(_external_value_lines(numbers_doc))
-            lines.extend(candidate_summary_lines(numbers_doc)
+                lines.extend(_external_value_lines(numbers_doc, value_frozen=value_frozen))
+            lines.extend(candidate_summary_lines(numbers_doc, value_lane=not value_frozen)
                          or ["- Ningún candidato tiene precio verificado con número del motor: consulta la tabla completa."])
             from bet_engine.context import paper_pick_rules
             from bet_engine.ledger import store
@@ -3830,14 +3890,21 @@ def refresh(args, steps):
                         f"{r.get('tasa_90')} ({r.get('minutos_muestra')} min) · rival ×{r.get('factor_rival')} · "
                         f"u5 {r.get('u5_aciertos')}/5 · u3 {r.get('u3_aciertos')}/3 · pos {r.get('posicion')}")
             from bet_engine.context import backup_pick
-            lines.extend(backup_pick.board_lines(backup_pick.board(numbers_doc.get("filas") or [])))
+            rows = numbers_doc.get("filas") or []
+            offered = [e.get("market_family") for e in (steps._read_json(Path(row["catalog"])) or {}).get("entries") or []] \
+                if row.get("catalog") and Path(row["catalog"]).is_file() else None
+            # Sin catálogo no se afirma que falte un tema.
+            status = backup_pick.theme_status(rows, offered) if offered else None
+            lines.extend(backup_pick.board_lines(backup_pick.board(rows), status))
             lines.extend(paper_pick_rules.instruction_lines(
                 paper_pick_rules.family_track_record(store.default_db_path(Path(steps.__file__).resolve().parent))))
             lines.extend(_rare_markets_lines(steps, row, numbers_doc, event_output))
         else:
-            lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
+            lines.append("- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no se puede elegir "
+                         "pick principal; responde NO_BET." if value_frozen else
+                         "- `numeros_motor.json` no disponible para este fixture: sin ancla del motor no hay PICK_LLM "
                          "posible; decide entre NO_BET y la ratificación de la boleta.")
-        lines.extend([
+        lines.extend(_main_pick_block_lines(summary) if value_frozen else [
             "Si un candidato dice **stake del motor posible: NO**, la boleta le dará stake 0 pase lo que pase: no "
             "es un fallo del flujo ni hay que repetir el cálculo. **Ese stake 0 no es un veredicto sobre el partido:** "
             "la boleta y el `match_decision` del motor solo dicen que esa familia no tiene calibración para apostar "
@@ -3866,15 +3933,18 @@ def refresh(args, steps):
             "Para cada candidato registra la tesis deportiva, la evidencia financiera, el carril (`Shadow` vs `quant_decision`) y el estado operativo. "
             "Aplica el límite de vigencia de la captura y el margen anterior al kickoff; si el margen se agotó o hay bloqueo de identidad, "
             "emite únicamente auditoría retrospectiva sin recomendación ejecutable.",
+        ])
+        lines.extend([
             f"Escribe exclusivamente en `{response}` y presenta a lo sumo una selección final. Conserva resultados existentes y usa un sufijo si hace falta.",
-            "Cierra el documento con un bloque ```json``` (el ÚLTIMO del archivo) con exactamente estas claves: "
-            '`{"decision": "PICK|PICK_TACTICO_PROP|PICK_LLM|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de comparisons>", '
-            '"stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`. '
-            "`stake_pct` debe ser 0.0 si decision es NO_BET o SOLO_CANDIDATO_EXPLORATORIO. `selection_id` puede ser "
-            "null solo en esos dos casos si el veto es global al partido (varios candidatos, ninguno elegido); "
-            "PICK y PICK_TACTICO_PROP siempre lo exigen. "
-            "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida. "
-            "Opcional: si tu lectura futbolística señala otro mercado del catálogo mejor que el candidato "
+            (_MAIN_PICK_JSON if value_frozen else
+             "Cierra el documento con un bloque ```json``` (el ÚLTIMO del archivo) con exactamente estas claves: "
+             '`{"decision": "PICK|PICK_TACTICO_PROP|PICK_LLM|SOLO_CANDIDATO_EXPLORATORIO|NO_BET", "selection_id": "<selection_id de comparisons>", '
+             '"stake_pct": 0.0, "veto_reasons": ["..."], "ratifies_quant_decision": true|false}`. '
+             "`stake_pct` debe ser 0.0 si decision es NO_BET o SOLO_CANDIDATO_EXPLORATORIO. `selection_id` puede ser "
+             "null solo en esos dos casos si el veto es global al partido (varios candidatos, ninguno elegido); "
+             "PICK y PICK_TACTICO_PROP siempre lo exigen. "
+             "Un formato distinto se marca INVALIDO_FORMATO y no se audita como decisión válida. ")
+            + "Opcional: si tu lectura futbolística señala otro mercado del catálogo mejor que el candidato "
             "(cualquier mercado y cualquier cuota que tu lectura sostenga, incluido un «Menos de» o una cuota de 3,00; "
             "uno por guion), añade "
             '`"paper_pivots": [{"selection_id": "<selection_id de catalogo_cierre.json>", "reason": "..."}]` '
@@ -3895,7 +3965,7 @@ def refresh(args, steps):
             "si el jugador no es titular.",
             "- " + _backup_pick_instruction(),
             "- " + lineup_dependency.INSTRUCTION,
-            "- **Respaldo de un cierre anterior:** si ya había uno y ahora no lo sostienes ni eliges otro, escribe "
+            "- **Pick principal (`pick_respaldo`) de un cierre anterior:** si ya había uno y ahora no lo sostienes ni eliges otro, escribe "
             "`\"respaldo_descartado\": \"motivo\"`: deja de ser jugable. Si no pudiste revisarlo, no pongas la clave.",
             "- **Informes usados:** añade `\"informes_usados\": [\"<nombre del archivo>\"]` con los informes aceptados en los "
             "que te apoyas (`[]` si ninguno).",
@@ -3905,30 +3975,33 @@ def refresh(args, steps):
             "- **Bajas y herederos:** con el XI confirmado, di quién ocupa el puesto de cada baja habitual de la ficha "
             "(bloques 'Sin <jugador>') y si eso abre o cierra algún prop o mercado de córners/goles; cita la muestra "
             "'sin él' y su tamaño (MUESTRA_INSUFICIENTE no prueba nada).",
-            "- **PICK_LLM (pick propio, sin stake del motor):** que la boleta del motor tenga stake 0 **no decide por ti** "
-            "ni es motivo de NO_BET. Tú no escribes una probabilidad: partes del **ancla** de `numeros_motor.json` y la "
-            "ajustas con `\"context_factors\": [{\"factor\": \"...\", \"pp\": +2.0, \"evidence\": \"...\", "
-            "\"en_precio\": false}]` "
-            "(1 a 5 hechos de entrenador que el precio puede no recoger: bajas, rol real, incentivo de clasificación, "
-            "descanso, árbitro, clima; cada uno entre -5 y +5 puntos porcentuales, suma entre -10 y +10, con su fuente "
-            "en `evidence`). Ajusta en la dirección que diga el contexto, también hacia abajo. Usa "
-            "`\"decision\": \"PICK_LLM\"` con el `selection_id` de `catalogo_cierre.json` y `\"stake_pct\": 0.0` "
-            "solo si la suma alcanza los puntos que pide `pp_para_pick_llm` (EV >= +3 % y nunca menos de +2 pp fuera de "
-            "precio, aunque el ancla ya llegue sola). `check-cierre-decision "
-            "--cierre-json` calcula p = ancla + ajustes, rechaza el PICK_LLM sin ancla, sin esa ventaja, sin contexto "
-            "propio o de un jugador "
-            "no titular, y lo registra en el ledger a unidad fija (el importe lo decide el usuario) para medir acierto, "
-            "ROI, CLV y si tus ajustes mejoran al ancla.",
-            "- **`context_factors` siempre, también en NO_BET y SOLO_CANDIDATO_EXPLORATORIO** (con el `selection_id` "
-            "del candidato): `check-cierre-decision --cierre-json` registra tu ajuste en el ledger (`AJUSTE_LLM`, sin "
-            "stake) y `tools/ledger_cli.py pivots-report` mide si el contexto mejora al ancla. Sin factores tu lectura "
-            "no se puede medir.",
-            "- **`en_precio` en cada factor:** `true` si la cuota ya lo recoge (baja anunciada en rueda de prensa días "
-            "antes, cuota que ya se movió tras el XI o la noticia); `false` solo si es un hecho que el precio "
-            "plausiblemente no refleja. Un factor `en_precio: true` cuenta 0 pp aunque escribas otro valor: déjalo "
-            "solo como constancia. No equilibres por inercia: si los hechos nuevos empujan todos hacia un lado, "
-            "el ajuste va hacia ese lado; si no hay hechos nuevos, el ajuste es 0 y eso también es un resultado.",
         ])
+        if not value_frozen:
+            lines.extend([
+                "- **PICK_LLM (pick propio, sin stake del motor):** que la boleta del motor tenga stake 0 **no decide por ti** "
+                "ni es motivo de NO_BET. Tú no escribes una probabilidad: partes del **ancla** de `numeros_motor.json` y la "
+                "ajustas con `\"context_factors\": [{\"factor\": \"...\", \"pp\": +2.0, \"evidence\": \"...\", "
+                "\"en_precio\": false}]` "
+                "(1 a 5 hechos de entrenador que el precio puede no recoger: bajas, rol real, incentivo de clasificación, "
+                "descanso, árbitro, clima; cada uno entre -5 y +5 puntos porcentuales, suma entre -10 y +10, con su fuente "
+                "en `evidence`). Ajusta en la dirección que diga el contexto, también hacia abajo. Usa "
+                "`\"decision\": \"PICK_LLM\"` con el `selection_id` de `catalogo_cierre.json` y `\"stake_pct\": 0.0` "
+                "solo si la suma alcanza los puntos que pide `pp_para_pick_llm` (EV >= +3 % y nunca menos de +2 pp fuera de "
+                "precio, aunque el ancla ya llegue sola). `check-cierre-decision "
+                "--cierre-json` calcula p = ancla + ajustes, rechaza el PICK_LLM sin ancla, sin esa ventaja, sin contexto "
+                "propio o de un jugador "
+                "no titular, y lo registra en el ledger a unidad fija (el importe lo decide el usuario) para medir acierto, "
+                "ROI, CLV y si tus ajustes mejoran al ancla.",
+                "- **`context_factors` siempre, también en NO_BET y SOLO_CANDIDATO_EXPLORATORIO** (con el `selection_id` "
+                "del candidato): `check-cierre-decision --cierre-json` registra tu ajuste en el ledger (`AJUSTE_LLM`, sin "
+                "stake) y `tools/ledger_cli.py pivots-report` mide si el contexto mejora al ancla. Sin factores tu lectura "
+                "no se puede medir.",
+                "- **`en_precio` en cada factor:** `true` si la cuota ya lo recoge (baja anunciada en rueda de prensa días "
+                "antes, cuota que ya se movió tras el XI o la noticia); `false` solo si es un hecho que el precio "
+                "plausiblemente no refleja. Un factor `en_precio: true` cuenta 0 pp aunque escribas otro valor: déjalo "
+                "solo como constancia. No equilibres por inercia: si los hechos nuevos empujan todos hacia un lado, "
+                "el ajuste va hacia ese lado; si no hay hechos nuevos, el ajuste es 0 y eso también es un resultado.",
+            ])
         if row.get("model_json"):
             lines.append(f"- Diagnóstico Shadow `{row['model_json']}`.")
             lines.append(f"- Límites UTC · margen de modelo {row['model_deadline_utc']} · vigencia de captura {row['price_deadline_utc']}.")

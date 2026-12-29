@@ -197,7 +197,7 @@ class PicksViewTest(unittest.TestCase):
         self.assertEqual((code, doc["status"], doc["reason"]), (0, "COMPLETED", "PICKS_LISTED"))
         self.assertEqual(doc["counts"]["matches"], 2)
         self.assertEqual(doc["data"]["date_from"], "2026-12-08")
-        self.assertIn("Respaldo", err.getvalue())
+        self.assertIn("Pick principal", err.getvalue())
 
 
 if __name__ == "__main__":

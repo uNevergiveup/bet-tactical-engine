@@ -193,7 +193,7 @@ def light_label(entry: dict[str, Any], record: dict[str, dict[str, Any]]) -> str
 def instruction_lines(record: dict[str, dict[str, Any]]) -> list[str]:
     """Bloque del encargo de cierre: reglas y semáforo por familia."""
     lines = ["", "### Menos picks y semáforo por familia (decisión del usuario, 2026-12-11)", "",
-             "El usuario juega **solo el pick de respaldo**; pivotes y secundario son papel. Para que no tenga que "
+             "El usuario juega **solo el pick principal** (`pick_respaldo`); pivotes y secundario son papel. Para que no tenga que "
              "elegir al azar entre muchos picks, `check-cierre-decision` rechaza:",
              "- (sin restricción de cuota ni de mercado, 2026-12-13: una cuota de 3,00 o un «Menos de» son válidos si "
              "la lectura del partido los sostiene; el semáforo de abajo es información, no una prohibición);",

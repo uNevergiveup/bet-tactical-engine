@@ -522,8 +522,9 @@ def _role_line(check: dict[str, Any] | None, markers: dict[str, Any] | None) -> 
     return role_line(check, markers)
 
 
-def candidate_summary_lines(numbers: dict[str, Any]) -> list[str]:
-    """Líneas Markdown con los números de los candidatos, para incrustar en el encargo."""
+def candidate_summary_lines(numbers: dict[str, Any], *, value_lane: bool = True) -> list[str]:
+    """Líneas Markdown con los números de los candidatos, para incrustar en el encargo. Con el carril de valor
+    congelado (`value_lane=False`, 2026-12-29) se omiten el PICK_LLM y el stake del motor."""
     out = []
     for r in numbers.get("filas") or []:
         if not r.get("candidato"):
@@ -542,11 +543,12 @@ def candidate_summary_lines(numbers: dict[str, Any]) -> list[str]:
             + (f"**⚠ {r['aviso_motor']}** · " if r.get("aviso_motor") else "")
             + (_minutes_line(r.get("perfil_minutos")))
             + _role_line(r.get("perfil_rol"), r.get("marca_directa"))
-            + f"**ancla {_pct(anchor['p'])} ({anchor['fuente']})** · "
-            + (f"para PICK_LLM hacen falta {_pp(r['pp_para_pick_llm'])} de contexto"
-               if r.get("pp_para_pick_llm") is not None
-               else f"sin PICK_LLM posible (ancla por debajo de {MIN_ANCHOR_FOR_PICK_LLM:.0%} o inexistente)")
-            + f" · stake del motor posible: {stake}."
+            + f"**ancla {_pct(anchor['p'])} ({anchor['fuente']})**"
+            + ("." if not value_lane else " · "
+               + (f"para PICK_LLM hacen falta {_pp(r['pp_para_pick_llm'])} de contexto"
+                  if r.get("pp_para_pick_llm") is not None
+                  else f"sin PICK_LLM posible (ancla por debajo de {MIN_ANCHOR_FOR_PICK_LLM:.0%} o inexistente)")
+               + f" · stake del motor posible: {stake}.")
             + _reference_text(r.get("referencia_externa"))
         )
     return out

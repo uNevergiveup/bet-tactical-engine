@@ -1,0 +1,7 @@
+{
+  "valor": {
+    "estado": "CONGELADO",
+    "desde_utc": "2026-12-29T15:17:53Z",
+    "motivo": "Decisión del usuario, 2026-12-29: un solo pick principal por partido. La búsqueda de cuotas de valor queda en pausa hasta poder comparar varias casas. Para reactivarla: \"estado\": \"ACTIVO\"."
+  }
+}

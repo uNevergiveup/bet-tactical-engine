@@ -42,7 +42,7 @@ class CheckReportTests(unittest.TestCase):
     def test_clean_report_has_no_notices(self):
         result = rc.check_report(report(extra="Derrota 1-2 ante Rio Ave el 12 de diciembre."), DOSSIER)
         self.assertEqual(result["avisos"], [])
-        self.assertEqual(result["comprobado"], {"resultados": 1, "jugadores": 8, "entrenadores": 2})
+        self.assertEqual(result["comprobado"], {"resultados": 1, "jugadores": 8, "entrenadores": 2, "estilo": 0})
 
     def test_wrong_score_is_doubtful_without_date_and_review_with_it(self):
         self.assertEqual(codes(report(extra="Solo el Santa Clara 2-2 (19’ y 21’) no encaja.")),
@@ -68,6 +68,28 @@ class CheckReportTests(unittest.TestCase):
 
     def test_current_coach_missing(self):
         self.assertEqual(codes(report().replace("Franclim Carvalho", "Carlos Vicens")), [(rc.REVISAR, "ENTRENADOR_DISTINTO")])
+
+    def test_possession_style_against_the_whole_sample(self):
+        doc = json.loads(json.dumps(DOSSIER))
+        doc["sides"]["away"]["matches"] = [
+            {"opponent": o, "gf": 0, "ga": 0, "date": "2026-12-01", "possession": p, "coach": c, "comp_kind": "LIGA"}
+            for o, p, c in (("Benfica", 38.0, "F. Carvalho"), ("Porto", 63.0, "F. Carvalho"), ("Gent", 64.0, "F. Carvalho"),
+                            ("Brann", 80.0, "F. Carvalho"), ("Estoril", 30.0, "Carlos Vicens"))]
+
+        def run(extra):
+            return [n for n in rc.check_report(report(extra=extra), doc)["avisos"] if n["codigo"] == "ESTILO_NO_COINCIDE"]
+
+        found = run("El Marítimo tendrá la pelota y el Braga esperará para correr.")
+        self.assertEqual([n["nivel"] for n in found], [rc.REVISAR])
+        self.assertIn("en 3 de 4 partidos", found[0]["detalle"])  # el partido del entrenador anterior no cuenta
+        result = rc.check_report(report(extra="El Braga cede el balón."), doc)
+        lines = "\n".join(rc.brief_lines({**result, "semaforo": "AMARILLO"}))
+        self.assertIn("Aclaración para el analista final", lines)
+        self.assertIn("No des ese guion por hecho", lines)
+        for ok in ("El Braga domina la posesión.", "El Braga cede el balón cuando va por delante.",
+                   "El Braga sale jugando ante un rival que cederá posesión.",
+                   "El Marítimo cede el balón."):  # del Marítimo no hay datos de posesión
+            self.assertEqual(run(ok), [], ok)
 
     def test_same_player_uses_initials(self):
         self.assertTrue(rc.same_player("J. Arthur", "Arthur Justice"))

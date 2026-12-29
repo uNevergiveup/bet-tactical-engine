@@ -27,15 +27,19 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from bet_engine.ledger import flow_lanes
+
 MADRID = ZoneInfo("Europe/Madrid")
 
 # Tipo de pick → etiqueta y orden en pantalla.
 TYPES: dict[str, tuple[str, int]] = {
     # 2026-12-20: «Decisión final» sonaba a «lo que se apuesta»; es el veredicto de valor del cierre sobre el
     # candidato de la preselección (casi siempre NO_BET). Lo que se juega es el respaldo. La clave no cambia.
+    # 2026-12-29: el respaldo se llama «Pick principal» en pantalla (la clave sigue siendo RESPALDO) y el carril de
+    # valor está congelado (`flow_lanes`): sus dos tipos llevan «(histórico)» mientras lo esté.
     "FINALISTA": ("Veredicto de valor", 0),
-    "PICK_LLM": ("Pick LLM (con valor)", 1),
-    "RESPALDO": ("Respaldo · pick jugable (1 u)", 2),
+    "PICK_LLM": ("Pick de valor", 1),
+    "RESPALDO": ("Pick principal (1 u)", 2),
     "PREFINALISTA": ("Prefinalista", 3),
     "RESERVA": ("Reserva", 4),
     "SECUNDARIO": ("Secundario (solo papel)", 5),
@@ -45,8 +49,17 @@ TYPES: dict[str, tuple[str, int]] = {
     "PAPEL": ("Prefinalista solo en papel", 9),
     # 2026-12-23: 5.º y 6.º de un lote grande (`role = extra`) y su respaldo, que aún no se juega.
     "EXTRA": ("Prefinalista extra (lote grande)", 10),
-    "RESPALDO_PAPEL": ("Respaldo en papel (lote grande)", 11),
+    "RESPALDO_PAPEL": ("Pick principal en papel (lote grande)", 11),
 }
+_VALUE_TYPES = {"FINALISTA", "PICK_LLM"}
+
+
+def type_label(type_: str) -> str:
+    label = TYPES[type_][0]
+    frozen = type_ in _VALUE_TYPES and flow_lanes.value_lane()["estado"] == flow_lanes.FROZEN
+    return f"{label} (histórico)" if frozen else label
+
+
 NO_STAKE_DECISIONS = {"NO_BET", "SOLO_CANDIDATO_EXPLORATORIO", "INVALIDO_FORMATO"}
 _PIVOT_KIND_TO_TYPE = {"PICK_LLM": "PICK_LLM", "RESPALDO": "RESPALDO", "PICK_SECUNDARIO": "SECUNDARIO",
                        "PIVOT": "PIVOTE", "AJUSTE_LLM": "AJUSTE_LLM"}
@@ -101,7 +114,7 @@ def _state(settlement_status: Any, result: Any) -> str:
 
 
 def _pick(type_: str, **fields: Any) -> dict[str, Any]:
-    label, order = TYPES[type_]
+    label, order = type_label(type_), TYPES[type_][1]
     base = {"tipo": type_, "tipo_label": label, "orden": order, "selection_id": None, "mercado": None,
             "seleccion": None, "cuota": None, "p_motor": None, "p_ancla": None, "p_llm": None,
             "context_pp": None, "stake_pct": None, "decision": None, "motivo": None, "refresh_id": None,
@@ -186,7 +199,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     db_path = Path(db_path)
     outputs_root = Path(outputs_root) if outputs_root is not None else db_path.parent.parent
     if not db_path.is_file():
-        return {"db": str(db_path), "matches": [], "counts": {}}
+        return {"db": str(db_path), "matches": [], "counts": {}, "carriles": {"valor": flow_lanes.value_lane()}}
     from bet_engine.context import paper_pick_rules
     from bet_engine.ledger import epoch, llm_pivots, pick_validity
 
@@ -194,7 +207,8 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     no_range = date_from is None and date_to is None
     date_from = epoch.clamp_from(date_from)
     if date_to is not None and date_from is not None and date_to < date_from:
-        return {"db": str(db_path), "matches": [], "counts": {}, "desde_version_actual": str(date_from)}
+        return {"db": str(db_path), "matches": [], "counts": {}, "desde_version_actual": str(date_from),
+                "carriles": {"valor": flow_lanes.value_lane()}}
     record = paper_pick_rules.family_track_record(db_path)
     with sqlite3.connect(db_path) as conn:
         shortlist = _rows(conn, "SELECT * FROM shortlist_candidates")
@@ -366,7 +380,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             nota_descarte=discarded[fid].get("reason") if dropped else None,
             espera_once=waits, once=llm_pivots._lineup_doc(r) or None, once_confirmado_utc=r.get("lineup_confirmed_utc"),
             once_limite_utc=limit.isoformat() if limit else None,
-            **({"tipo_label": "Respaldo en papel (espera el once)"} if waits else {}),
+            **({"tipo_label": "Pick principal en papel (espera el once)"} if waits else {}),
             retirado_por_la_casa=r.get("settlement_status") == "WITHDRAWN",
             nota_retirada=r.get("settlement_note") if r.get("settlement_status") == "WITHDRAWN" else None,
             # Sin dinero: ¿habría acertado el razonamiento? (se puntúa tras el partido, `settle_pivots`).
@@ -405,7 +419,10 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         casas = {p["casa"] for p in items if p.get("casa") and p["casa"] != "desconocida"}
         ranking = pick_ranking.rank_match(items, pick_ranking.signals_for_folder(folders.get(fid), db_path), record,
                                           paper_pick_rules.light_info, decision=final["decision"] if final else None)
-        matches.append({**info[fid], "decision_final": final["decision"] if final else None,
+        decision = final["decision"] if final else None
+        matches.append({**info[fid], "decision_final": decision,
+                        # 2026-12-29: lo que se enseña; vacío en los partidos nuevos con el carril de valor congelado.
+                        "veredicto_valor": flow_lanes.value_verdict(decision, info[fid].get("kickoff_utc") or info[fid].get("kickoff_madrid")),
                         "casa": casas.pop() if len(casas) == 1 else None,
                         "refresh_vigente": latest_refresh.get(fid), "marcador": scores.get(fid), "picks": items,
                         # Solo backend/auditoría: candidatos del motor o la preselección que el cierre descartó.
@@ -435,7 +452,8 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     return {"db": str(db_path), "matches": matches, "counts": dict(counts),
             "desde_version_actual": str(epoch.start()) if epoch.start() else None,
             "descartados_resumen": veto_summary(matches),
-            "types": {k: v[0] for k, v in TYPES.items()},
+            "types": {k: type_label(k) for k in TYPES},
+            "carriles": {"valor": flow_lanes.value_lane()},
             # 2026-12-13: top 1 de cada partido (`top_pick`, `otros_picks` = trazabilidad) y orden entre partidos.
             "lotes": batches, "mejor_del_lote_actual": next((b["mejor_del_lote"] for b in batches if b["mejor_del_lote"]), None),
             # 2026-12-24: el primero de cada lote, guardado antes de empezar, y si acierta más que el azar.
@@ -580,7 +598,7 @@ def _merge_same_selection(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if p["tipo"] in _MERGEABLE and p["vigente"] and p.get("selection_id"):
             first = keep.get(key)
             if first is not None:
-                first.setdefault("tambien_como", []).append(TYPES[p["tipo"]][0])
+                first.setdefault("tambien_como", []).append(type_label(p["tipo"]))
                 # Códigos de tipo (los de la clave de marca de la consola) para marcar todas las filas fusionadas.
                 first.setdefault("tambien_como_tipos", []).append(p["tipo"])
                 for k, v in p.items():  # no perder datos (p. ej. familia, p_motor) que solo traía el duplicado

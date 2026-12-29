@@ -181,7 +181,7 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "titular habitual, fue el primer cambio en el 50' y su «faltas 1+» no pudo completarse).** Antes de "
         "proponer un prop de jugador, responde con el «perfil de minutos» del encargo: ¿juega los 90' casi siempre "
         "(`TITULAR_SOLIDO`), lo cambian a menudo (`TITULAR_CON_RELEVOS`), entra y sale del once (`ROTATIVO`) o es "
-        "suplente? Un prop de un jugador que no sea `TITULAR_SOLIDO` no es candidato a `PICK_LLM` (el validador lo "
+        "suplente? Un prop de un jugador que no sea `TITULAR_SOLIDO` no vale como pick (el validador lo "
         "rechaza). Añade lo que el perfil no ve: capitán o pieza intocable (más fiable), regreso de lesión o "
         "minutos limitados, partido con congestión o con el marcador que invita a descargar al jugador, y si el "
         "mecanismo del prop depende de un duelo que solo existe si se queda hasta el final.",
@@ -230,7 +230,7 @@ def closing_method_lines(home: str, away: str, competition: Any) -> list[str]:
         "   - Un factor documentado (choque previo, sanción, ciclo de tarjetas, declaración) cuenta como cualquier "
         "otro `context_factor`, con `en_precio` honesto.",
         "   - Una lectura anímica sin fuente (\"tiene una deuda\", \"llega con ganas de revancha\") **sí se "
-        "razona y se escribe**, marcada INFERIDO: pesa poco (hasta ±2 pp), nunca es la única base de un `PICK_LLM` "
+        "razona y se escribe**, marcada INFERIDO: pesa poco (hasta ±2 pp), nunca es la única base de un pick "
         "y puede inclinar un veto, un `pick_secundario` o el pick de respaldo. Decir que no hay factor humano "
         "relevante también es una conclusión; razónala en una línea.",
         "8. **Disciplina de cifras (obligatorio, decisión del usuario 2026-12-13; Napoli–Milan: el respaldo «Más de 0,5 "
