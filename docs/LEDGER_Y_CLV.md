@@ -30,7 +30,11 @@ Guía paso a paso para consultar la base de datos: [BASE_DE_DATOS_SQLITE.md](fil
   sirve para reingestar un lote antiguo.
 - `settle-paper` liquida contra el marcador final las filas "paper" pendientes (solo familias de la
   grilla de goles, igual límite que `ingest-settlement`). Lo invoca automáticamente
-  `hour-batch-settle`.
+  `hour-batch-settle`. **Plazo (decisión del usuario, 2026-12-29; `bet_engine/ledger/settle_timing.py`)**:
+  desde inicio + 1 h 50 min se pide el marcador y se liquida, siempre que API-Football dé el partido por
+  terminado (FT/AET/PEN); si sigue en juego (descuento largo, prórroga, retraso) queda pendiente para la
+  siguiente pasada. Entre 1 h 50 min y 2 h, un partido terminado sin estadísticas completas también espera;
+  desde las 2 h se guarda con lo que haya.
 - `report` imprime por `market_family` y total: Brier modelo y mercado, diferencia pareada, CLV y ROI plano.
   Con `n < min-n` los intervalos salen como `"n_insuficiente"`. Los filtros `--tier`/`--since`/
   `--only-settled` acotan las filas antes de agrupar. Añade `progreso_acreditacion` (n liquidadas por

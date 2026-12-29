@@ -69,6 +69,10 @@ TTL_SECONDS = {
 }
 EMPTY_TTL_SECONDS = 5 * 60
 PARTIAL_TTL_SECONDS = 60 * 60
+# Partido pedido por id que aún se juega o acaba de terminar con datos a medias: caduca enseguida, para que
+# pedir otra vez el marcador no devuelva durante una hora la respuesta sin terminar (2026-12-29).
+UNSETTLED_FIXTURE_TTL_SECONDS = 2 * 60
+UNSETTLED_FIXTURE_WINDOW = timedelta(hours=3)
 
 
 class Phase1Error(RuntimeError):
@@ -122,6 +126,22 @@ def response_completeness(endpoint: str, response: list[Any], raw_payload: dict[
     if endpoint in {"fixtures/statistics", "fixtures/lineups", "fixtures/players"} and len(response) < 2:
         return "PARTIAL_RESPONSE"
     return "COMPLETE_RESPONSE"
+
+
+def _awaiting_final(endpoint: str, params: dict[str, Any], response: list[Any], acquired: datetime) -> bool:
+    """True si alguno de los partidos pedidos por id empezó hace menos de 3 h y no está completo."""
+    if endpoint != "fixtures" or not ({"id", "ids"} & set(params)):
+        return False
+    for fx in response:
+        fixture = fx.get("fixture") or {} if isinstance(fx, dict) else {}
+        kickoff = parse_dt(fixture.get("date"))
+        if kickoff is None or not timedelta(0) <= acquired - kickoff <= UNSETTLED_FIXTURE_WINDOW:
+            continue
+        if (fixture.get("status") or {}).get("short") not in ("FT", "AET", "PEN"):
+            return True
+        if not all(fx.get(k) for k in ("statistics", "lineups", "players")):
+            return True
+    return False
 
 
 def atomic_json(path: Path, value: Any) -> str:
@@ -509,6 +529,7 @@ class Phase1ApiClient:
                 acquired = self.clock().astimezone(UTC)
                 ttl = (EMPTY_TTL_SECONDS if not response else
                        PARTIAL_TTL_SECONDS if completeness.startswith("PARTIAL_") else
+                       UNSETTLED_FIXTURE_TTL_SECONDS if _awaiting_final(endpoint, ordered, response, acquired) else
                        TTL_SECONDS.get(endpoint, 86400))
                 document = {"schema": "phase1-shared-cache-v1", "endpoint": endpoint,
                             "parameters": ordered, "query": query,
