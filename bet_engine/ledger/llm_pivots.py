@@ -21,11 +21,11 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timezone
+from bet_engine.ledger.settle_timing import MIN_HOURS_AFTER_KICKOFF
 from pathlib import Path
 from typing import Any, Iterable
 
 from bet_engine.ledger import epoch, store
-from bet_engine.ledger.settle_timing import MIN_HOURS_AFTER_KICKOFF
 
 MIN_PIVOTS = 50  # liquidados antes de plantearse un carril con stake
 MIN_CLV_N = 30  # pivotes con cuota posterior conocida para fiar el CLV medio
