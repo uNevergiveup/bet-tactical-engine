@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timezone
+from bet_engine.ledger.settle_timing import MIN_HOURS_AFTER_KICKOFF
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -370,7 +371,7 @@ def _score_withdrawn(db_path, score_lookup, now, min_hours_after_kickoff, facts_
 
 
 def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = None,
-                  min_hours_after_kickoff: float = 2.25, facts_lookup=None) -> dict[str, int]:
+                  min_hours_after_kickoff: float = MIN_HOURS_AFTER_KICKOFF, facts_lookup=None) -> dict[str, int]:
     """Liquida pivotes pendientes con `score_lookup(fixture_id) -> {"hg", "ag"} | None` (marcadores
     locales, sin red) y les añade el CLV. Misma liquidación que `settle-paper`: goles FT y, con
     `facts_lookup(fixture_id, score) -> MatchFacts | None` (P7), córners y tarjetas FT y mitades.
@@ -431,7 +432,7 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
 MANUAL_RESULTS = {"ganada": (1, "SETTLED"), "perdida": (0, "SETTLED"), "nula": (None, "VOID")}
 
 
-def pending_manual(db_path: Path | str, *, now_utc: str | None = None, min_hours_after_kickoff: float = 2.25
+def pending_manual(db_path: Path | str, *, now_utc: str | None = None, min_hours_after_kickoff: float = MIN_HOURS_AFTER_KICKOFF
                    ) -> list[dict[str, Any]]:
     """Picks y pivotes ya jugados que `settle-paper` no sabe liquidar (NOT_SUPPORTED o sin liquidar),
     para cerrarlos a mano con `settle_manual`. Solo lectura."""

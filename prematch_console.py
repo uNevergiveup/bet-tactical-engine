@@ -787,14 +787,15 @@ def _ledger_cli(root: Path):
 
 def _fetch_scores_for_picks(args: argparse.Namespace, db: Path) -> dict[str, Any]:
     """Marcadores solo de los partidos con picks de `--date/--days` que ya deberían haber terminado
-    (inicio + 2 h) y aún no tienen marcador guardado: una llamada cubre 20 partidos."""
+    (inicio + 1 h 50 min, `settle_timing`) y aún no tienen marcador guardado: una llamada cubre 20 partidos."""
     from bet_engine.acquisition.deep_api import api_client
     from bet_engine.ledger import paper_settlement, picks_view
+    from bet_engine.ledger.settle_timing import SETTLE_FROM_MINUTES
 
     outputs = Path(args.root) / "outputs"
     date_from, date_to = picks_view.date_window(args.date, args.days)
     doc = picks_view.list_picks(db, date_from=date_from, date_to=date_to, outputs_root=outputs)
-    limit = datetime.now(timezone.utc) - timedelta(hours=2)
+    limit = datetime.now(timezone.utc) - timedelta(minutes=SETTLE_FROM_MINUTES)
     ids = []
     for m in doc["matches"]:
         kickoff = picks_view._parse_dt(m.get("kickoff_utc") or m.get("kickoff_madrid"))

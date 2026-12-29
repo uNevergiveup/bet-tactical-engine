@@ -21,6 +21,7 @@ from typing import Any
 from bet_engine.ledger import artifact_store, match_orientation, store
 from bet_engine.ledger.sync import _map_outcome
 from bet_engine.ledger.match_facts import FactsLookup, detail_summary
+from bet_engine.ledger.settle_timing import MIN_HOURS_AFTER_KICKOFF, wait_for_stats
 from bet_engine.markets.goal_grid_settlement import NOT_SUPPORTED, PUSH
 from bet_engine.markets.stats_settlement import SUPPORTED_FAMILIES as STATS_FAMILIES, settle_any
 
@@ -47,7 +48,7 @@ def final_scores_dir(outputs_root: Path) -> Path:
 
 
 def pending_fixture_ids(db_path: Path | str, *, now_utc: str | None = None,
-                        min_hours_after_kickoff: float = 2.25, outputs_root: Path | str | None = None) -> list[int]:
+                        min_hours_after_kickoff: float = MIN_HOURS_AFTER_KICKOFF, outputs_root: Path | str | None = None) -> list[int]:
     """Fixtures con observaciones sin liquidar, ya jugados (kickoff + holgura) y sin marcador local."""
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     now = _parse_iso(now_utc) or datetime.now(timezone.utc)
@@ -64,17 +65,22 @@ def pending_fixture_ids(db_path: Path | str, *, now_utc: str | None = None,
     return sorted(out)
 
 
-def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str | None = None) -> dict[str, Any]:
+def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str | None = None, *,
+                       now_utc: str | None = None) -> dict[str, Any]:
     """Pide el marcador final de `fixture_ids` a API-Football en lotes de 20 (`fixtures?ids=`) con
     el cliente `prematch_phase1.Phase1ApiClient` (presupuesto y confirmación externa propios) y
     escribe `outputs/ledger/final_scores/<fid>/liquidacion.json` solo con `final_score` de los
     partidos terminados (FT/AET/PEN). Usa siempre `score.fulltime` (90'+descuento, como liquida
-    Bwin), nunca `goals` (incluye prórroga). Append-only: no reescribe un marcador ya guardado."""
+    Bwin), nunca `goals` (incluye prórroga). Append-only: no reescribe un marcador ya guardado;
+    por eso, antes de inicio + 2 h, un partido terminado sin estadísticas completas se deja para la
+    siguiente pasada (`waiting_stats`, `settle_timing`)."""
+    now = _parse_iso(now_utc) or datetime.now(timezone.utc)
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     folder = final_scores_dir(root)
     # Un marcador ya guardado no se vuelve a pedir (p. ej. el que se descarta por equipos distintos).
     fixture_ids = [f for f in fixture_ids if not (folder / str(f) / "liquidacion.json").is_file()]
-    counters = {"requested": len(fixture_ids), "written": 0, "not_finished": 0, "missing": 0, "errors": []}
+    counters = {"requested": len(fixture_ids), "written": 0, "not_finished": 0, "waiting_stats": 0, "missing": 0,
+                "errors": []}
     written: list[tuple[Path, int]] = []
     for start in range(0, len(fixture_ids), 20):
         batch = fixture_ids[start:start + 20]
@@ -98,12 +104,16 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
             path = folder / str(fid) / "liquidacion.json"
             if path.is_file():
                 continue
+            summary = detail_summary(fx)
+            if wait_for_stats(fx, summary, now):
+                counters["waiting_stats"] += 1
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             # P7: guarda también descanso y córners/tarjetas por equipo (misma respuesta, sin
             # llamadas extra) para liquidar mitades, córners y tarjetas.
             doc = {"schema_version": "1.1-final-score-and-match-summary", "fixture_id": fid,
                    "final_score": {"hg": hg, "ag": ag, "status": status},
-                   "match_summary": detail_summary(fx),
+                   "match_summary": summary,
                    "source": {"endpoint": "fixtures", "parameters": result.params,
                               "fetched_at_utc": result.fetched_at_utc}}
             with path.open("x", encoding="utf-8") as fh:
@@ -169,7 +179,7 @@ def settle_paper_observations(
     db_path: Path | str,
     *,
     now_utc: str | None = None,
-    min_hours_after_kickoff: float = 2.25,
+    min_hours_after_kickoff: float = MIN_HOURS_AFTER_KICKOFF,
     outputs_root: Path | str | None = None,
 ) -> dict[str, int]:
     """Liquida contra datos ya conocidos localmente (nunca de red) las observaciones del
