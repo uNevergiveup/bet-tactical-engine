@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from bet_engine.ledger import flow_lanes
+from bet_engine.ledger import flow_lanes, pinnacle_mark
 
 MADRID = ZoneInfo("Europe/Madrid")
 
@@ -132,7 +132,9 @@ def _pick(type_: str, **fields: Any) -> dict[str, Any]:
             "coste_pct": None,  # lo que pagas de más por la cuota, en % (solo picks desde el 2026-12-25)
             "fuera_de_plazo": False, "descartado_por_cierre": False, "nota_descarte": None,
             # 2026-12-25: en papel porque la prensa se contradice sobre un jugador clave (`lineup_dependency`).
-            "espera_once": False, "once": None, "once_confirmado_utc": None, "once_limite_utc": None}
+            "espera_once": False, "once": None, "once_confirmado_utc": None, "once_limite_utc": None,
+            # 2026-12-29: cuota frente al precio justo de Pinnacle; solo en el pick principal y solo informativo.
+            "pinnacle": None}
     base.update(fields)
     return base
 
@@ -162,7 +164,7 @@ def final_scores(outputs_root: Path, fixture_ids: set[int], db_path: Path | None
     trae, córners y tarjetas por equipo."""
     from bet_engine.ledger.paper_settlement import final_scores_dir
 
-    from bet_engine.ledger import artifact_store, match_orientation
+    from bet_engine.ledger import artifact_store, match_orientation, settlement_timing
 
     folder = final_scores_dir(outputs_root)
     db = artifact_store.default_db_for_outputs(outputs_root)
@@ -172,7 +174,7 @@ def final_scores(outputs_root: Path, fixture_ids: set[int], db_path: Path | None
         # Disco primero; si `outputs/` se limpió, la copia del ledger (2026-12-18).
         doc = match_orientation.orient_final_doc(
             artifact_store.read_json(folder / str(fid) / "liquidacion.json", db), reference.get(fid))
-        if not isinstance(doc, dict):
+        if not isinstance(doc, dict) or not settlement_timing.is_final(doc):
             continue
         score = doc.get("final_score") or {}
         ft = _pair([score.get("hg"), score.get("ag")])
@@ -380,6 +382,7 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             nota_descarte=discarded[fid].get("reason") if dropped else None,
             espera_once=waits, once=llm_pivots._lineup_doc(r) or None, once_confirmado_utc=r.get("lineup_confirmed_utc"),
             once_limite_utc=limit.isoformat() if limit else None,
+            pinnacle=pinnacle_mark.view(r) if type_ in ("RESPALDO", "RESPALDO_PAPEL") else None,
             **({"tipo_label": "Pick principal en papel (espera el once)"} if waits else {}),
             retirado_por_la_casa=r.get("settlement_status") == "WITHDRAWN",
             nota_retirada=r.get("settlement_note") if r.get("settlement_status") == "WITHDRAWN" else None,
@@ -507,7 +510,8 @@ def _playable(items: list[dict[str, Any]], ranking: dict[str, Any]) -> dict[str,
                              "seleccion": pick.get("seleccion"), "cuota": pick.get("cuota"),
                              "motivo": pick.get("motivo"), "estado": pick.get("estado"),
                              "puntuacion": r.get("puntuacion"), "nivel": r.get("nivel"),
-                             "resumen": r.get("resumen"), "unidades": 1.0, "carril": None},
+                             "resumen": r.get("resumen"), "unidades": 1.0, "carril": None,
+                             "pinnacle": pick.get("pinnacle")},
             "top_es_jugable": top.get("selection_id") == pick["selection_id"],
             "sin_pick_jugable_motivo": None}
 

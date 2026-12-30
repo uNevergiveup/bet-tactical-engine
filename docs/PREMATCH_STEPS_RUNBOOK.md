@@ -535,6 +535,8 @@ Con `--confirm-external`, el prepare también pide los marcadores finales de
 los partidos ya jugados con opciones del ledger sin liquidar (20 por llamada) y
 liquida las filas paper. Sin esto el ledger no puede medir aciertos. A mano:
 `tools/ledger_cli.py settle-paper --fetch-scores --confirm-external`.
+Se pregunta desde 1 h 45 min después del inicio y solo se liquida lo que API-Football
+da por terminado (`bet_engine/ledger/settlement_timing.py`).
 El directorio `hour_batches/<fecha_hora>/packets/<id>/` guarda el inventario de
 cada evento, el cruce comercial y el Markdown `encargo_analista_codex_argon.md`. El
 ranking estadístico de fase 1 sigue disponible por separado.

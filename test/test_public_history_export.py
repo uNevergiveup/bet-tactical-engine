@@ -267,7 +267,8 @@ class OpenPicksTest(LedgerCase):
         item = doc["abiertos"][0]
         self.assertEqual(set(item), {"clave", "fecha", "inicio_utc", "liga", "pais", "local", "visitante", "lectura_partido",
                                      "pick"})
-        self.assertEqual(set(item["pick"]), {"clave", "mercado", "seleccion", "cuota", "registrado_utc", "por_que"})
+        self.assertEqual(set(item["pick"]), {"clave", "mercado", "seleccion", "cuota", "registrado_utc", "por_que",
+                                             "lote", "lote_hora", "mayor_puntuacion", "mayor_puntuacion_fija"})
         self.assertEqual(item["pick"]["registrado_utc"], "2026-12-20T15:00:00Z")
         self.assertEqual((item["fecha"], item["inicio_utc"], item["pick"]["cuota"]),
                          ("2026-12-20", "2026-12-20T20:00:00Z", 1.5))
@@ -338,3 +339,60 @@ class OpenPicksTest(LedgerCase):
         for d in (before, after):
             d.pop("generado_utc")
         self.assertEqual(before, after)
+
+
+class BatchFieldsTest(TestCase):
+    """Lote de cada pick (versión 1.2, 2026-12-30)."""
+    A, B = "a" * 32, "b" * 32
+    HOUR = "2026-12-29T18:00:00+01:00"
+
+    def _m(self, fid, packet, hour=HOUR, kickoff="2026-12-29T18:00:00+00:00", state="PERDIDA"):
+        return _match([_pick(selection_id=f"s{fid}", liquidacion=state)], _facts(2, 1, (1, 0), []), fixture_id=fid,
+                      home=f"Local {fid}", packet_id=packet, hour_madrid=hour, kickoff_utc=kickoff, lote=packet)
+
+    def _first(self, packet, fid, score, lock="2026-12-29T18:00:00+00:00"):
+        return {packet: {"packet_id": packet, "fixture_id": fid, "selection_id": f"s{fid}" if fid else None,
+                         "score": score, "lock_utc": lock}}
+
+    def _build(self, matches, open_=(), firsts=None, now="2026-12-29T23:00:00+00:00"):
+        doc = phe.build(matches, open_=list(open_), firsts=firsts, generated_utc=now)
+        self.assertEqual(phe.privacy_problems(doc), [])
+        out = {m["local"]: m["picks"][0] for m in doc["partidos"]}
+        out.update({m["local"]: m["pick"] for m in doc["abiertos"]})
+        return {int(k.split()[1]): (p["lote"], p["lote_hora"], p["mayor_puntuacion"], p["mayor_puntuacion_fija"])
+                for k, p in out.items()}
+
+    def test_two_packets_of_the_same_hour_are_one_batch_with_one_first(self):
+        firsts = {**self._first(self.A, 1, 0.70), **self._first(self.B, 2, 0.75)}
+        got = self._build([self._m(1, self.A), self._m(2, self.B)], firsts=firsts)
+        self.assertEqual(got, {1: ("2026-12-29-1", "18:00", False, True), 2: ("2026-12-29-1", "18:00", True, True)})
+
+    def test_batches_are_numbered_by_hour_and_after_midnight_keep_their_day(self):
+        got = self._build([self._m(1, self.B, "2026-12-29T22:00:00+01:00", "2026-12-30T01:00:00+00:00"),
+                           self._m(2, self.A)])
+        self.assertEqual(got[2], ("2026-12-29-1", "18:00", None, None))
+        self.assertEqual(got[1], ("2026-12-29-2", "22:00", None, None))
+
+    def test_open_and_settled_share_the_batch_and_first_is_not_fixed_before_start(self):
+        got = self._build([self._m(1, self.A)], [self._m(2, self.A, state=None)], self._first(self.A, 2, 0.7))
+        self.assertEqual(got, {1: ("2026-12-29-1", "18:00", False, True), 2: ("2026-12-29-1", "18:00", True, True)})
+        got = self._build([], [self._m(2, self.A, state=None)], self._first(self.A, 2, 0.7), "2026-12-29T17:59:00+00:00")
+        self.assertEqual(got[2], ("2026-12-29-1", "18:00", True, False))
+
+    def test_changed_pick_or_batch_without_reliable_first_is_never_marked(self):
+        changed = self._first(self.A, 1, 0.7)
+        changed[self.A]["selection_id"] = "otra"
+        for firsts in (changed, self._first(self.A, None, None)):
+            self.assertEqual(self._build([self._m(1, self.A)], firsts=firsts)[1][2], False)
+
+    def test_unknown_batch_is_null(self):
+        self.assertEqual(self._build([self._m(1, None, None)])[1], (None, None, None, None))
+
+    def test_internal_packet_id_is_private(self):
+        self.assertTrue(phe.privacy_problems({"lote": self.A}))
+
+    def test_saved_firsts_without_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "l.sqlite"
+            sqlite3.connect(db).close()
+            self.assertEqual(phe.saved_firsts(db), {})

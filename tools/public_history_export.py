@@ -27,6 +27,11 @@ retirados por la casa, fuera de plazo ni bajo la cuota mínima (`picks_view._pla
 PAUSADO; con el carril RETENIDO (temporal) solo siguen los de partidos ya empezados. Al liquidarse, el pick
 sale de `abiertos` y entra en `partidos`: nunca está en los dos.
 
+Lote de cada pick (versión 1.2, 2026-12-30), en `partidos[].picks[]` y `abiertos[].pick`: `lote`, `lote_hora`,
+`mayor_puntuacion` y `mayor_puntuacion_fija`. El lote es la hora programada, no el paquete interno: dos paquetes de
+la misma hora (lote rehecho o ampliado) son un solo lote. La mayor puntuación se lee de `batch_first_picks`, guardada
+antes de empezar; sin fila guardada queda en null y nunca se recalcula.
+
 Clasificación de un fallo (solo perdidas), por orden:
 1. IMPREVISTO: roja antes del 70' que rompe el plan (al equipo que el pick necesitaba, o a cualquiera
    si el pick no dependía de un lado), o el jugador del prop sustituido antes del 60'.
@@ -46,7 +51,7 @@ import re
 import sqlite3
 import sys
 import unicodedata
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -56,7 +61,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 LATE_MINUTE = 88          # gol «tardío»: minuto 88 o descuento
 RED_MINUTE = 70           # roja que rompe el plan: antes del 70'
 SUB_MINUTE = 60           # jugador del prop sustituido antes del 60'
@@ -292,6 +297,18 @@ def load_view(db_path: Path, outputs_root: Path) -> dict[str, Any]:
 
     with read_only_sqlite():
         return picks_view.list_picks(db_path, outputs_root=outputs_root)
+
+
+def saved_firsts(db_path: Path) -> dict[str, dict[str, Any]]:
+    """{paquete: primero guardado antes de empezar} de `batch_first_picks`. Vacío si la tabla aún no existe."""
+    with read_only_sqlite(), closing(sqlite3.connect(db_path)) as conn:
+        try:
+            rows = _rows(conn, "SELECT packet_id, fixture_id, selection_id, score, lock_utc FROM batch_first_picks")
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            return {}
+    return {r["packet_id"]: r for r in rows}
 
 
 def collect_open(db_path: Path, view: dict[str, Any], *, now_utc: str | None = None) -> list[dict[str, Any]]:
@@ -913,9 +930,53 @@ def _drop_heading(text: str | None, pick: dict[str, Any]) -> str | None:
     return text[m.end():] if m and m.group(1).endswith(str(pick.get("seleccion"))) else text
 
 
+def _batch_start(match: dict[str, Any]) -> datetime | None:
+    """Hora programada del lote en Madrid."""
+    from bet_engine.ledger import epoch
+
+    try:
+        dt = datetime.fromisoformat(str(match.get("hour_madrid")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.astimezone(epoch.MADRID) if dt.tzinfo else dt.replace(tzinfo=epoch.MADRID)
+
+
+def add_batches(entries: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]],
+                firsts: dict[str, dict[str, Any]], now_utc: str) -> None:
+    """Añade los campos del lote a cada pick público. `entries` = (partido interno, pick interno, pick público)."""
+    from bet_engine.ledger import pick_validity
+
+    starts = sorted({s for m, _, _ in entries if (s := _batch_start(m))})
+    names: dict[datetime, str] = {}
+    per_day: dict[str, int] = {}
+    for s in starts:
+        day = s.date().isoformat()
+        per_day[day] = per_day.get(day, 0) + 1
+        names[s] = f"{day}-{per_day[day]}"
+    saved: dict[datetime, dict[str, dict[str, Any]]] = {}
+    for m, _, _ in entries:
+        s, row = _batch_start(m), firsts.get(m.get("packet_id") or "")
+        if s and row:
+            saved.setdefault(s, {})[m["packet_id"]] = row
+    for m, pick, pub in entries:
+        s = _batch_start(m)
+        rows = list(saved.get(s, {}).values()) if s else []
+        # Dos paquetes de la misma hora: un solo primero, el de más puntuación entre los ya guardados.
+        best = max((r for r in rows if r.get("fixture_id") is not None),
+                   key=lambda r: (r.get("score") or 0.0, str(r["packet_id"])), default=None)
+        pub.update({
+            "lote": names.get(s), "lote_hora": s.strftime("%H:%M") if s else None,
+            "mayor_puntuacion": bool(best and (best["fixture_id"], best["selection_id"]) == (
+                m.get("fixture_id"), pick.get("selection_id"))) if rows else None,
+            # Con dos paquetes solo es fija cuando ninguno puede cambiar ya.
+            "mayor_puntuacion_fija": all(pick_validity.has_started(r["lock_utc"], now_utc) for r in rows) if rows else None,
+        })
+
+
 def open_matches(matches: list[dict[str, Any]], notes: dict[str, Any], *, epoch_start: date | None = None,
-                 published: Iterable[str] = ()) -> list[dict[str, Any]]:
-    """`abiertos`: por hora de inicio. `published` = claves de pick ya liquidadas, que no pueden repetirse aquí."""
+                 published: Iterable[str] = (), entries: list[tuple] | None = None) -> list[dict[str, Any]]:
+    """`abiertos`: por hora de inicio. `published` = claves de pick ya liquidadas, que no pueden repetirse aquí.
+    `entries` recoge cada pick para ponerle después su lote (`add_batches`)."""
     skip, out = set(published), []
     for m in sorted(matches, key=lambda x: (x.get("kickoff_utc") or x.get("kickoff_madrid") or "")):
         kickoff = m.get("kickoff_utc") or m.get("kickoff_madrid")
@@ -939,6 +1000,8 @@ def open_matches(matches: list[dict[str, Any]], notes: dict[str, Any], *, epoch_
                      # Hora en que el pick entró en el ledger; null si no consta, nunca la de exportación.
                      "registrado_utc": _iso_utc(pick.get("registrado_utc")), "por_que": _without_private_names(why)},
         })
+        if entries is not None:
+            entries.append((m, pick, out[-1]["pick"]))
     return out
 
 
@@ -981,12 +1044,15 @@ def summarize(picks: list[dict[str, Any]], day_of: dict[str, str]) -> dict[str, 
 
 
 def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None = None, notes: dict[str, Any] | None = None,
-          epoch_start: date | None = None, generated_utc: str | None = None) -> dict[str, Any]:
+          epoch_start: date | None = None, generated_utc: str | None = None,
+          firsts: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Documento público a partir de la estructura de `collect` (función pura: los tests la usan directamente)."""
     notes = {k: v for k, v in (notes or {}).items() if not str(k).startswith("_")}
     out_matches = []
     day_of: dict[str, str] = {}
     late = 0
+    generated_utc = generated_utc or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    entries: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
     for m in sorted(matches, key=lambda x: (x.get("kickoff_utc") or x.get("kickoff_madrid") or "")):
         day = _madrid_day(m.get("kickoff_utc") or m.get("kickoff_madrid"))
         if epoch_start is not None and (day is None or day < epoch_start.isoformat()):
@@ -999,6 +1065,7 @@ def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None =
         if not picks:
             continue
         pub = [public_pick(m, p, notes) for p in picks]
+        entries.extend((m, p, out) for p, out in zip(picks, pub))
         pub.sort(key=lambda p: (p["grupo"] != "principal", p["subtipo"]))
         for p in pub:
             day_of[p["clave"]] = day or "sin-fecha"
@@ -1017,9 +1084,11 @@ def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None =
         if p.get("fallo"):
             fails[p["fallo"]["tipo"]] = fails.get(p["fallo"]["tipo"], 0) + 1
     days = [m["fecha"] for m in out_matches if m["fecha"]]
+    abiertos = open_matches(open_ or [], notes, epoch_start=epoch_start, published=day_of, entries=entries)
+    add_batches(entries, firsts or {}, generated_utc)
     return {
         "version": SCHEMA_VERSION,
-        "generado_utc": generated_utc or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "generado_utc": generated_utc,
         "desde": epoch_start.isoformat() if epoch_start else (min(days) if days else None),
         "hasta": max(days) if days else None,
         "resumen_principal": summarize(principal, day_of),
@@ -1027,7 +1096,7 @@ def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None =
         "etiquetas_fallo": FAILURE_LABELS,
         # Partidos cuyo pick no se publica porque entró en el registro con el partido empezado.
         "excluidos": {"fuera_de_plazo": late},
-        "abiertos": open_matches(open_ or [], notes, epoch_start=epoch_start, published=day_of),
+        "abiertos": abiertos,
         "partidos": out_matches,
     }
 
@@ -1055,7 +1124,8 @@ def _iso_utc(value: Any) -> str | None:
 # ------------------------------------------------------------------------------------- privacidad
 
 _PRIVATE_PATTERNS = (re.compile(r"/Users/|/home/|[A-Za-z]:\\\\"), re.compile(r"@[\w.-]+\.\w{2,}"),
-                     re.compile(r"\.sqlite|\.md\b|resultado_cierre|outputs/"))
+                     re.compile(r"\.sqlite|\.md\b|resultado_cierre|outputs/"),
+                     re.compile(r"\b[0-9a-f]{32}\b"))  # id interno de paquete
 _PRIVATE_NAMES = re.compile(r"(?i)\b(?:yo ?sports|bwin|kambi|pinnacle|bet365|betfair|william hill|codere|sportium|"
                             r"winamax|claude[ _]code|deepseek|gemini|perplexity)\b")
 _PRIVATE_KEYS = {"fixture_id", "selection_id", "id", "analista", "analista_origen", "analyst", "response_path",
@@ -1106,7 +1176,8 @@ def main(argv: list[str] | None = None) -> int:
             notes_path = None
     view = load_view(args.db, args.outputs_root)
     open_ = collect_open(args.db, view)
-    doc = build(collect(args.db, args.outputs_root, view), open_=open_, notes=load_notes(notes_path), epoch_start=epoch.start())
+    doc = build(collect(args.db, args.outputs_root, view), open_=open_, notes=load_notes(notes_path), epoch_start=epoch.start(),
+                firsts=saved_firsts(args.db))
     problems = privacy_problems(doc)
     if problems:
         print("ERROR: el historial público contiene datos privados:", *problems[:20], sep="\n  ", file=sys.stderr)

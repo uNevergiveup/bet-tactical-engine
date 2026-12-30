@@ -2766,13 +2766,18 @@ def _prop_starter_status(row: dict, player_name: str) -> str:
     return "NO_ENCONTRADO"
 
 
-def _engine_numbers_row(args: argparse.Namespace, row: dict, selection_id: str) -> dict | None:
-    """Fila de `numeros_motor.json` (escrito por el refresh) para la selección, o None."""
+def _engine_numbers_rows(args: argparse.Namespace, row: dict) -> list[dict]:
+    """Filas de `numeros_motor.json` (escrito por el refresh) del partido; [] si no existe."""
     cierre_dir = args.cierre_json.expanduser().resolve().parent
     path = Path(row.get("engine_numbers") or cierre_dir / str(args.fixture_id) / "numeros_motor.json")
     if not path.is_file():
-        return None
-    return next((r for r in _read_json(path).get("filas") or [] if r.get("selection_id") == selection_id), None)
+        return []
+    return _read_json(path).get("filas") or []
+
+
+def _engine_numbers_row(args: argparse.Namespace, row: dict, selection_id: str) -> dict | None:
+    """Fila de `numeros_motor.json` para la selección, o None."""
+    return next((r for r in _engine_numbers_rows(args, row) if r.get("selection_id") == selection_id), None)
 
 
 def _register_llm_pick(args: argparse.Namespace, row: dict, block: dict, response_path: Path) -> tuple[int, str]:
@@ -2978,7 +2983,7 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
     AJUSTE_LLM ocupa la clave (fixture, refresh, selección)."""
     from bet_engine.context import backup_pick
     from bet_engine.context.engine_numbers import adjusted_probability
-    from bet_engine.ledger import llm_pivots
+    from bet_engine.ledger import llm_pivots, pinnacle_mark
 
     backup = block["pick_respaldo"]
     catalog_path = _cierre_catalog_path(args, row)
@@ -3017,7 +3022,9 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
     pick.update({"p_model": None if numbers.get("aviso_motor") else numbers.get("p_motor"),
                  "p_llm": p_llm, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
                  "p_price": numbers.get("p_solo_precio"),
-                 "context_pp": context_pp})
+                 "context_pp": context_pp,
+                 **pinnacle_mark.evaluate(numbers, _engine_numbers_rows(args, row), odd=pick["odd_at_pivot"],
+                                          captured_at_utc=pick.get("captured_at_utc"))})
     refresh_id = args.cierre_json.expanduser().resolve().parent.name
     lineup_note = _set_lineup_wait(args, row, backup, pick, f"{refresh_id}#{backup_pick.KIND_BACKUP}")
     counts = llm_pivots.record_pivots(

@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +35,11 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bet_engine.ledger import artifact_store, cache_sync, lifecycle, llm_pivots, metrics, odds_bands, paper_settlement, placed_bets, store, sync  # noqa: E402
+from bet_engine.ledger import artifact_store, cache_sync, lifecycle, llm_pivots, metrics, odds_bands, paper_settlement, placed_bets, settlement_timing, store, sync  # noqa: E402
 from bet_engine.ledger.match_facts import FactsLookup  # noqa: E402
+
+# Marcadores guardados con huecos: solo se vuelven a pedir los de los últimos días.
+RECHECK_WINDOW = timedelta(days=3)
 
 _QUERY_VIEWS = (
     "v_resultados_completos",
@@ -102,14 +106,25 @@ def fetch_scores(db_path: Path | str, *, max_api_calls: int = 10, now_utc: str |
     que tienen observaciones sin liquidar, para que `settle-paper` pueda cerrarlas."""
     from bet_engine.acquisition.deep_api import api_client
 
-    pending = paper_settlement.pending_fixture_ids(db_path, now_utc=now_utc, outputs_root=_ROOT / "outputs")
-    pending = sorted(set(pending) | {
-        r["fixture_id"] for r in llm_pivots.pivots(db_path, "settlement_status IS NULL")
-        if paper_settlement._find_final_score(_ROOT / "outputs", r["fixture_id"], db_path) is None})
-    if not pending:
+    outputs = _ROOT / "outputs"
+    now = settlement_timing.parse_utc(now_utc) or datetime.now(timezone.utc)
+    pending = set(paper_settlement.pending_fixture_ids(db_path, now_utc=now_utc, outputs_root=outputs))
+    recheck: set[int] = set()
+    for r in llm_pivots.pivots(db_path, "settlement_status IS NULL OR settlement_status = 'NOT_SUPPORTED'"):
+        kickoff = settlement_timing.parse_utc(r.get("kickoff_utc"))
+        if kickoff is None or now < kickoff + settlement_timing.FIRST_CHECK:
+            continue
+        if paper_settlement._find_final_score(outputs, r["fixture_id"], db_path) is None:
+            if r.get("settlement_status") is None:
+                pending.add(r["fixture_id"])
+        elif (now < kickoff + RECHECK_WINDOW and r.get("market_family") in settlement_timing.SUPPORTED_FAMILIES
+              and settlement_timing.needs_recheck(paper_settlement._final_score_doc(outputs, r["fixture_id"]), kickoff)):
+            recheck.add(r["fixture_id"])
+    if not pending and not recheck:
         return {"requested": 0, "written": 0}
-    with api_client(_ROOT, confirm_external=True, max_calls=max_api_calls) as client:
-        return paper_settlement.fetch_final_scores(client, pending, outputs_root=_ROOT / "outputs")
+    with api_client(_ROOT, confirm_external=True, max_calls=max_api_calls, fresh=True) as client:
+        res = paper_settlement.fetch_final_scores(client, sorted(pending), outputs_root=outputs, recheck=recheck)
+        return {**res, "llamadas_api": client.new_calls}
 
 
 def ingest_shortlist(
@@ -695,6 +710,11 @@ def main(argv: list[str] | None = None) -> int:
             for name, val in bk["lineup_signals"].items():
                 print(f"  Señal del once {name}: registrados {val['registered']} · liquidados {val['settled']} · acierto "
                       f"{val['hit_rate']} · exige {val['implied_by_odds']}")
+            for group, title in (("por_estado", "Pinnacle"), ("por_tramo", "Pinnacle, ventaja")):
+                for name, val in bk["pinnacle"][group].items():
+                    print(f"  {title} {name}: registrados {val['registered']} · liquidados {val['settled']} · acierto "
+                          f"{val['hit_rate']} · exige {val['implied_by_odds']} · beneficio {val['profit_units_flat']} · "
+                          f"{val['gate']}")
             print()
             for line in _review_checkpoint_lines(db, bk):
                 print(line)

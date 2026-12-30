@@ -70,7 +70,24 @@ TEAM_SPLIT_FAMILIES = frozenset({
     "CORNERS_TEAM_H2", "CORNERS_RANGE_TEAM", "CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2",
     "CORNERS_HANDICAP_3W",
 })
-NO_DATA_PUSH_FAMILIES = RESULT_FAMILIES | TEAM_SPLIT_FAMILIES
+# Familias que dependen del modelo de goles de 1.ª parte sin recalibración de tasa (auditoría del lote
+# 2026-12-29, Hapoel Petah Tikva–Maccabi Haifa y Gil Vicente–Arouca): `GOALS_H1` quedó sin el `level`/`stretch`
+# de 90', empuja al Menos en el 87 % del lote 20:00 y en 288 partidos con motor >= mercado + 5 pp en
+# `h1_under_1_5_goals` dio 66,6 % frente a 59,7 % real (-7,1 u); en 15.047 observaciones liquidadas el empuje
+# +DATOS empeora el Brier frente al precio sin margen en las cuatro familias. Su ancla es el precio sin margen.
+H1_GOAL_FAMILIES = frozenset({
+    "GOALS_H1", "BTTS_H1", "GOAL_IN_HALF", "GOALS_BOTH_HALVES",
+})
+NO_DATA_PUSH_FAMILIES = RESULT_FAMILIES | TEAM_SPLIT_FAMILIES | H1_GOAL_FAMILIES
+
+
+def is_h1_asian_total(family: Any, canonical_key: Any = None, market_header: Any = None) -> bool:
+    if str(family or "").upper() != "ASIAN_TOTAL":
+        return False
+    if str(canonical_key or "").startswith("gd_asian_total_h1_"):
+        return True
+    hdr = str(market_header or "").lower()
+    return "1ª parte" in hdr or "1.ª parte" in hdr or "1a parte" in hdr
 
 # Límites del ajuste de contexto (CLAUDE.md §2, PICK_LLM). Un factor es un hecho de entrenador
 # (baja, sistema, incentivo, descanso, clima, árbitro) que el precio puede no recoger.
@@ -111,7 +128,8 @@ def blend_with_data(price_p: float, p_model: float | None, sample_n: float | Non
 def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_level: str | None, *,
                p_engine: float | None = None, sample_n: float | None = None,
                price_p: float | None = None, price_source: str = ANCHOR_PRICE_MAX_2WAY,
-               family: str | None = None,
+               family: str | None = None, canonical_key: str | None = None,
+               market_header: str | None = None,
                ) -> tuple[float | None, str | None]:
     """(probabilidad, fuente) de partida para el ajuste de contexto.
 
@@ -129,8 +147,8 @@ def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_l
         base, source = float(price_p), price_source
     else:
         return None, None
-    if str(family or "").upper() in NO_DATA_PUSH_FAMILIES:
-        sample_n = None  # resultado o por equipo: sin empuje de datos (ver NO_DATA_PUSH_FAMILIES)
+    if str(family or "").upper() in NO_DATA_PUSH_FAMILIES or is_h1_asian_total(family, canonical_key, market_header):
+        sample_n = None  # resultado, por equipo o goles 1.ª parte: sin empuje de datos (ver NO_DATA_PUSH_FAMILIES)
     p, weight = blend_with_data(base, p_model, sample_n)
     return p, (source + ANCHOR_BLEND_SUFFIX if weight > 0 else source)
 
@@ -277,7 +295,9 @@ def build_engine_numbers(
             p_engine=_num((qd or {}).get("p_model")) if (qd or {}).get("p_model_raw") is not None else None,
             sample_n=_sample_gate(option, qd),
             price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None,
-            family=entry.get("market_family"))
+            family=entry.get("market_family"),
+            canonical_key=key,
+            market_header=entry.get("market_header_literal"))
         blocking = list((qd or {}).get("blocking_reasons") or [])
         price_only = p_fair if p_fair is not None else prop_anchor(odd, max_margin)[0]
         rows.append({
@@ -639,7 +659,9 @@ def preselection_numbers(options: list[dict[str, Any]]) -> dict[str, dict[str, A
                 p_engine=_num(qp.get("p_model")) if qp.get("p_model_raw") is not None else None,
                 sample_n=_sample_gate({}, qp),
                 price_p=prop_anchor(odd, max_margin)[0] if p_fair is None else None,
-                family=opt.get("market_family"))
+                family=opt.get("market_family"),
+                canonical_key=opt.get("canonical_key"),
+                market_header=opt.get("market_header_literal"))
             stake_possible = str(level or "") in CALIBRATED_LEVELS
         if anchor is None:
             continue

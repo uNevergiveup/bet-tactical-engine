@@ -74,6 +74,39 @@ class FrozenTest(LaneConfig):
         self.assertNotIn("stake", line)
         self.assertIn("ancla 52.0 %", line)
 
+    def test_preselection_switches_to_main_pick_and_diversifies_themes_when_frozen(self):
+        import prematch_hour_batch as batch
+
+        opts = [
+            {"selection_id": f"G{i}", "market_family": "GOALS_FT", "canonical_key": f"over_{i}_5_goals",
+             "market_header_literal": "Total de goles", "selection_literal": f"Más de {i},5", "odd": "1.45",
+             "target_scope": "MATCH", "quant_policy": {"p_model_raw": 0.70, "p_market_fair": 0.65},
+             "numeros_preseleccion": {"ancla": 0.66, "fuente": "MERCADO_SIN_MARGEN+DATOS", "pp_para_pick_llm": 5.5}}
+            for i in range(4)
+        ] + [
+            {"selection_id": "C1", "market_family": "CORNERS_TOTAL", "canonical_key": "over_8_5_corners",
+             "market_header_literal": "Total de córners", "selection_literal": "Más de 8,5", "odd": "1.48",
+             "target_scope": "MATCH", "quant_policy": {"p_model": 0.67, "p_market_fair": 0.63},
+             "numeros_preseleccion": {"ancla": 0.65, "fuente": "MODELO", "pp_para_pick_llm": 5.8}},
+            {"selection_id": "K1", "market_family": "CARDS_TOTAL", "canonical_key": "over_3_5_cards",
+             "market_header_literal": "Total de tarjetas", "selection_literal": "Más de 3,5", "odd": "1.50",
+             "target_scope": "MATCH", "quant_policy": {"p_model_raw": 0.66, "p_market_fair": 0.62},
+             "numeros_preseleccion": {"ancla": 0.64, "fuente": "MODELO", "pp_para_pick_llm": 6.0}},
+        ]
+        row = {"fixture_id": 999, "home": "Local", "away": "Visitante", "status": "REVISABLE",
+               "catalog_by_family": {"GOALS_FT": 4, "CORNERS_TOTAL": 2, "CARDS_TOTAL": 2},
+               "priced_and_linked_options": opts}
+        txt = "\n".join(batch._preselection_reach_lines([row], value_frozen=True))
+        self.assertIn("Pick Principal", txt)
+        self.assertIn("córners, tarjetas", txt)
+        self.assertIn("`C1` [CORNERS_TOTAL]", txt)
+        self.assertIn("`K1` [CARDS_TOTAL]", txt)
+        # Máximo 2 filas de goles cuando hay córners y tarjetas aptos.
+        self.assertIn("`G0`", txt)
+        self.assertIn("`G1`", txt)
+        self.assertNotIn("`G2`", txt)
+        self.assertIn("Pick Principal", batch._stake_reach_note(value_frozen=True))
+
 
 class MissingConfigTest(LaneConfig):
     config = None

@@ -179,6 +179,30 @@ class FlowTest(unittest.TestCase):
         self.check(_block(..., respaldo_descartado="juega"), "r02", xi=True)
         self.assertIsNone(self.previous())
 
+    def test_key_player_alert_on_xi_and_close_capture_withdrawal(self):
+        """Auditoría 2026-12-30 (Newport–Shrewsbury): Kion Etete sostenía el mecanismo del respaldo, no salió en el XI
+        y la casa retiró su cuota de goleador en close_capture."""
+        from bet_engine.context import lineup_dependency
+
+        once_kp = {"prensa_contradictoria": [], "senales": ["VETO_POR_XI"], "jugadores_clave": ["Kion Etete"]}
+        self.check(_block(backup(once_kp, reason="Juego directo a Kion Etete contra tres centrales")), "r01")
+        prev = self.previous()
+        lineup = {"confirmed_complete_22": True, "api_roster": [
+            {"name": "Harrison Biggins", "role": "TITULAR"},
+            {"name": "Shaquille Gwengwe", "role": "TITULAR"},
+            {"name": "Kion Etete", "role": "SUPLENTE"},
+        ]}
+        txt = "\n".join(hb._previous_backup_lines(prev, lineup=lineup))
+        self.assertIn("ALERTA VETO XI EN PICK PRINCIPAL", txt)
+        self.assertIn("Kion Etete (SUPLENTE)", txt)
+
+        b_row = llm_pivots.pivots(self.db, "kind = 'RESPALDO'")[0]
+        withdrawn_rows = [{"kind": "PICK_SECUNDARIO", "market_family": "PLAYER_SCORER",
+                           "market_header_literal": "Goleadores", "selection_literal": "Kion Etete"}]
+        alerts = lineup_dependency.withdrawn_key_players(b_row, withdrawn_rows)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual((alerts[0]["jugador"], alerts[0]["motivo"]), ("Kion Etete", "PROP_RETIRADO_POR_LA_CASA"))
+
 
 class OldRowsTest(unittest.TestCase):
     def test_rows_before_the_rule_keep_working(self):

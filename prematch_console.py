@@ -791,30 +791,57 @@ def _ledger_cli(root: Path):
 
 
 def _fetch_scores_for_picks(args: argparse.Namespace, db: Path) -> dict[str, Any]:
-    """Marcadores solo de los partidos con picks de `--date/--days` que ya deberían haber terminado
-    (inicio + 2 h) y aún no tienen marcador guardado: una llamada cubre 20 partidos."""
+    """Marcadores solo de los partidos con picks de `--date/--days` que ya pueden haber terminado
+    (`settlement_timing.FIRST_CHECK`) y aún no tienen marcador guardado, más los terminados a los que les
+    faltaban datos para algún pick: una llamada cubre 20 partidos."""
     from bet_engine.acquisition.deep_api import api_client
-    from bet_engine.ledger import paper_settlement, picks_view
+    from bet_engine.ledger import paper_settlement, picks_view, settlement_timing
 
     outputs = Path(args.root) / "outputs"
     date_from, date_to = picks_view.date_window(args.date, args.days)
     doc = picks_view.list_picks(db, date_from=date_from, date_to=date_to, outputs_root=outputs)
-    limit = datetime.now(timezone.utc) - timedelta(hours=2)
-    ids = []
+    limit = datetime.now(timezone.utc) - settlement_timing.FIRST_CHECK
+    ids, recheck = [], []
     for m in doc["matches"]:
         kickoff = picks_view._parse_dt(m.get("kickoff_utc") or m.get("kickoff_madrid"))
-        if m.get("marcador") is None and kickoff is not None and kickoff <= limit:
+        if kickoff is None or kickoff > limit:
+            continue
+        if m.get("marcador") is None:
             ids.append(m["fixture_id"])
-    if not ids:
+        elif (any(p["vigente"] and p["liquidacion"] in (None, "SIN_LIQUIDACION")
+                  and p["familia"] in settlement_timing.SUPPORTED_FAMILIES for p in m["picks"])
+              and settlement_timing.needs_recheck(
+                  paper_settlement._final_score_doc(outputs, m["fixture_id"]), kickoff)):
+            recheck.append(m["fixture_id"])
+    if not ids and not recheck:
         return {"requested": 0, "written": 0, "fixtures": []}
-    with api_client(Path(args.root), confirm_external=True, max_calls=args.max_api_calls) as client:
-        res = paper_settlement.fetch_final_scores(client, sorted(ids), outputs_root=outputs)
-    return {**res, "fixtures": sorted(ids)}
+    with api_client(Path(args.root), confirm_external=True, max_calls=args.max_api_calls, fresh=True) as client:
+        res = paper_settlement.fetch_final_scores(client, sorted(ids), outputs_root=outputs, recheck=recheck)
+        return {**res, "fixtures": sorted([*ids, *recheck]), "llamadas_api": client.new_calls}
+
+
+def _unsettled(args: argparse.Namespace, db: Path, fetched: dict[str, Any] | None,
+               settled: dict[str, Any]) -> list[dict[str, Any]]:
+    """Partidos empezados de `--date/--days` (sin fecha: ayer y hoy) con picks sin liquidar, y por qué."""
+    from bet_engine.ledger import match_orientation, paper_settlement, picks_view, settlement_timing
+
+    outputs = Path(args.root) / "outputs"
+    date_from, date_to = picks_view.date_window(args.date, args.days if args.date else 2)
+    matches = picks_view.list_picks(db, date_from=date_from, date_to=date_to, outputs_root=outputs)["matches"]
+    summaries = {}
+    for m in matches:
+        doc = paper_settlement._final_score_doc(outputs, m["fixture_id"]) if m.get("marcador") else None
+        if isinstance(doc, dict) and isinstance(doc.get("match_summary"), dict):
+            summaries[m["fixture_id"]] = match_orientation.drop_empty_stats(doc["match_summary"])
+    return settlement_timing.unsettled_matches(
+        matches, now=datetime.now(timezone.utc), fetched=fetched, summaries=summaries,
+        mismatched=settled.get("equipos_no_coinciden") or [])
 
 
 def cmd_results_settle(args: argparse.Namespace, steps) -> int:
     """Marcadores finales y liquidación de lo ya jugado: `settle-paper [--fetch-scores]` con contrato JSON.
     Sin `--confirm-external` solo liquida con los marcadores que ya están en disco (sin red)."""
+    from bet_engine.ledger import settlement_timing
     from bet_engine.ledger.store import default_db_path
 
     cli = _ledger_cli(args.root)
@@ -834,17 +861,25 @@ def cmd_results_settle(args: argparse.Namespace, steps) -> int:
             f"{piv.get('settled', 0)} pivotes · sin marcador {settled.get('sin_marcador', 0)}"])
     for fid in settled.get("equipos_no_coinciden") or []:
         _human([f"AVISO partido {fid}: el marcador guardado es de otros equipos; no se liquida"])
+    for fid in (fetched or {}).get("marcador_distinto") or []:
+        _human([f"AVISO partido {fid}: API-Football da ahora otro marcador que el guardado; revísalo, no se cambia solo"])
+    unsettled = _unsettled(args, db, fetched, settled)
+    if unsettled:
+        _human(["Sin liquidar:", *[f"- {r['texto']}" for r in unsettled]])
     counts = {"scores_requested": (fetched or {}).get("requested", 0), "scores_new": (fetched or {}).get("written", 0),
               "settled": settled.get("settled", 0), "void": settled.get("void", 0),
               "resettled": settled.get("resettled", 0), "pivots_settled": piv.get("settled", 0),
-              "sin_marcador": settled.get("sin_marcador", 0)}
+              "sin_marcador": settled.get("sin_marcador", 0),
+              "sin_liquidar": len({r["fixture_id"] for r in unsettled}),
+              "llamadas_api": (fetched or {}).get("llamadas_api", 0)}
     errors = (fetched or {}).get("errors") or []
     record("results-settle", "COMPLETED", "RESULTS_SETTLED" if args.confirm_external else "SETTLED_LOCAL_ONLY",
            counts, {"db": db},
            next_action=None if args.confirm_external else {
                "command": "results-settle --confirm-external",
                "hint": "Sin --confirm-external no se piden marcadores nuevos a API-Football."},
-           data={"fetch": fetched, "settle": settled, "errors": errors})
+           data={"fetch": fetched, "settle": settled, "errors": errors, "sin_liquidar": unsettled,
+                 "texto_ayuda": settlement_timing.HELP_TEXT})
     return 0
 
 

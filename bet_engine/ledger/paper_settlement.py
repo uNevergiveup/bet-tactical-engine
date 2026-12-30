@@ -14,11 +14,12 @@ que ya usa `ingest_settlement_doc`, sin duplicarlo).
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
-from bet_engine.ledger import artifact_store, match_orientation, store
+from bet_engine.ledger import artifact_store, match_orientation, settlement_timing, store
 from bet_engine.ledger.sync import _map_outcome
 from bet_engine.ledger.match_facts import FactsLookup, detail_summary
 from bet_engine.markets.goal_grid_settlement import NOT_SUPPORTED, PUSH
@@ -47,7 +48,8 @@ def final_scores_dir(outputs_root: Path) -> Path:
 
 
 def pending_fixture_ids(db_path: Path | str, *, now_utc: str | None = None,
-                        min_hours_after_kickoff: float = 2.25, outputs_root: Path | str | None = None) -> list[int]:
+                        min_hours_after_kickoff: float = settlement_timing.FIRST_CHECK_HOURS,
+                        outputs_root: Path | str | None = None) -> list[int]:
     """Fixtures con observaciones sin liquidar, ya jugados (kickoff + holgura) y sin marcador local."""
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     now = _parse_iso(now_utc) or datetime.now(timezone.utc)
@@ -64,17 +66,53 @@ def pending_fixture_ids(db_path: Path | str, *, now_utc: str | None = None,
     return sorted(out)
 
 
-def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str | None = None) -> dict[str, Any]:
+def _read_saved(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _write_doc(path: Path, doc: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _completed(saved: dict[str, Any], fresh: dict[str, Any], fetched_at: Any) -> dict[str, Any] | None:
+    """Marcador guardado con los datos que le faltaban; None si la consulta nueva da otro marcador u otros equipos."""
+    old = saved.get("match_summary")
+    new = fresh.get("match_summary")
+    ids = (old.get("team_ids") or {}) if isinstance(old, dict) else {}
+    if None not in (ids.get("home"), ids.get("away")):
+        new = match_orientation.orient_summary(new, (ids["home"], ids["away"]))
+    score = saved["final_score"]
+    if not isinstance(new, dict) or list(new.get("fulltime") or []) != [score["hg"], score["ag"]]:
+        return None
+    return {**saved, "match_summary": settlement_timing.fill_gaps(old, new),
+            "source": {**(saved.get("source") or {}), "rechecked_at_utc": fetched_at}}
+
+
+def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str | None = None, *,
+                       recheck: Iterable[int] = ()) -> dict[str, Any]:
     """Pide el marcador final de `fixture_ids` a API-Football en lotes de 20 (`fixtures?ids=`) con
     el cliente `prematch_phase1.Phase1ApiClient` (presupuesto y confirmación externa propios) y
     escribe `outputs/ledger/final_scores/<fid>/liquidacion.json` solo con `final_score` de los
     partidos terminados (FT/AET/PEN). Usa siempre `score.fulltime` (90'+descuento, como liquida
-    Bwin), nunca `goals` (incluye prórroga). Append-only: no reescribe un marcador ya guardado."""
+    Bwin), nunca `goals` (incluye prórroga). Un marcador ya guardado no se cambia; con `recheck` se vuelve a
+    pedir para rellenar los datos que le faltaban (`settlement_timing.fill_gaps`). Los no terminados
+    van en `estados` con su estado de API-Football y no dejan nada en disco."""
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     folder = final_scores_dir(root)
-    # Un marcador ya guardado no se vuelve a pedir (p. ej. el que se descarta por equipos distintos).
-    fixture_ids = [f for f in fixture_ids if not (folder / str(f) / "liquidacion.json").is_file()]
-    counters = {"requested": len(fixture_ids), "written": 0, "not_finished": 0, "missing": 0, "errors": []}
+    # Un marcador ya guardado no se vuelve a pedir (p. ej. el que se descarta por equipos distintos), salvo
+    # para completarlo. Un archivo que no sea de un partido terminado no cuenta como guardado.
+    recheck = set(recheck)
+    saved = {f: doc for f in {*fixture_ids, *recheck}
+             if settlement_timing.is_final(doc := _read_saved(folder / str(f) / "liquidacion.json"))}
+    fixture_ids = sorted({f for f in fixture_ids if f not in saved} | (recheck & set(saved)))
+    counters = {"requested": len(fixture_ids), "written": 0, "not_finished": 0, "missing": 0, "errors": [],
+                "rechecked": len(recheck & set(saved)), "completed": 0, "estados": {}, "marcador_distinto": []}
     written: list[tuple[Path, int]] = []
     for start in range(0, len(fixture_ids), 20):
         batch = fixture_ids[start:start + 20]
@@ -89,16 +127,15 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
             if fid not in batch:
                 continue
             seen.add(fid)
-            status = ((fx.get("fixture") or {}).get("status") or {}).get("short")
+            api_status = (fx.get("fixture") or {}).get("status") or {}
+            status = api_status.get("short")
             fulltime = (fx.get("score") or {}).get("fulltime") or {}
             hg, ag = fulltime.get("home"), fulltime.get("away")
-            if status not in ("FT", "AET", "PEN") or not isinstance(hg, int) or not isinstance(ag, int):
+            if status not in settlement_timing.FINISHED or not isinstance(hg, int) or not isinstance(ag, int):
                 counters["not_finished"] += 1
+                counters["estados"][fid] = {"estado": status, "minuto": api_status.get("elapsed")}
                 continue
             path = folder / str(fid) / "liquidacion.json"
-            if path.is_file():
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
             # P7: guarda también descanso y córners/tarjetas por equipo (misma respuesta, sin
             # llamadas extra) para liquidar mitades, córners y tarjetas.
             doc = {"schema_version": "1.1-final-score-and-match-summary", "fixture_id": fid,
@@ -106,9 +143,15 @@ def fetch_final_scores(client, fixture_ids: list[int], outputs_root: Path | str 
                    "match_summary": detail_summary(fx),
                    "source": {"endpoint": "fixtures", "parameters": result.params,
                               "fetched_at_utc": result.fetched_at_utc}}
-            with path.open("x", encoding="utf-8") as fh:
-                json.dump(doc, fh, ensure_ascii=False, indent=2)
-            counters["written"] += 1
+            if fid in saved:
+                doc = _completed(saved[fid], doc, result.fetched_at_utc)
+                if doc is None:  # nunca se corrige solo: puede haber picks liquidados con el guardado
+                    counters["marcador_distinto"].append(fid)
+                    continue
+                counters["completed"] += doc["match_summary"] != saved[fid].get("match_summary")
+            else:
+                counters["written"] += 1
+            _write_doc(path, doc)
             written.append((path, fid))
         counters["missing"] += len(set(batch) - seen)
     # 2026-12-18: copia en el ledger (`artifact_store`), para leerlo aunque se limpie outputs/.
@@ -141,9 +184,8 @@ def _find_final_score(outputs_root: Path, fixture_id: int, db_path: Path | str |
             doc, match_orientation.reference_ids(ref_db, [fixture_id]).get(fixture_id))
         if doc is None:  # otros equipos: mejor sin liquidar que un resultado dudoso
             return None
-        score = doc.get("final_score") or {}
-        if isinstance(score.get("hg"), int) and isinstance(score.get("ag"), int):
-            return {"hg": score["hg"], "ag": score["ag"]}
+        if settlement_timing.is_final(doc):
+            return {"hg": doc["final_score"]["hg"], "ag": doc["final_score"]["ag"]}
     for path in outputs_root.rglob("liquidacion.json"):
         if path.parent.name != str(fixture_id):
             continue
@@ -151,10 +193,8 @@ def _find_final_score(outputs_root: Path, fixture_id: int, db_path: Path | str |
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        score = doc.get("final_score") or {}
-        hg, ag = score.get("hg"), score.get("ag")
-        if isinstance(hg, int) and isinstance(ag, int) and not isinstance(hg, bool) and not isinstance(ag, bool):
-            return {"hg": hg, "ag": ag}
+        if settlement_timing.is_final(doc):
+            return {"hg": doc["final_score"]["hg"], "ag": doc["final_score"]["ag"]}
     return None
 
 
@@ -169,7 +209,7 @@ def settle_paper_observations(
     db_path: Path | str,
     *,
     now_utc: str | None = None,
-    min_hours_after_kickoff: float = 2.25,
+    min_hours_after_kickoff: float = settlement_timing.FIRST_CHECK_HOURS,
     outputs_root: Path | str | None = None,
 ) -> dict[str, int]:
     """Liquida contra datos ya conocidos localmente (nunca de red) las observaciones del
@@ -179,11 +219,13 @@ def settle_paper_observations(
     mitades), que se reintentan y solo se reescriben si ahora tienen resultado (`resettled`).
     Devuelve conteos `settled` (1/0), `void` (PUSH/empate en DNB...), `not_supported`
     (familia/clave sin cobertura), `sin_marcador` (no hay `liquidacion.json` local para ese
-    fixture), `too_early` (kickoff + holgura aún no pasa) y `resettled`.
+    fixture), `too_early` (kickoff + holgura aún no pasa), `resettled` y `waiting_data` (hay marcador pero
+    aún falta el dato que decide la fila: sigue pendiente, `settlement_timing.guard`).
     """
     root = Path(outputs_root) if outputs_root is not None else _default_outputs_root()
     now = _parse_iso(now_utc) or datetime.now(timezone.utc)
-    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0, "resettled": 0}
+    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0, "resettled": 0,
+                "waiting_data": 0}
     score_cache: dict[int, dict[str, int] | None] = {}
 
     pending = store.fetch_rows(db_path, "result IS NULL AND (settlement_status IS NULL OR settlement_status = '')")
@@ -216,6 +258,10 @@ def settle_paper_observations(
         outcome = settle_any(row.get("market_family"), row.get("canonical_key"), hg=score["hg"], ag=score["ag"],
                              facts=facts_for(fid, score), header=row.get("market_header_literal"),
                              literal=row.get("selection_literal"))
+        outcome = settlement_timing.guard(row.get("market_family"), outcome, facts_for.summaries.get(fid), kickoff, now)
+        if outcome == settlement_timing.WAITING:
+            counters["waiting_data"] += 1
+            continue
         sel = {"status": "SETTLED" if outcome in (True, False, PUSH) else NOT_SUPPORTED, "outcome": outcome}
         result, status = _map_outcome(sel)
         if is_retry and status == NOT_SUPPORTED:

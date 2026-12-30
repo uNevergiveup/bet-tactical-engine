@@ -11,9 +11,10 @@ cuando cambia el número o la fecha de los ficheros de la caché.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 INDEX_NAME = "referee_index.json"
 SCHEMA = "referee-index-v1"
@@ -153,14 +154,57 @@ def referee_profile(root: Path, referee: Any, *, before_utc: str | None = None, 
             "note": "Medias de la caché local de API-Football (partidos con estadísticas); muestra, no modelo."}
 
 
+_NAME_TOKEN = r"[A-ZÁÉÍÓÚÜÑ][a-záéíóúüñ'-]+"
+_FULL_NAME = rf"{_NAME_TOKEN}(?:\s+{_NAME_TOKEN}){{1,3}}"
+_REF_PATTERNS = (
+    re.compile(rf"(?i:(?:árbitr[oa]|colegiad[oa])(?:\s+principal)?\s+designad[oa]\s+es(?:\s+el\s+[a-záéíóúüñ]+|\s+la\s+[a-záéíóúüñ]+)?)\s+\*\*({_FULL_NAME})\*\*"),
+    re.compile(rf"(?i:señalan\s+a)\s+\*\*({_FULL_NAME})\*\*\s+(?i:como\s+(?:árbitr[oa]|colegiad[oa]))"),
+    re.compile(rf"(?i:designación(?:\s+oficial)?\s+de)\s+\*\*({_FULL_NAME})\*\*"),
+    re.compile(rf"(?i:\*\*(?:Árbitr[oa]|Colegiad[oa])(?:\s+principal)?\s*:\*\*)\s*\*\*?({_FULL_NAME})\*\*?"),
+    re.compile(rf"(?i:(?:árbitr[oa]|colegiad[oa])(?:\s+principal)?\s*:)\s*\*\*({_FULL_NAME})\*\*"),
+)
+_NO_REF_HINTS = ("no figuraba", "no figura", "sin designar", "no se ha publicado", "no disponible", "pendiente de designación")
+
+
+def extract_referee_from_research(texts: Iterable[str]) -> str | None:
+    """Extrae el árbitro principal nombrado en informes de research cuando API-Football aún trae `referee = null`
+    (94 % de los partidos a 24 h en la auditoría del 2026-12-29: Sapir Berman en Beitar–Sakhnin, Tom Reeves en
+    Birmingham–Cardiff). Ignora menciones marcadas `NO_VERIFICADO` sin nombre o de VAR."""
+    for raw in texts or ():
+        if not raw:
+            continue
+        # Prioriza la sección específica de árbitro si existe.
+        sec = re.search(r"(###[^\n]*(?:[Áá]rbitr|colegiad)[^\n]*\n.*?)(?=\n### |\n## |\Z)", raw, re.S)
+        scopes = [sec.group(1), raw] if sec else [raw]
+        for chunk in scopes:
+            first_para = chunk.strip().splitlines()[:6]
+            head_low = " ".join(first_para).lower()
+            if "**árbitro (no_verificado):**" in head_low and any(h in head_low for h in _NO_REF_HINTS):
+                continue
+            for pat in _REF_PATTERNS:
+                for m in pat.finditer(chunk):
+                    cand = m.group(1).strip()
+                    before_ctx = chunk[max(0, m.start() - 25):m.start()].lower()
+                    after_clause = chunk[m.end():min(len(chunk), m.end() + 25)].split(",")[0].split(";")[0].lower()
+                    if "var" in before_ctx or "en el var" in after_clause:
+                        continue
+                    if len(cand.split()) >= 2 and referee_key(cand):
+                        return cand
+    return None
+
+
 def referee_lines(profile: dict[str, Any] | None) -> list[str]:
     if not profile:
         return []
+    src_note = " (designación extraída del research; API-Football aún traía referee=null)" if profile.get("source") == "RESEARCH" else ""
     if profile.get("status") != "OK":
+        if profile.get("source") == "RESEARCH" and profile.get("referee"):
+            return [f"- Árbitro {profile['referee']}{src_note}: sin partidos con estadísticas en la caché local "
+                    f"({profile.get('status')}); usa las medias documentadas con fuente fiable en el informe."]
         return [f"- Árbitro {profile.get('referee') or 'sin designar'}: sin partidos con estadísticas en la caché "
                 f"({profile.get('status')})."]
     m, r = profile["means"], profile.get("vs_cache_mean") or {}
-    lines = [f"- Árbitro {profile['referee']}: {profile['n']} partidos en la caché ({', '.join(profile['leagues'][:4])}). "
+    lines = [f"- Árbitro {profile['referee']}{src_note}: {profile['n']} partidos en la caché ({', '.join(profile['leagues'][:4])}). "
              f"Por partido: {m['fouls']} faltas (×{r.get('fouls', '—')} la media), {m['yellow']} amarillas "
              f"(×{r.get('yellow', '—')}), {m['red']} rojas. Muestra descriptiva, no modelo."]
     reading = referee_market_reading(profile)

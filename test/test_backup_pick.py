@@ -153,9 +153,26 @@ class StrengthMotorTest(TestCase):
         # Por equipo: ancla = precio sin margen aunque haya muestra (antes 59 % con +DATOS en Dinamo U2,5).
         self.assertEqual(anchor_for(0.7331, 0.55, None, sample_n=20, family="GOALS_TEAM"), (0.55, "MERCADO_SIN_MARGEN"))
         self.assertEqual(anchor_for(0.80, 0.55, None, sample_n=20, family="CORNERS_HANDICAP_3W")[1], "MERCADO_SIN_MARGEN")
-        # Totales conservan el empuje.
+        # Totales a 90' conservan el empuje; los de 1.ª parte (2026-12-30) quedan en precio sin margen.
         p, source = anchor_for(0.65, 0.55, None, sample_n=20, family="GOALS_FT")
         self.assertTrue(source.endswith("+DATOS") and p > 0.55)
+        self.assertEqual(anchor_for(0.72, 0.59, None, sample_n=18, family="GOALS_H1"), (0.59, "MERCADO_SIN_MARGEN"))
+        self.assertEqual(anchor_for(0.68, 0.55, None, sample_n=18, family="GOALS_BOTH_HALVES"),
+                         (0.55, "MERCADO_SIN_MARGEN"))
+        self.assertEqual(anchor_for(0.60, 0.50, None, sample_n=18, family="ASIAN_TOTAL",
+                                    canonical_key="gd_asian_total_h1_under_125"), (0.50, "MERCADO_SIN_MARGEN"))
+
+    def test_h1_under_1_5_bias_silenced_and_not_catapulted_to_top(self):
+        """Auditoría 2026-12-30 (Hapoel PT–Maccabi Haifa): el motor de 1.ª parte inflaba Menos de 1,5 (+9,5 pp)
+        y lo subía al top de la tabla de respaldo por delante de totales FT sólidos."""
+        h1_u15 = self._row("H1U15", "GOALS_H1", 1.53, 0.5921, 0.6866, fair=0.5921)
+        ft_u35 = self._row("FTU35", "GOALS_FT", 1.49, 0.6600, 0.7000, fair=0.6400)
+        p_sig, warn = backup_pick.motor_signal(h1_u15)
+        self.assertIsNone(p_sig)
+        self.assertTrue(warn.startswith("P_MOTOR_NO_FIABLE_SESGO_GOLES_1P"))
+        board = backup_pick.board([h1_u15, ft_u35])
+        self.assertEqual([b["selection_id"] for b in board], ["FTU35", "H1U15"])
+        self.assertIn("sesgo al Menos en 1ª parte", "\n".join(backup_pick.board_lines(board)))
 
     def test_board_no_longer_ranks_underdog_handicap_first(self):
         rows = [

@@ -55,6 +55,37 @@ class CheckReportTests(unittest.TestCase):
                      "Perdió 0-4 ante Rio Ave la temporada pasada.", "Al descanso 0-1 ante Rio Ave."):
             self.assertEqual(codes(report(extra=text)), [], text)
 
+    def test_score_belongs_to_the_match_it_names(self):
+        # Caso real: Newport–Shrewsbury, 2026-12-29 («el 0-0 con Oldham y 2-0 a cero en Exeter»).
+        doc = json.loads(json.dumps(DOSSIER))
+        doc["sides"]["home"]["matches"] = [{"opponent": o, "gf": a, "ga": b, "date": d, "comp_kind": "LIGA"} for o, a, b, d in
+                                           (("Exeter City", 2, 0, "2026-12-26"), ("Oldham", 0, 0, "2026-12-19"))]
+
+        def run(text):
+            result = rc.check_report(report(extra=text), doc)
+            return [n["detalle"][:22] for n in result["avisos"]], result["comprobado"]["resultados"]
+
+        text = "Pero el único gol en los dos últimos fue el 0-0 con Oldham y 2-0 a cero en Exeter."
+        self.assertEqual(run(text)[0], [])
+        self.assertEqual(run("Buena racha: empate con Oldham y 2-0 a cero en Exeter."), ([], 1))
+        self.assertEqual(run("Buena racha: empate con Oldham y 3-0 a cero en Exeter.")[0], ["Dice 3-0 ante Exeter C"])
+        self.assertEqual(run("Cambió de dibujo ante Oldham y perdió 2-0.")[0], ["Dice 2-0 ante Oldham; "])
+        self.assertEqual(run("Derrota ante Oldham 2-0.")[0], ["Dice 2-0 ante Oldham; "])
+
+    def test_probable_xi_that_refers_to_a_lineup_already_described(self):
+        home = ["Turner", "Norman", "Jenkins", "Cameron", "Jacob", "Smith", "Brennan", "Adu-Poku", "Crole", "Bamba", "Etete"]
+        away = ["Archer", "Hoole", "Boyle", "Stubbs", "Sang", "Berkoe", "Gray", "Turner-Cooke", "McMahon-Brown", "Gbode", "Lloyd"]
+        text = ("### Newport\n- **Dibujo:** 4-2-3-1. En la última alineación publicada jugaron Turner; Norman, Jenkins, Cameron y "
+                "Jacob; Smith y Brennan; Adu-Poku, Crole y Bamba; y Etete de punta. En Exeter metió a Biggins.\n"
+                "- **XI probable (**PROBABLE**):** el de Exeter con pocas variantes. Posible rotación de Smith.\n"
+                "### Shrewsbury\n- **Dibujo:** 3-4-1-2. Frente a Swindon jugaron Archer; Hoole, Boyle y Stubbs; Sang (carrilero "
+                "derecho) y Berkoe (izquierdo); Gray y Turner-Cooke; McMahon-Brown de mediapunta; y Gbode con Lloyd arriba. [x](https://a.b)\n"
+                "- **XI probable (**PROBABLE**):** el de Swindon, con duda en la portería si Archer no está.\n")
+        self.assertEqual(rc.probable_xi(text), [[n for n in home if n != "Smith"], away[1:]])
+        self.assertTrue(all(isinstance(b, rc.ReferredXI) for b in rc.probable_xi(text)))
+        # Sin alineación descrita en su apartado no se inventa ninguna.
+        self.assertLess(len(rc.probable_xi("### Newport\n- XI probable: el de Exeter con pocas variantes.\n")[0]), 3)
+
     def test_absent_banned_and_rival_players_in_the_xi(self):
         self.assertEqual(codes(report(away=AWAY_XI + "; Sikou Niakaté")), [(rc.REVISAR, "BAJA_EN_EL_ONCE")])
         self.assertEqual(codes(report(home=HOME_XI + "; Rodrigo Andrade")), [(rc.REVISAR, "BAJA_EN_EL_ONCE")])
@@ -82,14 +113,40 @@ class CheckReportTests(unittest.TestCase):
         found = run("El Marítimo tendrá la pelota y el Braga esperará para correr.")
         self.assertEqual([n["nivel"] for n in found], [rc.REVISAR])
         self.assertIn("en 3 de 4 partidos", found[0]["detalle"])  # el partido del entrenador anterior no cuenta
+        # Una negación de otra frase o cláusula no tapa la afirmación.
+        self.assertEqual(len(run("El Braga no presiona arriba, cede el balón y sale a la contra.")), 1)
         result = rc.check_report(report(extra="El Braga cede el balón."), doc)
         lines = "\n".join(rc.brief_lines({**result, "semaforo": "AMARILLO"}))
         self.assertIn("Aclaración para el analista final", lines)
         self.assertIn("No des ese guion por hecho", lines)
         for ok in ("El Braga domina la posesión.", "El Braga cede el balón cuando va por delante.",
                    "El Braga sale jugando ante un rival que cederá posesión.",
+                   # Caso real: Beitar Jerusalem–Bnei Sakhnin, 2026-12-29.
+                   "El Braga avanza configurando una estructura 3+1 más cauta sin ceder la iniciativa.",
+                   "El Braga cede la iniciativa.", "El Braga compite sin ceder el balón.",
+                   "El Braga no quiere ceder la pelota.", "El Braga nunca cede la posesión.",
                    "El Marítimo cede el balón."):  # del Marítimo no hay datos de posesión
             self.assertEqual(run(ok), [], ok)
+
+    def test_brief_explains_doubts_and_what_was_not_checked(self):
+        links = {"total": 5, "abren": 5, "no_existen": [], "sin_comprobar": 0}
+
+        def brief(text, enlaces=links, dossier=DOSSIER):
+            result = rc.check_report(text, dossier)
+            return "\n".join(rc.brief_lines({**result, "enlaces": enlaces,
+                                             "semaforo": rc.level(result["avisos"], result["comprobado"])}))
+
+        self.assertNotIn("Sin comprobar por el revisor", brief(report()))
+        doubt = brief(report(extra="Solo el Santa Clara 2-2 (19’ y 21’) no encaja."))
+        self.assertIn("SOLO DUDOSOS", doubt)
+        self.assertIn("**Qué hacer:** Puede ser una falsa alarma: contrástalo con la ficha", doubt)
+        self.assertNotIn("falsa alarma", brief(report(away=AWAY_XI + "; Paulo Henrique")))
+        self.assertIn("No se pudo leer el once probable de SC Braga:", brief(report(away="Sin once.")))
+        self.assertIn("de Maritimo ni el de SC Braga", brief(report(home="", away="")))
+        self.assertIn("No se comprobó si los enlaces", brief(report(), None))
+        self.assertIn("no trae enlaces", brief(report(), {**links, "total": 0}))
+        self.assertIn("2 de 5 enlaces no se pudieron abrir", brief(report(), {**links, "sin_comprobar": 2}))
+        self.assertIn("No se comprobó si los enlaces", brief(report(), None, None))  # tampoco hay ficha
 
     def test_same_player_uses_initials(self):
         self.assertTrue(rc.same_player("J. Arthur", "Arthur Justice"))

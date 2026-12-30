@@ -241,6 +241,12 @@ class HourBatchTests(TestCase):
         closing = steps._read_json(next(directory.glob("refresh/*/cierre.json")))["fixtures"][0]
         [comparison] = closing["comparisons"]
         self.assertEqual(comparison["player_lineup_context"], lineup["api_roster"][1])
+        # 2026-12-30 (Birmingham–Cardiff 1563359): aunque el único candidato sea un prop y no se llame cmd_model,
+        # `numeros_motor.json` debe conservar p_motor y muestra_n en los mercados colectivos del partido.
+        numbers_doc = steps._read_json(Path(closing["engine_numbers"]))
+        collective_rows = [r for r in numbers_doc["filas"] if not r.get("requiere_titular")]
+        self.assertTrue(collective_rows)
+        self.assertTrue(any(r.get("p_motor") is not None and r.get("muestra_n") is not None for r in collective_rows))
 
     def initial_shortlist(self):
         with patch.object(batch, "_capture", side_effect=lambda _, root, run, target: self.local_capture(target)):

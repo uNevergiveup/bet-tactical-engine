@@ -16,9 +16,26 @@ from pathlib import Path
 from typing import Iterator
 
 
+def _fresh(base: type) -> type:
+    class FreshClient(base):
+        def _read_db_cache(self, *args, **kwargs):
+            return None
+
+        def _read_cache(self, *args, **kwargs):
+            return None
+
+        def _read_legacy_cache(self, *args, **kwargs):
+            return None
+
+    return FreshClient
+
+
 @contextmanager
 def api_client(root: Path, *, confirm_external: bool, max_calls: int,
-               journal_path: Path | None = None, argv: list[str] | None = None) -> Iterator[object]:
+               journal_path: Path | None = None, argv: list[str] | None = None,
+               fresh: bool = False) -> Iterator[object]:
+    """`fresh`: no reutiliza respuestas guardadas (sí las guarda). La caché de `fixtures` dura una hora, así que
+    un partido consultado en juego seguiría «en juego» toda esa hora al volver a pedir su marcador."""
     from prematch_execution_control import digest
     from prematch_phase1 import Phase1ApiClient
 
@@ -33,8 +50,9 @@ def api_client(root: Path, *, confirm_external: bool, max_calls: int,
             from config.constants import API_KEY, FOOTBALL_BASE_URL, REQUEST_TIMEOUT
 
             kwargs = {"key": API_KEY, "base_url": FOOTBALL_BASE_URL, "timeout": REQUEST_TIMEOUT}
-        client = Phase1ApiClient(Path(root) / "outputs" / ".api_football_history_cache", offline=not online,
-                                 max_new_calls=max_calls if online else 0, journal_path=journal_path, **kwargs)
+        client_type = _fresh(Phase1ApiClient) if fresh and online else Phase1ApiClient
+        client = client_type(Path(root) / "outputs" / ".api_football_history_cache", offline=not online,
+                             max_new_calls=max_calls if online else 0, journal_path=journal_path, **kwargs)
         yield client
     finally:
         if online:

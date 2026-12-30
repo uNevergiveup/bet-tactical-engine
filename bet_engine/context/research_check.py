@@ -57,12 +57,15 @@ URL = re.compile(r"https?://[^\s<>\]\"]+")
 
 # Reparto del balón que el informe atribuye a un equipo (2026-12-29; El Geish–Ceramica: «Ceramica cede el balón» salía
 # de un solo partido, con 63, 64 y 80 % de posesión en los demás).
-CEDES = re.compile(r"\bced(?:e|er|er[aá]|iendo|e[nr]?)\s+(?:la |el )?(?:pelota|bal[oó]n|posesi[oó]n|iniciativa)|"
+CEDES = re.compile(r"\bced(?:e|er|er[aá]|iendo|e[nr]?)\s+(?:la |el )?(?:pelota|bal[oó]n|posesi[oó]n)|"
                    r"\besper(?:a|ar[aá])\s+(?:atr[aá]s|para (?:correr|salir))|\bconcede posesi[oó]n", re.I)
 DOMINATES = re.compile(r"\b(?:tendr[aá]|domina(?:r[aá]|ndo)?|acapara|monopoliza)\s+(?:m[aá]s |la |el )*(?:pelota|bal[oó]n|posesi[oó]n)", re.I)
 # Conductas de un tramo o de un tipo de rival, no una descripción general.
 ONLY_SOMETIMES = re.compile(r"ante rivales|por delante|ventaja|tras (?:marcar|adelantarse)|\bsi\b|puede|no (?:cede|domina)|"
                             r"a veces|alterna|m[aá]s posesi[oó]n que", re.I)
+# «sin ceder el balón», «no quiere ceder la pelota» dicen lo contrario (Beitar–Bnei Sakhnin, 2026-12-29); «no solo domina…» afirma.
+NEGATED = re.compile(r"\b(?:sin|no(?!\s+s[oó]lo\b)|nunca|jam[aá]s|tampoco|ni|evita\w*|lejos de|en vez de|en lugar de)"
+                     r"(?:\s+\w+){0,3}\s*$", re.I)
 HIGH, LOW, MIN_POSSESSION = 55, 45, 3
 # Qué debe hacer el analista final con cada fallo: se añade al aviso y va escrito en su encargo.
 GUIDANCE = {
@@ -75,6 +78,9 @@ GUIDANCE = {
     "ESTILO_NO_COINCIDE": "No des ese guion por hecho: razona con toda la muestra quién tendrá el balón hoy, según el rival, y dilo en tu plan. "
                           "Si aun así lo mantienes, explica por qué este partido sería distinto.",
 }
+
+
+MAYBE_FALSE = "Puede ser una falsa alarma: contrástalo con la ficha antes de darlo por error."
 
 
 def _plain(text: str) -> str:
@@ -103,6 +109,42 @@ def same_player(a: Any, b: Any) -> bool:
     return not initials or not rest or bool(initials & rest)
 
 
+# «XI probable: el de Exeter con pocas variantes»: remite a una alineación ya descrita (Newport–Shrewsbury, 2026-12-29).
+SAME_XI = re.compile(r"\W*(?:(?:ser[ií]a|repetir[ií]a)\s+)?(?:(?:el|la)\s+(?:mism[oa]\b|de\s|del\s)|sin cambios|repetir)", re.I)
+LINED_UP = re.compile(r"\b(?:jugaron|aline[oó] a|form[oó] con|sali[oó] con|salieron)\s*:?\s+(.+?)(?=\.\s|\.?$)")
+
+
+class ReferredXI(list):
+    """Once que el informe no escribe, solo remite a otro partido: sus avisos nunca son GRAVE."""
+
+
+def _names(parts: Iterable[str], split: str = "") -> list[str]:
+    names = []
+    for part in parts:
+        part = re.sub(r"\([^)]*\)", " ", re.sub(r"\bsin\s+[A-ZÀ-Þ][\w'’\-]+", " ", part))
+        for piece in re.split(rf"[;,:.]\s|\s(?:y|o|e{split})\s|/", part + " "):
+            if (m := NAME.search(piece)) and len(piece.split()) <= 6:
+                names.append(m.group(0).strip())
+    return list(dict.fromkeys(names))
+
+
+def _referred_xi(lines: list[str], i: int, chunk: str) -> list[str]:
+    """La alineación del mismo apartado a la que remite el once probable, sin los jugadores que ese once pone en duda."""
+    start = next((j for j in range(i, -1, -1) if lines[j].lstrip().startswith("#")), 0)
+    found = []
+    for line in lines[start:i]:
+        for m in LINED_UP.finditer(line):
+            names = _names([m.group(1)], "|con")
+            if 9 <= len(names) <= 12:
+                found.append((line[max(0, m.start() - 60):m.start()], names))
+    if not found:
+        return []
+    rival = NAME.search(chunk)
+    named = [names for before, names in found if rival and rival.group(0) in before]
+    changed = NAME.findall(chunk)
+    return [n for n in (named or [found[0][1]])[0] if not any(same_player(n, c) for c in changed)]
+
+
 def probable_xi(text: str) -> list[list[str]]:
     """Nombres de cada bloque «XI probable» (sin alternativas ni paréntesis), en el orden del informe."""
     lines, blocks = _plain(text).splitlines(), []
@@ -121,13 +163,10 @@ def probable_xi(text: str) -> list[list[str]]:
             source = [row[column] for row in table if len(row) > column and "jugador" not in row[column].lower()]
         else:
             source = [re.split(r"alternativ", s, maxsplit=1, flags=re.I)[0] for s in chunk]
-        names = []
-        for part in source:
-            part = re.sub(r"\([^)]*\)", " ", re.sub(r"\bsin\s+[A-ZÀ-Þ][\w'’\-]+", " ", part))
-            for piece in re.split(r"[;,:.]\s|\s(?:y|o|e)\s|/", part + " "):
-                if (m := NAME.search(piece)) and len(piece.split()) <= 6:
-                    names.append(m.group(0).strip())
-        blocks.append(list(dict.fromkeys(names)))
+        names = _names(source)
+        if len(names) < 9 and SAME_XI.match(chunk[0]) and (base := _referred_xi(lines, i, " ".join(chunk))):
+            names = ReferredXI(base)
+        blocks.append(names)
     return blocks
 
 
@@ -142,7 +181,8 @@ def _sides(blocks: list[list[str]], squads: dict[str, list[str]]) -> dict[str, l
     return out
 
 
-def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any], add: Callable) -> int:
+def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any], add: Callable) -> tuple[int, list[str]]:
+    """Jugadores comprobados y equipos cuyo once no se pudo leer."""
     squads = {s: [p["name"] for p in (dossier["sides"][s].get("squad") or []) if p.get("name")]
               + [p["name"] for p in (dossier["sides"][s].get("regulars") or {}).values() if p.get("name")]
               for s in ("home", "away")}
@@ -150,6 +190,7 @@ def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any],
     for side, names in xi.items():
         rival = "away" if side == "home" else "home"
         team = dossier.get(side) or side
+        where = "la alineación que toma como once probable" if isinstance(names, ReferredXI) else "el once probable"
         out = [(a.get("player"), f"la API lo da de baja ({a.get('reason') or 'sin motivo'})")
                for a in (dossier.get("absences") or {}).get(side) or [] if a.get("certainty") != "DUDA"]
         for flag in dossier.get("context_flags") or []:
@@ -158,25 +199,25 @@ def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any],
         for name in names:
             for player, why in out:
                 if player and same_player(name, player):
-                    add(REVISAR, "BAJA_EN_EL_ONCE", f"Pone a {name} en el once probable de {team}, pero {why}.")
+                    add(REVISAR, "BAJA_EN_EL_ONCE", f"Pone a {name} en {where} de {team}, pero {why}.")
             if (len([t for t in _tokens(name) if len(t) > 2]) >= 2 and any(same_player(name, p) for p in squads[rival])
                     and not any(same_player(name, p) for p in squads[side])):
                 add(GRAVE, "JUGADOR_DEL_RIVAL", f"Pone a {name} en el once de {team}, pero en la ficha juega en "
                                                 f"{dossier.get(rival) or rival}.")
     # Contradicción interna: el propio informe dice que está sancionado y aun así lo alinea. La frase debe unir
     # directamente al jugador con la sanción; solo se miran nombres que la ficha reconoce.
-    known = [n for names in xi.values() for n in names if any(same_player(n, p) for ps in squads.values() for p in ps)]
+    known = [(n, REVISAR if isinstance(names, ReferredXI) else GRAVE) for names in xi.values() for n in names if any(same_player(n, p) for ps in squads.values() for p in ps)]
     for line in plain.splitlines():
         if not BANNED_WORD.search(line) or NOT_BANNED.search(line):
             continue
         for clause in re.split(r"[;.,]\s|\s[—–]\s|:\s", line):
             hit = BANNED.search(clause)
-            for name in known if hit else ():
+            for name, severity in known if hit else ():
                 if same_player(name, hit.group("a") or hit.group("b")):
-                    add(GRAVE, "SANCIONADO_EN_EL_ONCE",
+                    add(severity, "SANCIONADO_EN_EL_ONCE",
                         f"Pone a {name} en el once probable, pero el propio informe lo da por sancionado: "
                         f"«{clause.strip()[:120]}».")
-    return sum(len(n) for n in xi.values())
+    return sum(len(n) for n in xi.values()), [dossier.get(s) or s for s in ("home", "away") if s not in xi]
 
 
 def _check_style(plain: str, dossier: dict[str, Any], add: Callable) -> int:
@@ -204,7 +245,9 @@ def _check_style(plain: str, dossier: dict[str, Any], add: Callable) -> int:
                     before = [s for t in _tokens(sentence[:hit.start()]) for s in names if t in names[s]]
                     team = before[-1] if before else section
                     sample = samples.get(team) or []
-                    if ONLY_SOMETIMES.search(sentence) or re.search(r"\b(?:rival|oponente|adversario)\b[^,;]{0,25}$", sentence[:hit.start()], re.I) or len(sample) < MIN_POSSESSION:
+                    if (ONLY_SOMETIMES.search(sentence) or NEGATED.search(sentence[:hit.start()])
+                            or re.search(r"\b(?:rival|oponente|adversario)\b[^,;]{0,25}$", sentence[:hit.start()], re.I)
+                            or len(sample) < MIN_POSSESSION):
                         continue
                     checked += 1
                     against = [m for m in sample if (m["possession"] >= HIGH if cedes else m["possession"] <= LOW)]
@@ -264,6 +307,12 @@ def _check_scores(plain: str, dossier: dict[str, Any], add: Callable) -> int:
                 else:
                     near = [(sc.start() - e, w) for b, e, w in mentions if b >= lo and 0 <= sc.start() - e <= 14
                             and "," not in segment[e:sc.start()]]
+                    # «0-0 con Oldham y 2-0 en Exeter»: tras la «y» empieza otro partido; vale el rival que va detrás.
+                    if near and re.fullmatch(r"\s+[ye]\s+", segment[sc.start() - min(near)[0]:sc.start()]):
+                        near = []
+                        if place := re.match(r"(?:\s+a cero)?\s+(?:en|ante|contra|con|frente a|al?)\s+(?:el |la )?", after):
+                            start = sc.end() + place.end()
+                            near = [(0, w) for b, _, w in mentions if start <= b <= start + 14 and "," not in segment[start:b]]
                 if not near or len({id(opponents[w]) for _, w in near}) != 1:
                     continue
                 around = segment[max(lo, sc.start() - 45):min(hi, sc.end() + 45)]
@@ -289,15 +338,17 @@ def check_report(text: str, dossier: dict[str, Any] | None) -> dict[str, Any]:
     notices: list[dict[str, str]] = []
 
     def add(level: str, code: str, detail: str) -> None:
-        row = {"nivel": level, "codigo": code, "detalle": detail, "aclaracion": GUIDANCE[code]}
+        hint = f"{MAYBE_FALSE} {GUIDANCE[code]}" if level == DUDOSO else GUIDANCE[code]
+        row = {"nivel": level, "codigo": code, "detalle": detail, "aclaracion": hint}
         if row not in notices:
             notices.append(row)
 
     checked = {"resultados": 0, "jugadores": 0, "entrenadores": 0, "estilo": 0}
+    no_lineup: list[str] = []
     if dossier and isinstance(dossier.get("sides"), dict):
         plain = _plain(text)
         checked["resultados"] = _check_scores(plain, dossier, add)
-        checked["jugadores"] = _check_players(plain, probable_xi(text), dossier, add)
+        checked["jugadores"], no_lineup = _check_players(plain, probable_xi(text), dossier, add)
         checked["estilo"] = _check_style(plain, dossier, add)
         words = set(_tokens(plain))
         for s in ("home", "away"):
@@ -308,7 +359,7 @@ def check_report(text: str, dossier: dict[str, Any] | None) -> dict[str, Any]:
             checked["entrenadores"] += 1
             if not any(_similar(t, w) for t in tokens for w in words):
                 add(REVISAR, "ENTRENADOR_DISTINTO", f"No nombra al entrenador actual de {dossier.get(s)} según la ficha ({coach}).")
-    return {"avisos": notices, "comprobado": checked, "con_ficha": bool(dossier)}
+    return {"avisos": notices, "comprobado": checked, "con_ficha": bool(dossier), "sin_once": no_lineup}
 
 
 def level(notices: Iterable[dict[str, str]], checked: dict[str, int]) -> str:
@@ -398,19 +449,39 @@ def review(report: Path, *, with_links: bool = False, fetch: Callable[[str], str
             **result, "enlaces": links}
 
 
+def _unchecked_lines(result: dict[str, Any]) -> list[str]:
+    """Lo que el revisor no pudo comprobar: el analista final debe saberlo, porque sin aviso parecería correcto."""
+    lines, links = [], result.get("enlaces")
+    if teams := result.get("sin_once"):
+        lines.append(f"No se pudo leer el once probable de {' ni el de '.join(teams)}: bajas, sancionados y jugadores de otro club "
+                     "están sin comprobar. **Qué hacer:** contrasta con la ficha a los titulares en que te apoyes; al que no "
+                     "puedas confirmar, trátalo como `NO_VERIFICADO`.")
+    if links is None:
+        lines.append("No se comprobó si los enlaces del informe existen. **Qué hacer:** no des un dato por confirmado solo porque "
+                     "lleve enlace; apóyate en lo que coincida con la ficha o con otro informe.")
+    elif not links["total"]:
+        lines.append("El informe no trae enlaces. **Qué hacer:** trata como `NO_VERIFICADO` lo que no confirme la ficha u otro informe.")
+    elif links["sin_comprobar"]:
+        lines.append(f"{links['sin_comprobar']} de {links['total']} enlaces no se pudieron abrir para comprobarlos. **Qué hacer:** no "
+                     "significa que sean falsos, pero no des por confirmado un dato clave solo por llevar enlace.")
+    return ["  - **Sin comprobar por el revisor:**", *(f"    - {x}" for x in lines)] if lines else []
+
+
 def brief_lines(result: dict[str, Any]) -> list[str]:
-    """Líneas para el encargo de cierre."""
-    c = result["comprobado"]
+    """Líneas para el encargo de cierre: resultado, aclaración de cada aviso (también los dudosos) y lo no comprobado."""
+    c, notices = result["comprobado"], result["avisos"]
     if not result["con_ficha"]:
-        return ["  - **Contraste automático:** no se pudo hacer (sin ficha). Comprueba tú los datos antes de usarlos."]
-    # Solo hay dudosos: no cambian el semáforo, pero «SIN_AVISOS» encima de una lista confundiría.
-    label = "SOLO DUDOSOS" if result["semaforo"] == "SIN_AVISOS" and result["avisos"] else result["semaforo"]
-    head = (f"  - **Contraste automático con la ficha: {label}** ({c['resultados']} resultados, "
-            f"{c['jugadores']} jugadores, {c['entrenadores']} entrenadores y {c.get('estilo', 0)} frases sobre la posesión comprobados).")
-    if not result["avisos"]:
-        return [head + " Sin avisos no significa que todo sea cierto: lo no comprobado sigue siendo del informe."]
-    return [head + " Cada aviso puede ser un error del informe o de lectura: resuélvelo con la ficha u otra fuente y di "
-            "en el documento qué concluyes. Mientras no lo resuelvas, trata ese dato y lo que se deduce de él como "
-            "`NO_VERIFICADO`: no suma en `context_factors` ni sostiene el respaldo.",
-            "  - **Aclaración para el analista final (automática):**",
-            *(f"    - [{n['nivel']}] {n['detalle']} **Qué hacer:** {n.get('aclaracion') or GUIDANCE[n['codigo']]}" for n in result["avisos"])]
+        out = ["  - **Contraste automático:** no se pudo hacer (sin ficha). Comprueba tú los datos antes de usarlos."]
+    else:
+        # Solo hay dudosos: no cambian el semáforo, pero «SIN_AVISOS» encima de una lista confundiría.
+        label = "SOLO DUDOSOS" if result["semaforo"] == "SIN_AVISOS" and notices else result["semaforo"]
+        out = [f"  - **Contraste automático con la ficha: {label}** ({c['resultados']} resultados, {c['jugadores']} jugadores, "
+               f"{c['entrenadores']} entrenadores y {c.get('estilo', 0)} frases sobre la posesión comprobados)."]
+        out[0] += (" Cada aviso puede ser un error del informe o de lectura: resuélvelo con la ficha u otra fuente y di "
+                   "en el documento qué concluyes. Mientras no lo resuelvas, trata ese dato y lo que se deduce de él como "
+                   "`NO_VERIFICADO`: no suma en `context_factors` ni sostiene el respaldo." if notices else
+                   " Sin avisos no significa que todo sea cierto: lo no comprobado sigue siendo del informe.")
+    if notices:
+        out += ["  - **Aclaración para el analista final (automática):**",
+                *(f"    - [{n['nivel']}] {n['detalle']} **Qué hacer:** {n.get('aclaracion') or GUIDANCE[n['codigo']]}" for n in notices)]
+    return out + _unchecked_lines(result)

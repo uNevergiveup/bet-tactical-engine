@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from bet_engine.ledger import epoch, pick_validity, store
+from bet_engine.ledger import epoch, pick_validity, pinnacle_mark, settlement_timing, store
 
 MIN_PIVOTS = 50  # liquidados antes de plantearse un carril con stake
 MIN_CLV_N = 30  # pivotes con cuota posterior conocida para fiar el CLV medio
@@ -104,7 +104,10 @@ def ensure_table(db_path: Path | str) -> None:
                               ("p_price", "REAL"),
                               # 2026-12-25: respaldo que espera el once por prensa contradictoria (1), qué declaró el
                               # cierre (JSON con jugadores y señales) y cuándo se revisó con los 22 titulares.
-                              ("lineup_wait", "INTEGER"), ("lineup_json", "TEXT"), ("lineup_confirmed_utc", "TEXT")):
+                              ("lineup_wait", "INTEGER"), ("lineup_json", "TEXT"), ("lineup_confirmed_utc", "TEXT"),
+                              # 2026-12-29: cuota frente al precio justo de Pinnacle, solo informativo (`pinnacle_mark`).
+                              ("pinnacle_status", "TEXT"), ("pinnacle_p_fair", "REAL"), ("pinnacle_ev", "REAL"),
+                              ("pinnacle_captured_at_utc", "TEXT")):
             if col not in cols:
                 conn.execute(f"ALTER TABLE llm_pivots ADD COLUMN {col} {sql_type}")
         conn.commit()
@@ -199,6 +202,11 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                 if "lineup_wait" in p:
                     conn.execute("UPDATE llm_pivots SET lineup_wait = ?, lineup_json = ? WHERE id = ? "
                                  "AND settlement_status IS NULL", (p["lineup_wait"], p.get("lineup_json"), existing["id"]))
+                if "pinnacle_status" in p:
+                    conn.execute("UPDATE llm_pivots SET pinnacle_status = ?, pinnacle_p_fair = ?, pinnacle_ev = ?, "
+                                 "pinnacle_captured_at_utc = ? WHERE id = ? AND settlement_status IS NULL",
+                                 (p["pinnacle_status"], p.get("pinnacle_p_fair"), p.get("pinnacle_ev"),
+                                  p.get("pinnacle_captured_at_utc"), existing["id"]))
                 # Repetir el check tras corregir los factores actualiza el ajuste; la cuota sigue siendo
                 # la del primer registro.
                 if p.get("context_pp") is not None:
@@ -221,6 +229,8 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                    "anchor_source": p.get("anchor_source"), "context_pp": p.get("context_pp"),
                    "p_price": p.get("p_price"), "lineup_wait": p.get("lineup_wait"),
                    "lineup_json": p.get("lineup_json"),
+                   **{k: p.get(k) for k in ("pinnacle_status", "pinnacle_p_fair", "pinnacle_ev",
+                                            "pinnacle_captured_at_utc")},
                    **{k: p.get(k) for k in ("selection_id", "reason", "market_family", "canonical_key",
                                              "market_header_literal", "selection_literal",
                                              "settlement_status_contract", "odd_at_pivot", "captured_at_utc",
@@ -425,6 +435,7 @@ def _score_withdrawn(db_path, score_lookup, now, min_hours_after_kickoff, facts_
     rows = pivots(db_path, "settlement_status = ? AND result IS NULL AND final_hg IS NULL", (STATUS_WITHDRAWN,))
     if not rows:
         return
+    summaries = getattr(facts_lookup, "summaries", None)
     with closing(store._connect(db_path)) as conn:
         for row in rows:
             try:
@@ -439,6 +450,11 @@ def _score_withdrawn(db_path, score_lookup, now, min_hours_after_kickoff, facts_
             outcome = settle_any(row.get("market_family"), row.get("canonical_key"), hg=score["hg"], ag=score["ag"],
                                  facts=facts_lookup(row["fixture_id"], score) if facts_lookup else None,
                                  header=row.get("market_header_literal"), literal=row.get("selection_literal"))
+            if summaries is not None:
+                outcome = settlement_timing.guard(row.get("market_family"), outcome,
+                                                  summaries.get(row["fixture_id"]), kickoff, now)
+                if outcome == settlement_timing.WAITING:
+                    continue
             if outcome is True or outcome is False:
                 conn.execute("UPDATE llm_pivots SET result = ?, final_hg = ?, final_ag = ? WHERE id = ?",
                              (1 if outcome is True else 0, score["hg"], score["ag"], row["id"]))
@@ -450,7 +466,8 @@ def _score_withdrawn(db_path, score_lookup, now, min_hours_after_kickoff, facts_
 
 
 def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = None,
-                  min_hours_after_kickoff: float = 2.25, facts_lookup=None) -> dict[str, int]:
+                  min_hours_after_kickoff: float = settlement_timing.FIRST_CHECK_HOURS,
+                  facts_lookup=None) -> dict[str, int]:
     """Liquida pivotes pendientes con `score_lookup(fixture_id) -> {"hg", "ag"} | None` (marcadores
     locales, sin red) y les añade el CLV. Misma liquidación que `settle-paper`: goles FT y, con
     `facts_lookup(fixture_id, score) -> MatchFacts | None` (P7), córners y tarjetas FT y mitades.
@@ -460,7 +477,8 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
     from bet_engine.markets.goal_grid_settlement import PUSH
     from bet_engine.markets.stats_settlement import SUPPORTED_FAMILIES, settle_any
 
-    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0, "withdrawn_scored": 0}
+    counters = {"settled": 0, "void": 0, "not_supported": 0, "sin_marcador": 0, "too_early": 0, "withdrawn_scored": 0,
+                "waiting_data": 0}
     if not _table_exists(db_path):
         return counters
     now = datetime.fromisoformat((now_utc or _now()).replace("Z", "+00:00"))
@@ -469,6 +487,7 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
     retry = [r for r in pivots(db_path, "settlement_status = 'NOT_SUPPORTED'")
              if str(r.get("market_family") or "").upper() in SUPPORTED_FAMILIES] if facts_lookup else []
     retry_ids = {r["id"] for r in retry}
+    summaries = getattr(facts_lookup, "summaries", None)
     with closing(store._connect(db_path)) as conn:
         for row in pending + retry:
             try:
@@ -485,6 +504,13 @@ def settle_pivots(db_path: Path | str, score_lookup, *, now_utc: str | None = No
             outcome = settle_any(row.get("market_family"), row.get("canonical_key"), hg=score["hg"], ag=score["ag"],
                                  facts=facts_lookup(row["fixture_id"], score) if facts_lookup else None,
                                  header=row.get("market_header_literal"), literal=row.get("selection_literal"))
+            if summaries is not None:
+                # Con el marcador recién publicado pueden faltar estadísticas: el pick espera, no se cierra.
+                outcome = settlement_timing.guard(row.get("market_family"), outcome,
+                                                  summaries.get(row["fixture_id"]), kickoff, now)
+                if outcome == settlement_timing.WAITING:
+                    counters["waiting_data"] += 1
+                    continue
             if outcome is True:
                 result, status, profit = 1, "SETTLED", round(float(row["odd_at_pivot"]) - 1.0, 4)
             elif outcome is False:
@@ -848,7 +874,7 @@ def backup_report(db_path: Path | str, casa: str | None = None, *, now_utc: str 
         "profit_units_flat": profit, "roi_flat": roi, "clv_n": len(with_clv), "clv_mean": clv,
         "brier_anchor": brier("p_anchor"), "brier_adjusted": brier("p_llm"),
         "by_family": by_family, "by_house": by_house(settled), "gate": gate,
-        "extra_big_batches": _extra_summary(extra_rows),
+        "extra_big_batches": _extra_summary(extra_rows), "pinnacle": pinnacle_mark.report(rows),
         "waiting_lineup": _paper_summary(waiting), "lineup_signals": lineup_signals_report(list(latest.values())),
         "lane": backup_lane_status(lane_rows, reviews=lane_reviews(db_path), now_utc=now_utc),
     }
