@@ -91,6 +91,20 @@ class CheckReportTests(unittest.TestCase):
         self.assertEqual(codes(report(home=HOME_XI + "; Rodrigo Andrade")), [(rc.REVISAR, "BAJA_EN_EL_ONCE")])
         self.assertEqual(codes(report(away=AWAY_XI + "; Paulo Henrique")), [(rc.GRAVE, "JUGADOR_DEL_RIVAL")])
 
+    def test_absences_listed_under_the_probable_xi_are_not_starters(self):
+        # Southampton–Cardiff (2026-12-31): la lista de ausentes bajo el once daba un rojo falso.
+        banned = "Detalle oficial de las sanciones: Fran Navarro 3 partidos, 20.000 de multa."
+        xi = "**9. XI probable.** Ricardo Horta; João Moutinho; Pau Víctor; Gabri Martínez"
+        for absences in ("\n- **Ausentes confirmados:** Fran Navarro (sanción), Sikou Niakaté (lesión)",
+                         "\n- Bajas confirmadas, ausentes en ambos XI: Fran Navarro y Sikou Niakaté",
+                         ". Ausencias: Fran Navarro (sanción) y Sikou Niakaté (lesión)"):
+            with self.subTest(absences):
+                self.assertEqual(codes(report(away=xi + absences, extra=banned)), [])
+                # Si además lo alinea, sigue avisando.
+                self.assertEqual(codes(report(away=xi + "; Fran Navarro" + absences, extra=banned)),
+                                 [(rc.GRAVE, "SANCIONADO_EN_EL_ONCE")])
+                self.assertEqual(codes(report(away=xi + "; Sikou Niakaté" + absences)), [(rc.REVISAR, "BAJA_EN_EL_ONCE")])
+
     def test_report_that_lines_up_a_player_it_calls_banned(self):
         self.assertEqual(codes(report(extra="Detalle oficial de las sanciones: Fran Navarro 3 partidos, 20.000 de multa.")),
                          [(rc.GRAVE, "SANCIONADO_EN_EL_ONCE")])

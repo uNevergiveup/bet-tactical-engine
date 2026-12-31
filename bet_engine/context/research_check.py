@@ -114,6 +114,13 @@ SAME_XI = re.compile(r"\W*(?:(?:ser[ií]a|repetir[ií]a)\s+)?(?:(?:el|la)\s+(?:m
 LINED_UP = re.compile(r"\b(?:jugaron|aline[oó] a|form[oó] con|sali[oó] con|salieron)\s*:?\s+(.+?)(?=\.\s|\.?$)")
 
 
+# «Ausentes confirmados: Salech (sanción)…» bajo el once probable, en su línea o tras un punto, no son titulares
+# (Southampton–Cardiff, 2026-12-31).
+_OUT = r"(?:(?:posibles?|otras?|principales)\s+)?(?:bajas?|ausen(?:tes?|cias?)|lesionados?|sancionados?"
+OUT_LINE = re.compile(rf"^\s*(?:[-•–]\s*)?{_OUT}|fuera|no (?:est[aá]n?|juegan?))\b[^.;:]{{0,40}}:", re.I)
+OUT_TAIL = re.compile(rf"[.;]\s+{_OUT})\b[^.;:]{{0,40}}:.*$", re.I)
+
+
 class ReferredXI(list):
     """Once que el informe no escribe, solo remite a otro partido: sus avisos nunca son GRAVE."""
 
@@ -147,7 +154,8 @@ def _referred_xi(lines: list[str], i: int, chunk: str) -> list[str]:
 
 def probable_xi(text: str) -> list[list[str]]:
     """Nombres de cada bloque «XI probable» (sin alternativas ni paréntesis), en el orden del informe."""
-    lines, blocks = _plain(text).splitlines(), []
+    lines = [OUT_TAIL.sub(".", x) for x in _plain(text).splitlines() if not OUT_LINE.match(x)]
+    blocks = []
     for i, line in enumerate(lines):
         if not XI_HEAD.match(line):
             continue
