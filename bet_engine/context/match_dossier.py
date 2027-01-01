@@ -301,7 +301,7 @@ def _script_tags(v: dict) -> list[str]:
 # aparte (rotaciones, ritmo de pretemporada) y no entran en las medias, el perfil ni los habituales.
 # El motor ya los pondera aparte (`comp_weight`: misma competición 1,0, mismo estrato 0,5, resto 0,25).
 _CONTINENTAL_HINTS = ("uefa", "caf ", "afc ", "concacaf", "conmebol", "ofc ", "confederation cup",
-                      "champions", "europa league", "conference league", "libertadores", "sudamericana")
+                      "champions ", "europa league", "conference league", "libertadores", "sudamericana")
 COMP_KINDS = {"LIGA": "liga", "COPA": "copa", "CONTINENTAL": "continental", "SELECCION": "selección",
               "AMISTOSO": "amistoso", "OTRA": "otra"}
 

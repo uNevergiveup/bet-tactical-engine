@@ -457,3 +457,15 @@ class CupNameWithoutTypeTest(TestCase):
     def test_leagues_stay_leagues(self):
         for league_id, name in ((88, "Eredivisie"), (94, "Primeira Liga")):
             assert md.competition_kind({"id": league_id, "name": name}) == "LIGA", name
+
+
+class ChampionshipIsNotContinentalTest(TestCase):
+    """«Championship» contiene «champions»: la ficha lo trataba como continental (2027-01-01)."""
+
+    def test_championship_is_a_league(self):
+        for league_id, name in ((40, "Championship"), (180, "Championship"), (255, "USL Championship")):
+            assert md.competition_kind({"id": league_id, "name": name}) == "LIGA", name
+
+    def test_champions_leagues_stay_continental(self):
+        for league_id, name in ((2, "UEFA Champions League"), (12, "CAF Champions League"), (None, "Champions League")):
+            assert md.competition_kind({"id": league_id, "name": name}) == "CONTINENTAL", name
