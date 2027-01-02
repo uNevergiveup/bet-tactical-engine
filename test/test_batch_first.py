@@ -102,3 +102,18 @@ class BatchFirstTest(TestCase):
 
     def test_failure_never_breaks_the_close(self):
         self.assertIn("AVISO", bf.capture_note(Path(self.tmp.name)))
+
+    def test_paper_rules_only_count_new_batches(self):
+        def row(lock, *cands):
+            return {"lock_utc": lock, "fixture_id": 1, "candidates": [
+                {"fixture_id": i + 1, "cuota": o, "resultado": res, "p": {"p_anchor": a, "p_llm": l, "p_price": a}}
+                for i, (o, res, a, l) in enumerate(cands)]}
+        new = row("2027-01-02T18:00:00+00:00", (1.32, "PERDIDA", 0.70, 0.72), (1.50, "GANADA", 0.64, 0.64))
+        old = row("2026-12-30T18:00:00+00:00", (1.32, "GANADA", 0.70, 0.72), (1.50, "GANADA", 0.64, 0.64))
+        out = bf.rules_report([new, old])
+        self.assertEqual(out["cuota"]["hasta_1.35"]["liquidados"], 1)
+        self.assertEqual(out["contexto"]["a_favor"]["unidades"], -1.0)
+        self.assertEqual((out["orden"]["actual"]["aciertos"], out["orden"]["ev_prudente"]["aciertos"]), (0, 1))
+        self.assertEqual(out["orden"]["estado"], "SIN_DATOS_SUFICIENTES")
+        pending = row("2027-01-02T18:00:00+00:00", (1.32, None, 0.70, 0.72), (1.50, "GANADA", 0.64, 0.64))
+        self.assertEqual(bf.rules_report([pending])["orden"]["actual"]["liquidados"], 0)

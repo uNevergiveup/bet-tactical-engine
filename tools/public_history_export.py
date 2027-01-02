@@ -23,14 +23,21 @@ id de fila), marcas de analista ni la casa de apuestas. Un archivo opcional de n
 
 `abiertos` (decisión del usuario, 2026-12-28) es la única excepción a «nunca pendientes»: el pick principal
 JUGABLE que aún no tiene resultado, sin tocar el historial ni su balance. No salen los de papel, descartados,
-retirados por la casa, fuera de plazo ni bajo la cuota mínima (`picks_view._playable`), ni ninguno con el carril
-PAUSADO; con el carril RETENIDO (temporal) solo siguen los de partidos ya empezados. Al liquidarse, el pick
-sale de `abiertos` y entra en `partidos`: nunca está en los dos.
+retirados por la casa, fuera de plazo ni bajo la cuota mínima (`picks_view._playable`). Al liquidarse, el pick
+sale de `abiertos` y entra en `partidos`: nunca está en los dos. Desde la versión 1.4 (decisión del usuario,
+2027-01-02; Torino–Venezia no salía por el freno) el freno y la fija del día ya no esconden ninguno. El estado del freno
+es interno, solo de la consola: no sale en ningún campo ni texto. En la serie v2 cada pick lleva `etiqueta` y
+`etiqueta_texto` (`OPEN_LABELS`) y, si la fija de su jornada aún puede cambiar, `fija_cierre_utc`; en la v1 van en null.
 
 Lote de cada pick (versión 1.2, 2026-12-30), en `partidos[].picks[]` y `abiertos[].pick`: `lote`, `lote_hora`,
 `mayor_puntuacion` y `mayor_puntuacion_fija`. El lote es la hora programada, no el paquete interno: dos paquetes de
 la misma hora (lote rehecho o ampliado) son un solo lote. La mayor puntuación se lee de `batch_first_picks`, guardada
 antes de empezar; sin fila guardada queda en null y nunca se recalcula.
+
+Fija del día (versión 1.3, 2027-01-02; `bet_engine/ledger/daily_pick.py`): desde la fecha de `config/fija_dia.json`
+solo la fija del día suma unidades. Cada pick lleva `serie` (`v1` antes de esa fecha, `v2` después) y `fija_dia`. En la
+serie v2, un pick que no es la fija sale con `grupo` «papel» y `unidades` null. `resumen_principal` es el total de lo que
+suma (v1 y fijas); `resumen_v1` y `resumen_v2` lo separan y `resumen_papel` cuenta solo aciertos. Sin fecha de inicio todo es v1 y esos resúmenes (y `fija_desde`) no salen.
 
 Clasificación de un fallo (solo perdidas), por orden:
 1. IMPREVISTO: roja antes del 70' que rompe el plan (al equipo que el pick necesitaba, o a cualquiera
@@ -61,12 +68,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.4"
 LATE_MINUTE = 88          # gol «tardío»: minuto 88 o descuento
 RED_MINUTE = 70           # roja que rompe el plan: antes del 70'
 SUB_MINUTE = 60           # jugador del prop sustituido antes del 60'
 SETTLED = {"GANADA", "PERDIDA", "NULA"}
 OPEN = {None, "SIN_LIQUIDACION"}  # sin resultado: pendiente, o a la espera de liquidarse a mano
+# Qué es cada pick abierto desde la fija del día. El texto sale tal cual en la web. El freno no aparece nunca: es interno.
+OPEN_LABELS = {
+    "FIJA_DIA": "Fija del día, 1 unidad",
+    "FIJA_POR_DECIDIR": "La fija del día aún no está decidida",
+    "EN_PAPEL": "En papel, no suma",
+}
 
 # Tipo interno → (grupo público, etiqueta llana, subtipo).
 PUBLIC_TYPES: dict[str, tuple[str, str, str]] = {
@@ -311,14 +324,26 @@ def saved_firsts(db_path: Path) -> dict[str, dict[str, Any]]:
     return {r["packet_id"]: r for r in rows}
 
 
-def collect_open(db_path: Path, view: dict[str, Any], *, now_utc: str | None = None) -> list[dict[str, Any]]:
-    """Partidos cuyo pick principal es jugable y aún no tiene resultado (estructura interna, un pick por partido)."""
-    from bet_engine.ledger import artifact_store, llm_pivots, pick_validity
+def open_label(playable: dict[str, Any], day: dict[str, Any] | None) -> tuple[str | None, str | None]:
+    """(etiqueta de `OPEN_LABELS`, hora a la que se decide la fija si aún puede cambiar). `day` = fija de su jornada.
+    Sin etiqueta antes de la fija del día: decir «se juega» unas veces y callar otras delataría el freno."""
+    from bet_engine.ledger import daily_pick
 
-    lane = ((view.get("respaldo") or {}).get("carril") or {}).get("state")
-    if lane not in (llm_pivots.LANE_PLAYABLE, llm_pivots.LANE_HELD):
-        return []
-    now = now_utc or datetime.now(timezone.utc).isoformat()
+    if playable.get("serie") != "v2":
+        return None, None
+    if playable.get("fija") == daily_pick.CLOSED:
+        return "FIJA_DIA", None
+    undecided = day is not None and day["estado"] == daily_pick.PROVISIONAL
+    if undecided and playable.get("papel_motivo") != daily_pick.SAVED_LATE:
+        return "FIJA_POR_DECIDIR", day["cierre_utc"]
+    return "EN_PAPEL", None
+
+
+def collect_open(db_path: Path, view: dict[str, Any]) -> list[dict[str, Any]]:
+    """Partidos con pick principal vigente y aún sin resultado, con su etiqueta (estructura interna, un pick por partido)."""
+    from bet_engine.ledger import artifact_store, daily_pick
+
+    days = {d["jornada"]: d for d in view.get("fijas_dia") or []}
     out = []
     with read_only_sqlite():
         pivots = _pivot_rows(db_path)
@@ -331,19 +356,20 @@ def collect_open(db_path: Path, view: dict[str, Any], *, now_utc: str | None = N
                          and p.get("es_apuesta") and p.get("selection_id") == playable.get("selection_id")), None)
             if pick is None or pick.get("liquidacion") not in OPEN or _late(m, pick):
                 continue
-            if lane == llm_pivots.LANE_HELD and not pick_validity.has_started(
-                    m.get("kickoff_utc") or m.get("kickoff_madrid"), now):
-                continue
+            label, decided_at = open_label(playable, days.get(str(daily_pick.matchday(
+                m.get("kickoff_utc") or m.get("kickoff_madrid")))))
             row = pivots.get((m["fixture_id"], pick["selection_id"], pick["tipo"])) or {}
             path = row.get("response_path")
-            out.append({**m, "country": countries.get(m["fixture_id"]), "picks": [{**pick, "reason_full": row.get("reason") or pick.get("motivo")}],
+            out.append({**m, "country": countries.get(m["fixture_id"]),
+                        "picks": [{**pick, "reason_full": row.get("reason") or pick.get("motivo"),
+                                   "etiqueta": label, "fija_cierre_utc": decided_at}],
                         "plan": extract_plan(artifact_store.read_text(path, db_path)) if path else None})
     return out
 
 
 def collect(db_path: Path, outputs_root: Path, view: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Partidos con picks públicos y todo lo que hace falta para explicarlos (estructura interna)."""
-    from bet_engine.ledger import artifact_store
+    from bet_engine.ledger import artifact_store, daily_pick
     from bet_engine.ledger.match_facts import FactsLookup
 
     view = view if view is not None else load_view(db_path, outputs_root)
@@ -354,9 +380,13 @@ def collect(db_path: Path, outputs_root: Path, view: dict[str, Any] | None = Non
         late_ids = {m["fixture_id"] for m in view.get("matches") or []
                     if any(p.get("tipo") in PUBLIC_TYPES and p.get("liquidacion") in SETTLED and _late(m, p)
                            for p in m.get("picks") or [])}
+        days = {(d["fixture_id"], d["selection_id"]) for d in view.get("fijas_dia") or [] if d["estado"] == daily_pick.CLOSED}
         for m in view.get("matches") or []:
             picks = [p for p in m.get("picks") or [] if p.get("tipo") in PUBLIC_TYPES and p.get("vigente")
                      and p.get("liquidacion") in SETTLED]
+            for p in picks:
+                p["serie"] = "v2" if daily_pick.in_force(m.get("kickoff_utc") or m.get("kickoff_madrid")) else "v1"
+                p["fija_dia"] = p["serie"] == "v2" and (m["fixture_id"], p.get("selection_id")) in days
             if not picks:
                 if m["fixture_id"] in late_ids:
                     matches.append({**m, "picks": [], "fuera_de_plazo": True})
@@ -898,7 +928,13 @@ def public_pick(match: dict[str, Any], pick: dict[str, Any], notes: dict[str, An
         "por_que_fuente": "cierre",
         "fallo": classify_loss(pick, match) if state == "PERDIDA" else None,
         "nota_editorial": False,
+        "serie": pick.get("serie") or "v1", "fija_dia": bool(pick.get("fija_dia")),
     }
+    if out["fija_dia"]:
+        out["tipo"], out["subtipo"] = "Fija del día, calculada a 1 unidad", "Fija del día"
+    elif out["serie"] == "v2":
+        out.update({"grupo": "papel", "tipo": "Pick en papel, no suma unidades", "subtipo": "En papel", "unidades": None,
+                    "bajo_cuota_minima": bool(odd is not None and odd < 1.30)})
     note = notes.get(key)
     if isinstance(note, dict):
         if note.get("por_que"):
@@ -998,7 +1034,9 @@ def open_matches(matches: list[dict[str, Any]], notes: dict[str, Any], *, epoch_
         "seleccion": selection_text(pick.get("mercado"), pick.get("seleccion")),
                      "cuota": _round(pick.get("cuota"), 3),
                      # Hora en que el pick entró en el ledger; null si no consta, nunca la de exportación.
-                     "registrado_utc": _iso_utc(pick.get("registrado_utc")), "por_que": _without_private_names(why)},
+                     "registrado_utc": _iso_utc(pick.get("registrado_utc")), "por_que": _without_private_names(why),
+                     "etiqueta": pick.get("etiqueta"), "etiqueta_texto": OPEN_LABELS.get(pick.get("etiqueta")),
+                     "fija_cierre_utc": _iso_utc(pick.get("fija_cierre_utc"))},
         })
         if entries is not None:
             entries.append((m, pick, out[-1]["pick"]))
@@ -1043,9 +1081,15 @@ def summarize(picks: list[dict[str, Any]], day_of: dict[str, str]) -> dict[str, 
             "evolucion": curve}
 
 
+def _hits_only(picks: list[dict[str, Any]], day_of: dict[str, str]) -> dict[str, Any]:
+    """Los picks en papel se cuentan, pero nunca llevan unidades."""
+    full = summarize(picks, day_of)
+    return {k: full[k] for k in ("liquidados", "ganados", "perdidos", "nulos", "acierto", "acierto_exigido", "cuota_media")}
+
+
 def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None = None, notes: dict[str, Any] | None = None,
           epoch_start: date | None = None, generated_utc: str | None = None,
-          firsts: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+          firsts: dict[str, dict[str, Any]] | None = None, fija_desde: date | None = None) -> dict[str, Any]:
     """Documento público a partir de la estructura de `collect` (función pura: los tests la usan directamente)."""
     notes = {k: v for k, v in (notes or {}).items() if not str(k).startswith("_")}
     out_matches = []
@@ -1092,6 +1136,11 @@ def build(matches: list[dict[str, Any]], *, open_: list[dict[str, Any]] | None =
         "desde": epoch_start.isoformat() if epoch_start else (min(days) if days else None),
         "hasta": max(days) if days else None,
         "resumen_principal": summarize(principal, day_of),
+        **({"fija_desde": fija_desde.isoformat(),
+            "resumen_v1": summarize([p for p in principal if p["serie"] == "v1"], day_of),
+            "resumen_v2": summarize([p for p in principal if p["serie"] == "v2"], day_of),
+            "resumen_papel": _hits_only([p for m in out_matches for p in m["picks"] if p["grupo"] == "papel"], day_of)}
+           if fija_desde else {}),
         "fallos_por_tipo": {"principal": _fail_counts(principal)},
         "etiquetas_fallo": FAILURE_LABELS,
         # Partidos cuyo pick no se publica porque entró en el registro con el partido empezado.
@@ -1166,7 +1215,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notes", type=Path, default=None,
                         help="notas_editoriales.json (por defecto, en la raíz del proyecto web)")
     args = parser.parse_args(argv)
-    from bet_engine.ledger import epoch
+    from bet_engine.ledger import daily_pick, epoch
 
     notes_path = args.notes
     if notes_path is None:
@@ -1177,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
     view = load_view(args.db, args.outputs_root)
     open_ = collect_open(args.db, view)
     doc = build(collect(args.db, args.outputs_root, view), open_=open_, notes=load_notes(notes_path), epoch_start=epoch.start(),
-                firsts=saved_firsts(args.db))
+                firsts=saved_firsts(args.db), fija_desde=daily_pick.start())
     problems = privacy_problems(doc)
     if problems:
         print("ERROR: el historial público contiene datos privados:", *problems[:20], sep="\n  ", file=sys.stderr)

@@ -247,7 +247,7 @@ class OpenPicksTest(LedgerCase):
         if lane:
             view["respaldo"]["carril"]["state"] = lane
         return phe.build(phe.collect(self.db, Path(self.tmp.name), view),
-                         open_=phe.collect_open(self.db, view, now_utc=now), notes=notes)
+                         open_=phe.collect_open(self.db, view), notes=notes)
 
     def sql(self, statement, *params):
         with sqlite3.connect(self.db) as conn:
@@ -268,7 +268,8 @@ class OpenPicksTest(LedgerCase):
         self.assertEqual(set(item), {"clave", "fecha", "inicio_utc", "liga", "pais", "local", "visitante", "lectura_partido",
                                      "pick"})
         self.assertEqual(set(item["pick"]), {"clave", "mercado", "seleccion", "cuota", "registrado_utc", "por_que",
-                                             "lote", "lote_hora", "mayor_puntuacion", "mayor_puntuacion_fija"})
+                                             "lote", "lote_hora", "mayor_puntuacion", "mayor_puntuacion_fija",
+                                             "etiqueta", "etiqueta_texto", "fija_cierre_utc"})
         self.assertEqual(item["pick"]["registrado_utc"], "2026-12-20T15:00:00Z")
         self.assertEqual((item["fecha"], item["inicio_utc"], item["pick"]["cuota"]),
                          ("2026-12-20", "2026-12-20T20:00:00Z", 1.5))
@@ -316,11 +317,15 @@ class OpenPicksTest(LedgerCase):
         self.record(1, sel="B", refresh="R2", at="2026-12-20T16:00:00+00:00")
         self.assertEqual([m["pick"]["seleccion"] for m in self.doc()["abiertos"]], ["B"])
 
-    def test_lane_paused_hides_all_and_held_keeps_the_started(self):
+    def test_brake_never_hides_a_pick_nor_shows_in_the_file(self):
         self.add()
-        self.assertEqual(self.doc(self.AFTER, lane=llm_pivots.LANE_PAUSED)["abiertos"], [])
-        self.assertEqual(self.doc(self.BEFORE, lane=llm_pivots.LANE_HELD)["abiertos"], [])
-        self.assertEqual(len(self.doc(self.AFTER, lane=llm_pivots.LANE_HELD)["abiertos"]), 1)
+        docs = [self.doc(now, lane=lane) for now in (self.BEFORE, self.AFTER)
+                for lane in (llm_pivots.LANE_PLAYABLE, llm_pivots.LANE_HELD, llm_pivots.LANE_PAUSED)]
+        for d in docs:
+            d.pop("generado_utc")
+            self.assertEqual(len(d["abiertos"]), 1)
+            self.assertIsNone(d["abiertos"][0]["pick"]["etiqueta"])
+            self.assertEqual(d, docs[0])
 
     def test_texts_have_no_bookmaker_or_analyst(self):
         self.add()

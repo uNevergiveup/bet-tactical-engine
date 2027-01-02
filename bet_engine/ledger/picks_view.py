@@ -195,9 +195,10 @@ def _cost(row: dict[str, Any]) -> float | None:
 
 def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | None = None,
                packet_id: str | None = None, fixture_id: int | None = None,
-               outputs_root: Path | None = None) -> dict[str, Any]:
+               outputs_root: Path | None = None, now: datetime | None = None) -> dict[str, Any]:
     """Partidos con sus picks. Fechas en día de Madrid según el inicio del partido (ambas inclusive).
-    `outputs_root` (por defecto la carpeta `outputs` que contiene el ledger) es donde se buscan los marcadores."""
+    `outputs_root` (por defecto la carpeta `outputs` que contiene el ledger) es donde se buscan los marcadores.
+    `now` (por defecto, ahora) decide si la fija del día ya ha cerrado."""
     db_path = Path(db_path)
     outputs_root = Path(outputs_root) if outputs_root is not None else db_path.parent.parent
     if not db_path.is_file():
@@ -347,6 +348,11 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
 
     # El respaldo vigente es el último registrado en plazo de un partido no descartado (como en pivots-report).
     last_backup = {fid: r["id"] for fid, r in pick_validity.current_backups(pivots, discarded).items()}
+    # 2027-01-02: la fija del día ya cerrada sigue siendo el pick del partido aunque otro cierre la cambie o descarte.
+    from bet_engine.ledger import daily_pick
+
+    pinned = daily_pick.pins(db_path, now)
+    last_backup.update({fid: r["pivot_id"] for fid, r in pinned.items()})
     paper_backups = llm_pivots.paper_backup_fixtures(shortlist)
     for r in pivots:
         fid = r["fixture_id"]
@@ -354,13 +360,14 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
         if fid not in wanted or type_ is None:
             continue
         late = pick_validity.is_late(r)
-        dropped = type_ == "RESPALDO" and not late and fid in discarded
+        fixed = pinned.get(fid) if fid in pinned and r["id"] == pinned[fid]["pivot_id"] else None
+        dropped = type_ == "RESPALDO" and not late and fid in discarded and not fixed
         vigente = (r["id"] == last_backup.get(fid) if type_ == "RESPALDO"
                    else _base_refresh(r.get("refresh_id")) == latest_refresh.get(fid) and not late)
         family = r.get("market_family") or (observed.get((fid, r.get("selection_id"))) or {}).get("market_family")
-        if type_ == "RESPALDO" and fid in paper_backups:
+        if type_ == "RESPALDO" and fid in paper_backups and not fixed:
             type_ = "RESPALDO_PAPEL"  # se mide, no se juega ni se publica
-        waits = type_ == "RESPALDO" and pick_validity.waits_lineup(r)
+        waits = type_ == "RESPALDO" and pick_validity.waits_lineup(r) and not fixed
         if waits:
             type_ = "RESPALDO_PAPEL"
         limit = pick_validity.lineup_deadline(r.get("kickoff_utc")) if r.get("lineup_wait") else None
@@ -446,17 +453,18 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
     firsts = batch_first.view(db_path)
     for b in batches:
         b["primero_guardado"] = firsts.get(b["packet_id"])
-    lane = llm_pivots.backup_report(db_path)
-    for m in matches:
-        if m.get("pick_jugable"):
-            m["pick_jugable"]["carril"] = lane["lane"]
-            # Con el freno puesto el pick se sigue midiendo, pero no se juega: 0 unidades.
-            m["pick_jugable"]["unidades"] = lane["lane"]["stake_units"] if lane["lane"]["playable"] else 0.0
+    lane = llm_pivots.backup_report(db_path, now_utc=now.isoformat() if now else None)
+    fixed_view = daily_pick.view(db_path, now)
+    for b in batches:
+        b["fija_lote"] = fixed_view["fijas_lote"].get(b["packet_id"])
+    _apply_daily_pick(matches, lane, fixed_view["fijas_dia"])
     return {"db": str(db_path), "matches": matches, "counts": dict(counts),
             "desde_version_actual": str(epoch.start()) if epoch.start() else None,
             "descartados_resumen": veto_summary(matches),
             "types": {k: type_label(k) for k in TYPES},
             "carriles": {"valor": flow_lanes.value_lane()},
+            # 2027-01-02: fija del día (la única con unidades desde su fecha de inicio) y balances v1, v2 y total.
+            "fija_dia": fixed_view["fija_dia"], "fijas_dia": fixed_view["fijas_dia"], "balance": lane["balance"],
             # 2026-12-13: top 1 de cada partido (`top_pick`, `otros_picks` = trazabilidad) y orden entre partidos.
             "lotes": batches, "mejor_del_lote_actual": next((b["mejor_del_lote"] for b in batches if b["mejor_del_lote"]), None),
             # 2026-12-24: el primero de cada lote, guardado antes de empezar, y si acierta más que el azar.
@@ -470,6 +478,36 @@ def list_picks(db_path: Path, *, date_from: date | None = None, date_to: date | 
             "respaldo": {"acierto": lane["hit_rate"], "exige": lane["implied_by_odds"], "liquidados": lane["settled"],
                          "clv_medio": lane["clv_mean"], "clv_n": lane["clv_n"], "por_casa": lane["by_house"],
                          "carril": lane["lane"]}}
+
+
+def _apply_daily_pick(matches: list[dict[str, Any]], lane: dict[str, Any], days: list[dict[str, Any]]) -> None:
+    """Freno y unidades de cada pick jugable. Hasta la fecha de la fija del día, 1 u cada uno; desde ella, 1 u solo la
+    fija (provisional o cerrada) y 0 los demás, con `papel_motivo`. Con el freno puesto el pick se sigue midiendo,
+    pero no se juega: 0 unidades."""
+    from bet_engine.ledger import daily_pick
+
+    by_day = {d["jornada"]: d for d in days}
+    for m in matches:
+        play = m.get("pick_jugable")
+        if not play:
+            continue
+        kickoff = m.get("kickoff_utc") or m.get("kickoff_madrid")
+        v2 = daily_pick.in_force(kickoff)
+        own = lane["lane_v2"] if v2 else lane["lane_v1"]
+        play.update({"carril": own, "unidades": own["stake_units"] if own["playable"] else 0.0,
+                     "serie": "v2" if v2 else "v1", "fija": None, "papel_motivo": None})
+        if not v2:
+            continue
+        day = by_day.get(daily_pick.matchday(kickoff).isoformat())
+        pick = next(p for p in m["picks"] if p["vigente"] and p["tipo"] == "RESPALDO"
+                    and p["selection_id"] == play["selection_id"])
+        if day and (day["fixture_id"], day["selection_id"]) == (m["fixture_id"], play["selection_id"]):
+            play["fija"] = day["estado"]
+            label = "Fija del día (1 u)" if day["estado"] == daily_pick.CLOSED else "Fija del día, provisional (1 u)"
+        else:
+            play.update({"unidades": 0.0, "papel_motivo": daily_pick.paper_reason(pick.get("registrado_utc"), kickoff, day)})
+            label = "Pick principal (en papel, no suma)"
+        play["tipo_label"] = pick["tipo_label"] = label
 
 
 def _playable(items: list[dict[str, Any]], ranking: dict[str, Any]) -> dict[str, Any]:

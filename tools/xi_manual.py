@@ -227,8 +227,10 @@ def _line_above(ordered: list[dict], idx: int) -> dict | None:
 
 def transcribe(items: list[dict], known: dict[str, list[dict]]) -> dict:
     """Casa el texto reconocido con la plantilla de cada equipo. Devuelve
-    {"home": [...], "away": [...], "formation": {...}, "unmatched": [...], "ambiguous": [...]}."""
+    {"home": [...], "away": [...], "formation": {...}, "unmatched": [...], "ambiguous": [...]} y, para la
+    pantalla de confirmación de la consola, `detail` (ids, posición del texto y opciones de los dudosos)."""
     items = _cut_bench(items)
+    detail: dict[str, list[dict]] = {"found": [], "unmatched": [], "ambiguous": []}
     found_f = []
     for i in items:
         m = re.search(r"(?<![\d-])\d(?:-\d){2,4}(?![\d-])", i["text"])
@@ -266,19 +268,23 @@ def transcribe(items: list[dict], known: dict[str, list[dict]]) -> dict:
         if not hits:
             if any(len(t) >= 4 and t.isalpha() for t in toks):
                 unmatched.append(item["text"])
+                detail["unmatched"].append({"item": item, "previous": prev["text"] if prev else None})
             continue
         if item.get("x") is not None and len({s for s, _ in hits}) > 1:  # mismo apellido en los dos equipos
             half = "home" if item["x"] < 0.5 else "away"
             hits = [h for h in hits if h[0] == half] or hits
         if len(hits) > 1:
             ambiguous.append(f"{item['text']}: " + " / ".join(p["name"] for _, p in hits))
+            detail["ambiguous"].append({"item": item, "options": [{**p, "side": s} for s, p in hits]})
             continue
         side, p = hits[0]
+        if p["id"] not in found[side]:
+            detail["found"].append({"item": item, "side": side, "id": p["id"], "name": p["name"]})
         found[side].setdefault(p["id"], p["name"])
     return {"home": list(found["home"].values()), "away": list(found["away"].values()),
             "formation": {"home": formations[0]["text"].strip() if formations else None,
                           "away": formations[1]["text"].strip() if len(formations) > 1 else None},
-            "unmatched": unmatched, "ambiguous": ambiguous}
+            "unmatched": unmatched, "ambiguous": ambiguous, "detail": detail}
 
 
 def auto_transcription_text(result: dict, source: str) -> str:

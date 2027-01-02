@@ -25,6 +25,7 @@ import re
 from typing import Any
 
 from bet_engine.context import lineup_dependency
+from bet_engine.context.backup_pick import VETO_RELATIONS
 from bet_engine.context.engine_numbers import validate_context_factors
 
 DECISION_VALUES = frozenset({"PICK", "PICK_TACTICO_PROP", "PICK_LLM", "SOLO_CANDIDATO_EXPLORATORIO", "NO_BET"})
@@ -238,6 +239,11 @@ def _validate_backup_pick(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
         if not isinstance(against, list) or not all(isinstance(a, str) and a.strip() for a in against):
             return None, "DECISION_BLOCK_INVALID_PICK_RESPALDO(en_contra: lista de textos, [] si no hay ninguno)"
         out["en_contra"] = [a.strip() for a in against]
+    relation = str(raw.get("relacion_con_veto") or "").strip().upper()
+    if relation in VETO_RELATIONS:  # solo se mide: un valor desconocido cuenta como no declarado
+        out["relacion_con_veto"] = relation
+    if isinstance(raw.get("marcadores_probables"), list):  # lo usa `reason_check`; solo avisa, nunca rechaza
+        out["marcadores_probables"] = [str(s) for s in raw["marcadores_probables"]][:5]
     if once is not None:
         out["once"] = once
     if factors:

@@ -105,11 +105,80 @@ class CheckReportTests(unittest.TestCase):
                                  [(rc.GRAVE, "SANCIONADO_EN_EL_ONCE")])
                 self.assertEqual(codes(report(away=xi + "; Sikou Niakaté" + absences)), [(rc.REVISAR, "BAJA_EN_EL_ONCE")])
 
+    def test_comments_next_to_the_probable_xi_are_not_starters(self):
+        # Al-Qadisiyah–Al Khaleej (2027-01-02): «Kanabah no aparece como titular» contaba a Kanabah como titular.
+        banned = "Fran Navarro está suspendido y no juega."
+        short = "**XI probable con rol.** Ricardo Horta; João Moutinho; Pau Víctor; Gabri Martínez"
+        full = ("**XI probable con rol.** Hornicek; Gómez, Arrey, Lelo; Ricardo Horta, João Moutinho, Gorby, Dorgeles; "
+                "Zalazar, Pau Víctor; El Ouazzani")
+        notes = (" **Fran Navarro no aparece como titular: está sancionado y cumple suspensión.**",
+                 " **Fran Navarro y Sikou Niakaté no aparecen como titulares por sanción y lesión, respectivamente.**",
+                 " **No pueden aparecer como titulares Fran Navarro (sancionado) ni Sikou Niakaté.**",
+                 " Tampoco está disponible Fran Navarro.", " Baja confirmada de Fran Navarro.",
+                 "\n- Fran Navarro: baja por sanción.", "\nNo juegan:\nFran Navarro está suspendido.")
+        for xi in (short, full):
+            for note in notes:
+                with self.subTest(xi=xi[-10:], note=note):
+                    self.assertEqual(codes(report(away=f"{xi}.{note}", extra=banned)), [])
+                    # El fallo verdadero sigue saliendo: en la lista y dado por sancionado en la misma frase o en otra.
+                    wrong = xi.replace("Pau Víctor", "Fran Navarro")
+                    self.assertIn((rc.GRAVE, "SANCIONADO_EN_EL_ONCE"), codes(report(away=f"{wrong}.{note}", extra=banned)))
+        # Con los once puestos cubiertos da igual cómo se redacte lo que sigue.
+        for note in (" Sin sitio hoy para Fran Navarro.", " La grada echará de menos a Fran Navarro."):
+            self.assertEqual(codes(report(away=f"{full}.{note}", extra=banned)), [], note)
+
+    def test_one_line_per_player_keeps_every_starter(self):
+        # «baja entre centrales», «(duda; no está al 100 %)» o un suplente citado en la descripción no cambian el once.
+        text = ("XI probable con rol.\nSegún la previa local, el once es:\n- Hornicek (POR): portero, no es un líbero.\n"
+                "- Gómez (LD): Lateral ofensivo. Se incorpora al ataque.\n- Arrey (DFC): titular ante la baja de Sikou Niakaté.\n"
+                "- Ricardo Horta (MC): pivote, baja entre centrales.\n- João Moutinho (MC; no está al 100 %): interior.\n"
+                "- Fran Navarro / Pau Víctor (DC): referencia.\n")
+        self.assertEqual(rc.probable_xi(text)[0][1:],
+                         ["Hornicek", "Gómez", "Arrey", "Ricardo Horta", "João Moutinho", "Fran Navarro", "Pau Víctor"])
+
     def test_report_that_lines_up_a_player_it_calls_banned(self):
         self.assertEqual(codes(report(extra="Detalle oficial de las sanciones: Fran Navarro 3 partidos, 20.000 de multa.")),
                          [(rc.GRAVE, "SANCIONADO_EN_EL_ONCE")])
         self.assertEqual(codes(report(extra="Fran Navarro vuelve tras cumplir sanción.")), [])
+        # «Pino está sancionado» no es «no está sancionado».
+        doc = json.loads(json.dumps(DOSSIER))
+        doc["sides"]["away"]["squad"].append({"name": "Y. Pino"})
+        for text, want in (("Pino está sancionado.", 1), ("Pino no está sancionado.", 0)):
+            found = rc.check_report(report(away=AWAY_XI + "; Yéremy Pino", extra=text), doc)["avisos"]
+            self.assertEqual(sum(n["nivel"] == rc.GRAVE for n in found), want, text)
         self.assertEqual(codes(report(extra="La sanción de Fran Navarro no afecta a este partido.")), [])
+
+    def test_unconfirmed_ban_is_not_a_confirmed_one(self):
+        red = [(rc.GRAVE, "SANCIONADO_EN_EL_ONCE")]
+        for text in ("## Faltantes críticos\n- **Confirmación oficial de la sanción de Fran Navarro**: No se encontró en las fuentes.",
+                     "## Faltantes críticos\n- Confirmación oficial de la sanción de Fran Navarro.",
+                     "No se localizó la resolución que zanje la sanción de Fran Navarro.",
+                     "Falta confirmar la sanción de Fran Navarro.", "Falta por confirmar si Fran Navarro está sancionado.",
+                     "Posible sanción de Fran Navarro.", "Fran Navarro sancionado (NO_VERIFICADO).",
+                     "La sanción de Fran Navarro, sin confirmar.", "Sanción de Fran Navarro pendiente de confirmar.",
+                     "En octubre jugó sin su ataque titular (Horta y Fran Navarro sancionados tras el derbi)."):
+            with self.subTest(text):
+                self.assertEqual(codes(report(extra=text)), [])
+                # Si en otro sitio la da por segura, el aviso rojo sale.
+                self.assertEqual(codes(report(extra=text + "\n\n## Hechos\nFran Navarro está sancionado.")), red)
+        for text in ("Fran Navarro está sancionado (CONFIRMADO_OFICIAL).", "Confirmación por el técnico de la sanción de Fran Navarro.",
+                     "Fran Navarro está sancionado y no se encontró quién lo sustituye.",
+                     "Fran Navarro está sancionado. No se ha confirmado el árbitro.", "Motivo de la sanción de Fran Navarro.",
+                     "Con Fran Navarro sancionado, posible debut de Gabri.", "## Faltantes críticos\n- Fran Navarro está sancionado."):
+            with self.subTest(text):
+                self.assertEqual(codes(report(extra=text)), red)
+
+    def test_banned_namesake_is_only_doubtful(self):
+        # Nacional–Once Caldas: el sancionado era Edwin Cardona y el titular, Jorge Cardona, del otro equipo.
+        doc = json.loads(json.dumps(DOSSIER))
+        doc["sides"]["home"]["squad"].append({"name": "E. Navarro"})
+
+        def run(text):
+            return [n["nivel"] for n in rc.check_report(report(extra=text), doc)["avisos"]]
+
+        self.assertEqual(run("Navarro está sancionado."), [rc.DUDOSO])
+        self.assertEqual(run("Edu Navarro está sancionado."), [])
+        self.assertEqual(run("Fran Navarro está sancionado."), [rc.GRAVE])
 
     def test_current_coach_missing(self):
         self.assertEqual(codes(report().replace("Franclim Carvalho", "Carlos Vicens")), [(rc.REVISAR, "ENTRENADOR_DISTINTO")])

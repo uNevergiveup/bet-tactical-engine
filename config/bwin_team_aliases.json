@@ -2157,6 +2157,11 @@
           "variant": "Diyala FC",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/karbalaa-diyala-fc-2:7939502",
           "registered_at_utc": "2026-12-24T08:21:41.187796+00:00"
+        },
+        {
+          "variant": "Diyala FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/gaz-al-shamal-diyala-fc-2:7941754",
+          "registered_at_utc": "2026-12-31T16:54:31.323015+00:00"
         }
       ]
     },
@@ -2813,6 +2818,102 @@
           "variant": "Al-Akhdoud",
           "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-akhdoud-al-orubah-2:7940477",
           "registered_at_utc": "2026-12-28T15:30:48.881122+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Ghaz Al Shamal",
+      "variants": [
+        "Gaz Al Shamal"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/gaz-al-shamal-diyala-fc-2:7941754",
+      "manual_evidence": [
+        {
+          "variant": "Gaz Al Shamal",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/gaz-al-shamal-diyala-fc-2:7941754",
+          "registered_at_utc": "2026-12-31T16:54:31.209002+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Pho Hien",
+      "variants": [
+        "PVF Cong An Nhan Dan"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/song-lam-nghe-an-pvf-cong-an-nhan-dan-2:7941163",
+      "manual_evidence": [
+        {
+          "variant": "PVF Cong An Nhan Dan",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/song-lam-nghe-an-pvf-cong-an-nhan-dan-2:7941163",
+          "registered_at_utc": "2027-01-01T21:29:28.226887+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "ES Tunis",
+      "variants": [
+        "Esperance Tunis"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/esperance-tunis-ca-bizertin-2:7941286",
+      "manual_evidence": [
+        {
+          "variant": "Esperance Tunis",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/esperance-tunis-ca-bizertin-2:7941286",
+          "registered_at_utc": "2027-01-01T21:34:24.993167+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Al Diriyah",
+      "variants": [
+        "Al Draih"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-draih-al-shabab-2:7940027",
+      "manual_evidence": [
+        {
+          "variant": "Al Draih",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/al-draih-al-shabab-2:7940027",
+          "registered_at_utc": "2027-01-01T21:35:22.021295+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Inverness CT",
+      "variants": [
+        "Inverness Caledonian Thistle FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/inverness-caledonian-thistle-fc-dunfermline-athl-2:7940998",
+      "manual_evidence": [
+        {
+          "variant": "Inverness Caledonian Thistle FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/inverness-caledonian-thistle-fc-dunfermline-athl-2:7940998",
+          "registered_at_utc": "2027-01-01T21:37:41.498548+00:00"
+        }
+      ]
+    },
+    {
+      "canonical": "Dunfermline",
+      "variants": [
+        "Dunfermline Athletic FC"
+      ],
+      "scope": "CLUB",
+      "status": "VERIFIED_MANUAL_USER",
+      "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/inverness-caledonian-thistle-fc-dunfermline-athl-2:7940998",
+      "manual_evidence": [
+        {
+          "variant": "Dunfermline Athletic FC",
+          "evidence": "Comprobado a mano en la página de Bwin https://www.bwin.es/es/sports/eventos/inverness-caledonian-thistle-fc-dunfermline-athl-2:7940998",
+          "registered_at_utc": "2027-01-01T21:37:41.622600+00:00"
         }
       ]
     }

@@ -452,6 +452,12 @@ no para backtests), y solo ajusta partidos de la temporada de la tabla.
 
 **XI manual** (cuando API-Football aún no tiene el XI y SofaScore/Flashscore sí, ~T−45):
 
+**Desde la consola (2027-01-01):** `xi-read` lee la captura o el texto y devuelve los 11 y 11 sin guardar nada;
+`xi-confirm --file CONFIRMACION.json` guarda el once revisado (`xi_manual.json` con `confirmed_by_user`) y devuelve en
+`data.siguiente` el refresh que hay que lanzar. Un once confirmado manda sobre volver a leer las capturas; en un refresh
+`auto` posterior, si API-Football ya publica los dos onces completos, manda la API. Contrato:
+`docs/PROMPT_FRONT_2027-01-01_subir_alineacion.md`. A mano, sin consola:
+
 1. `hour-batch-research` y `hour-batch-schedule` crean `events/<FIXTURE_ID>/xi/` (con un
    LEEME) para cada prefinalista e imprimen la ruta. También avisan si algún `watch_players` es
    un rol genérico («Portero titular de X») en vez de un jugador: el refresh no puede comprobarlo.
@@ -475,7 +481,15 @@ captura en el chat del cierre para que compruebe la condición de alineación.
 **Posibles sanciones.** La API de bajas no siempre recoge sanciones (Braga–Arouca 2026-12-05:
 Travassos, expulsado el 30-11). La ficha marca `<LADO>_POSIBLE_SANCION` cuando un jugador del
 equipo vio roja en su último partido o en el último de la misma competición y no figura en la API
-de bajas; si la roja fue en otra competición lo dice, porque puede no sancionar hoy.
+de bajas. Si la roja fue en otra competición la marca es `<LADO>_ROJA_EN_OTRA_COMPETICION` y no cuenta como
+sanción (2027-01-01: de 38 jugadores en ese caso, 24 jugaron; en la misma competición, 4 de 86).
+
+**Desde cuándo falta cada baja (2027-01-01).** Cada baja lleva `recency`: `NUEVA` (jugó el partido anterior),
+`DESDE_EL_PARTIDO_ANTERIOR` (1 sin jugar), `ANTIGUA` (2 o más), `NO_HA_JUGADO_EN_LA_MUESTRA` o `SIN_CONFIRMAR`
+(faltan datos de jugadores), con la fecha y los minutos de su último partido oficial. Las `DUDA` salen en línea y
+señal propias (`<LADO>_HABITUALES_EN_DUDA`), no como bajas. `SIN_DATOS_DE_BAJAS` avisa de que la API no informa de
+nadie; `regulars_not_playing` lista los habituales que no jugaron el último partido y nadie da de baja. Un partido
+empezado y abandonado sale como `<LADO>_PARTIDO_SIN_TERMINAR` y cuenta para el descanso, nunca en las medias.
 
 **Bajas en la ficha.** Cada baja lleva su certeza: `CASI_SEGURA` (sanción o cesión),
 `PROBABLE` (lesión `Missing Fixture`) o `DUDA` (`Questionable`). Por cada baja habitual, la ficha
@@ -1234,6 +1248,7 @@ análisis completo (ficha, research, motor, Pinnacle) elige mejor que la cuota. 
 |---|---|---|
 | Reglas y tabla | `bet_engine/context/backup_pick.py` | Sin franja de cuota (2026-12-13), ancla >= 50 %, familia liquidable (props de un jugador desde el 2026-12-20 si son titular sólido con rol estable), contexto >= 0, sin Pinnacle (−3 pp) ni motor fiable (−10 pp) en contra. `board()` alimenta la tabla "Candidatos a pick de respaldo" del encargo de cierre. |
 | Bloque de cierre | `cierre_decision_schema.py` | `"pick_respaldo": {"selection_id", "reason", "context_factors"?}` o `null`. |
+| Control de motivos (2027-01-02) | `reason_check.py` | Contrasta el pick con la ficha del partido y con `"marcadores_probables"`. Solo avisa (`AVISO motivo …`); queda en `llm_pivots.reason_flags` y `pivots-report` lo mide. |
 | Registro | `prematch_steps.py check-cierre-decision --cierre-json` (también `llm-import` de la consola) | Valida las reglas con `numeros_motor.json` y registra en `llm_pivots` (`kind = RESPALDO`, `refresh_id` `<refresh>#RESPALDO`, para poder coincidir con el candidato). Sin respaldo, solo avisa. |
 | Liquidación | `settle-paper` (`llm_pivots.settle_pivots`) | Igual que los pivotes, con CLV. |
 | Informe | `tools/ledger_cli.py pivots-report` (`llm_pivots.backup_report`) | Uno por partido (el último registrado). Acierto frente a 1/cuota y frente al ancla media, ROI, CLV y Brier ancla vs ajustada. Con >= 50 liquidados: `ACIERTA_MAS_QUE_LA_CUOTA`, `MEJOR_QUE_EL_PRECIO_SIN_MARGEN` o `NO_SUPERA_AL_PRECIO`. Habilitar stake lo decide el usuario. |
@@ -1327,3 +1342,16 @@ siguiente pasada. Con el Mac dormido no corre. Estado: `outputs/logs/close_auto/
 
 La captura de cierre escribe también el CLV de la apuesta (`placed_bets.apply_close_odds`, solo con capturas a ≤ 30 min
 del inicio) y `placed-bets --format json` añade `cierre_estado`: `EN_ESPERA`, `CAPTURADO`, `NO_CAPTURADO` o `RETIRADO`.
+
+## Fija del día (2027-01-02)
+
+Contrato completo: `docs/CONTRATO_2027-01-02_fija_del_dia.md`. Código: `bet_engine/ledger/daily_pick.py`.
+
+- **Empieza el 2027-01-03** (`desde` en `config/fija_dia.json`). Con `"desde": null` estaría apagada: 1 u por pick principal.
+- Para empezar, el usuario elige una jornada que aún no haya comenzado: `"desde": "AAAA-MM-DD"`. Desde ella solo la fija
+  del día suma o resta; el resto va en papel y el freno cuenta desde 0. Una vez empezada, la fecha no se mueve.
+- La fija se rehace con cada cierre importado y en la captura de cierre, y se bloquea `margen_minutos` antes del primer
+  partido con pick guardado. Cada importación escribe una línea `FIJA_DEL_DIA … PROVISIONAL|CERRADA`.
+- Nada la cambia después: `record_pivots` no modifica ni borra su fila. Un cierre posterior que la descarta solo deja la
+  marca `descartada_despues`. Si no se guardó a tiempo, ese día no hay fija y no se reconstruye.
+- `tools/ledger_cli.py fija-report`: día frente a lote y frente al azar. Revisar con 30 liquidadas de cada una.

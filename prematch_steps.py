@@ -2633,7 +2633,10 @@ def cmd_check_cierre_decision(args: argparse.Namespace) -> int:
         pivot_note += _research_use_note(row, block)
         from bet_engine.ledger import batch_first
 
+        from bet_engine.ledger import daily_pick
+
         pivot_note += batch_first.capture_note(_ledger_db(args))
+        pivot_note += daily_pick.capture_note(_ledger_db(args))
     print(
         f"OK fixture={args.fixture_id} decision={block['decision']} selection_id={block['selection_id']} "
         f"stake_pct={block['stake_pct']} veto_reasons={block['veto_reasons']} "
@@ -2981,7 +2984,7 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
     `llm_pivots` con kind = RESPALDO (p_anchor = ancla, p_llm = ancla + ajustes, p_model = motor).
     Va con su propio `refresh_id` (`<refresh>#RESPALDO`) para poder coincidir con el candidato, cuyo
     AJUSTE_LLM ocupa la clave (fixture, refresh, selección)."""
-    from bet_engine.context import backup_pick
+    from bet_engine.context import backup_pick, reason_check
     from bet_engine.context.engine_numbers import adjusted_probability
     from bet_engine.ledger import llm_pivots, pinnacle_mark
 
@@ -3022,10 +3025,18 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
     pick.update({"p_model": None if numbers.get("aviso_motor") else numbers.get("p_motor"),
                  "p_llm": p_llm, "p_anchor": anchor["p"], "anchor_source": anchor.get("fuente"),
                  "p_price": numbers.get("p_solo_precio"),
-                 "context_pp": context_pp,
+                 "context_pp": context_pp, "veto_relation": backup.get("relacion_con_veto"),
                  **pinnacle_mark.evaluate(numbers, _engine_numbers_rows(args, row), odd=pick["odd_at_pivot"],
                                           captured_at_utc=pick.get("captured_at_utc"))})
-    refresh_id = args.cierre_json.expanduser().resolve().parent.name
+    # 2027-01-02: control de motivos contra la ficha. Solo avisa y se guarda para medirlo; nunca tumba el cierre.
+    cierre_path = args.cierre_json.expanduser().resolve()
+    try:
+        checked = reason_check.review(pick, backup, reason_check.load_dossier(cierre_path.parents[2], args.fixture_id))
+        pick["reason_flags"] = json.dumps(checked, ensure_ascii=False)
+        reason_note = reason_check.note(checked, declared_scores=bool(checked["declarados"]))
+    except Exception as exc:  # noqa: BLE001
+        reason_note = f"\nAVISO el control de motivos no se pudo hacer: {exc}"
+    refresh_id = cierre_path.parent.name
     lineup_note = _set_lineup_wait(args, row, backup, pick, f"{refresh_id}#{backup_pick.KIND_BACKUP}")
     counts = llm_pivots.record_pivots(
         _ledger_db(args), fixture_id=args.fixture_id, refresh_id=f"{refresh_id}#{backup_pick.KIND_BACKUP}",
@@ -3035,7 +3046,10 @@ def _register_backup_pick(args: argparse.Namespace, row: dict, block: dict, resp
                f"{pick['selection_literal']} @ {pick['odd_at_pivot']} · ancla {anchor['p']} ({anchor.get('fuente')})"
                f" {context_pp:+g} pp = p {p_llm} · la cuota exige {1 / float(pick['odd_at_pivot']):.1%}{lineup_note}"
                + ("" if backup.get("en_contra") is not None else
-                  "\nAVISO el respaldo no declara `en_contra`: el cierre no dice qué argumentos suyos lo perjudican"))
+                  "\nAVISO el respaldo no declara `en_contra`: el cierre no dice qué argumentos suyos lo perjudican")
+               + ("" if backup.get("relacion_con_veto") else
+                  "\nAVISO el respaldo no declara `relacion_con_veto`: no se podrá medir si contradice su propio veto")
+               + reason_note)
 
 
 def _set_lineup_wait(args: argparse.Namespace, row: dict, backup: dict, pick: dict, refresh_key: str) -> str:

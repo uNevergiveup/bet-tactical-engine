@@ -9,6 +9,7 @@ import unittest
 from contextlib import closing, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import prematch_hour_batch as hb  # noqa: E402
 import prematch_steps  # noqa: E402
-from bet_engine.ledger import llm_pivots, pick_validity, picks_view, placed_bets, store  # noqa: E402
+from bet_engine.ledger import daily_pick, llm_pivots, pick_validity, picks_view, placed_bets, store  # noqa: E402
 from test_backup_pick import CATALOG, FID, NUMBERS, _block, _md  # noqa: E402
 
 KICK = "2026-12-20T20:00:00+00:00"
@@ -32,6 +33,10 @@ class LedgerCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = Path(self.tmp.name) / "l.sqlite"
+        # Sin la fecha real de la fija del día: estos tests no dependen de la configuración ni del día en que se ejecutan.
+        off = mock.patch.object(daily_pick, "CONFIG", Path(self.tmp.name) / "sin_fija.json")
+        off.start()
+        self.addCleanup(off.stop)
         store.init_db(self.db)
         llm_pivots.ensure_table(self.db)
 

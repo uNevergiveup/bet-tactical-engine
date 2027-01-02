@@ -318,7 +318,7 @@ class EngineNumbersTest(TestCase):
         self.assertEqual(anchor_for(0.33, None, "NO_ACREDITADA", price_p=0.25, sample_n=20, family="HT_OR_FT"),
                          (0.25, "PRECIO_SIN_MARGEN_MAX_2VIAS"))
         self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40, family="GOALS_FT"),
-                         (0.46, "MERCADO_SIN_MARGEN+DATOS"))
+                         (0.40, "MERCADO_SIN_MARGEN"))  # 2026-12-31: goles a 90' sin empuje
         # Por equipo tampoco (auditoría del 2026-12-14: el motor comprime al favorito).
         self.assertEqual(anchor_for(0.70, 0.40, "NO_ACREDITADA", sample_n=40, family="GOALS_TEAM"),
                          (0.4, "MERCADO_SIN_MARGEN"))

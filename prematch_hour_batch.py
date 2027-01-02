@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
-from bet_engine.context import lineup_dependency
+from bet_engine.context import lineup_dependency, reason_check
 from bet_engine.context.hour_batch_players import link_player_props, load_player_history
 from bet_engine.context.tactical_method import KNOCKOUT_GUIDANCE
 from bet_engine.markets.bwin_catalog import COLLECTIVE_COUNT_METRICS, extract_bwin_catalog
@@ -850,8 +850,11 @@ def _analysis_interest(row):
     dossier = row.get("match_dossier") or {}
     suff = {"SUFICIENTE": 3.0, "LIMITADA": 1.5, "LIMITADA_SOLO_RESULTADOS": 1.0}.get(dossier.get("sufficiency"), 0.0)
     flags = dossier.get("context_flags") or []
-    info = min(3, sum(1 for f in flags if any(k in f for k in (
-        "ALTITUD", "CAMBIO_DE_ENTRENADOR", "BAJAS_DE_HABITUALES", "DESCANSO_CORTO", "CONGESTION", "CRUCES_SEGUIDOS"))))
+    # «HABITUALES_EN_DUDA» salió de «BAJAS_DE_HABITUALES» el 2027-01-01: cuentan una sola vez por equipo, como antes.
+    flags = [f for f in flags if "_HABITUALES_EN_DUDA" not in f
+             or not any(g.startswith(f.split("_")[0] + "_BAJAS_DE_HABITUALES") for g in flags)]
+    info = min(3, sum(1 for f in flags if any(k in f.split(":")[0] for k in (
+        "HABITUALES_EN_DUDA", "ALTITUD", "CAMBIO_DE_ENTRENADOR", "BAJAS_DE_HABITUALES", "DESCANSO_CORTO", "CONGESTION", "CRUCES_SEGUIDOS"))))
     overround = _main_goals_overround(row)
     margin = 0.0 if overround is None else max(0.0, min(2.0, (0.10 - overround) * 40))
     options = row.get("priced_and_linked_options") or []
@@ -1134,6 +1137,8 @@ def _main_pick_preselection_lines(results, per_fixture=6):
                 extra += f" · motor {p_sig * 100:.0f} % ({(p_sig - nums['ancla']) * 100:+.1f} pp)"
             elif str(warn or "").startswith("P_MOTOR_NO_FIABLE_SESGO_GOLES_1P"):
                 extra += " · motor sin p fiable (sesgo 1ª parte)"
+            elif str(warn or "").startswith("P_MOTOR_NO_FIABLE_GOLES_90"):
+                extra += " · motor sin p fiable (goles)"
             elif str(warn or "").startswith("P_MOTOR_NO_FIABLE_"):
                 extra += " · motor sin p fiable (fuerza relativa)"
             ref = nums.get("referencia_externa")
@@ -2703,10 +2708,24 @@ def _refresh_lineup(steps, args, run, output, target, previous, now, lineup_path
                                                     "screenshots": manual["screenshots"]})
         steps._atomic_json(destination, refreshed)
         return {**refreshed, "artifact_path": str(destination)}
-    if lineup and lineup["confirmed_complete_22"]:
+    uploaded = bool(lineup and lineup["confirmed_complete_22"] and lineup.get("source_manual"))
+    if lineup and lineup["confirmed_complete_22"] and not uploaded:
         return lineup
     if not args.confirm_external or _lead(steps, target, now) > LINEUP_CHECK_LEAD:
         return lineup
+    if uploaded:
+        # Once subido a mano: si la API ya publica los dos onces, manda la API; si no, sigue valiendo el subido.
+        try:
+            official = _api_lineup(steps, run, output, target, previous, lineup_path, only_complete=True)
+        except (steps.StepError, OSError, ValueError, RuntimeError) as exc:
+            print(f"  [WARN] {target['fixture_id']}: no se pudo contrastar la alineación subida con la API: {exc}")
+            return lineup
+        return official or lineup
+    return _api_lineup(steps, run, output, target, previous, lineup_path)
+
+
+def _api_lineup(steps, run, output, target, previous, lineup_path, *, only_complete=False):
+    """XI de API-Football. `only_complete`: no guarda uno incompleto, que taparía el once subido a mano."""
     from bet_engine.markets.tactical_market_comparator import refresh_expedient_with_lineups
 
     raw = _fetch_lineups(target["fixture_id"])
@@ -2723,6 +2742,8 @@ def _refresh_lineup(steps, args, run, output, target, previous, now, lineup_path
         kickoff_utc=_kickoff(steps, target), now_utc=now, target_status=target["fixture_status"],
         api_lineups_response=raw["response"], watch_players=sorted(watch),
     )
+    if only_complete and not lineup["confirmed_complete_22"]:
+        return None
     destination = steps._preserved_output_dir(lineup_path.parent, lineup_path.name) / lineup_path.name
     lineup.update(eval_dir=str(run), source_api={"path": str(output / "lineups_api.json"),
                                                  "sha256": steps._sha256_file(output / "lineups_api.json")})
@@ -3647,7 +3668,13 @@ def _auto_manual_lineup(packet_root, fixture_id):
     pero no cuadran 11 + 11, se detiene con el aviso para no lanzar un XI incompleto."""
     from tools import xi_manual
 
+    from bet_engine.context.lineup_upload import confirmed_file
+
     shots = Path(packet_root) / "events" / str(fixture_id) / "xi"
+    confirmed = confirmed_file(shots.parent)
+    if confirmed:  # el usuario ya revisó los 11 y 11 en la consola (2027-01-01)
+        print(f"[hour-batch-refresh] {fixture_id}: alineación confirmada por el usuario en la consola")
+        return confirmed
     has_input = shots.is_dir() and any(
         p.suffix.lower() in xi_manual.IMAGE_SUFFIXES or p.name in xi_manual.PASTE_NAMES for p in shots.iterdir())
     if not has_input:
@@ -4186,6 +4213,7 @@ def refresh(args, steps):
             "si el jugador no es titular.",
             "- " + _backup_pick_instruction(),
             "- " + lineup_dependency.INSTRUCTION,
+            "- " + reason_check.INSTRUCTION,
             "- **Pick principal (`pick_respaldo`) de un cierre anterior:** si ya había uno y ahora no lo sostienes ni eliges otro, escribe "
             "`\"respaldo_descartado\": \"motivo\"`: deja de ser jugable. Si no pudiste revisarlo, no pongas la clave.",
             "- **Informes usados:** añade `\"informes_usados\": [\"<nombre del archivo>\"]` con los informes aceptados en los "
@@ -4571,9 +4599,11 @@ def _close_capture(args, steps):
     if plan:
         from bet_engine.ledger import batch_first
 
-        note = batch_first.capture_note(db).strip()
-        if note:
-            print(f"  {note}")
+        from bet_engine.ledger import daily_pick
+
+        for note in (batch_first.capture_note(db).strip(), daily_pick.capture_note(db).strip()):
+            if note:
+                print(f"  {note}")
     _record_close_capture(args, folder, plan, withdrawn, key_player_alerts)
     return 0
 

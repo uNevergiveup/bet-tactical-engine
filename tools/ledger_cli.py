@@ -474,6 +474,10 @@ def build_parser() -> argparse.ArgumentParser:
     bc = sub.add_parser("batch-first-capture", help="Guarda ahora el primero de los lotes que aún no han empezado")
     bc.add_argument("--db", type=Path, default=None)
 
+    fr = sub.add_parser("fija-report",
+                        help="Fija del día frente a fija del lote y frente a elegir al azar entre los mismos picks (JSON)")
+    fr.add_argument("--db", type=Path, default=None)
+
     ob = sub.add_parser("odds-bands",
                         help="Acierto real vs 1/cuota y ROI plano por tramo de cuota (¿compensa lo muy probable?)")
     ob.add_argument("--since", default=None, help="Fecha ISO: kickoff_utc >= este valor")
@@ -650,6 +654,11 @@ def main(argv: list[str] | None = None) -> int:
         fn = batch_first.report if args.command == "batch-first-report" else batch_first.capture
         print(json.dumps(fn(args.db or store.default_db_path(_ROOT)), ensure_ascii=False, indent=2))
         return 0
+    if args.command == "fija-report":
+        from bet_engine.ledger import daily_pick
+
+        print(json.dumps(daily_pick.report(args.db or store.default_db_path(_ROOT)), ensure_ascii=False, indent=2))
+        return 0
     if args.command == "pivots-report":
         casa = None if args.casa == "todas" else args.casa
         reports = {kind: llm_pivots.pivots_report(db, kind=kind, casa=casa)
@@ -695,6 +704,10 @@ def main(argv: list[str] | None = None) -> int:
             lane = bk["lane"]
             print(f"Carril jugable: {lane['status']} · saldo {lane['balance_units']} u · máximo {lane['peak_units']} u · "
                   f"peor caída {lane['max_drawdown_units']} u")
+            if bk["lane_v2"]:
+                bal = bk["balance"]
+                print(f"Balance v1 (hasta {bal['v1']['hasta']}): {bal['v1']['unidades']} u · v2, solo la fija del día "
+                      f"(desde {bal['v2']['desde']}): {bal['v2']['unidades']} u · total {bal['total']['unidades']} u")
             print(f"Estado: {bk['gate']}")
             shadow = llm_pivots.price_shadow_report(db, casa=casa)
             print(f"Rachas frente a solo precio (en sombra): {shadow['gate']} · Brier con rachas "
@@ -710,6 +723,12 @@ def main(argv: list[str] | None = None) -> int:
             for name, val in bk["lineup_signals"].items():
                 print(f"  Señal del once {name}: registrados {val['registered']} · liquidados {val['settled']} · acierto "
                       f"{val['hit_rate']} · exige {val['implied_by_odds']}")
+            for name, val in bk["veto_relation"].items():
+                print(f"  Relación con el veto {name}: registrados {val['registered']} · liquidados {val['settled']} · "
+                      f"acierto {val['hit_rate']} · exige {val['implied_by_odds']}")
+            for name, val in bk["reason_flags"].items():
+                print(f"  Control de motivos {name}: registrados {val['registered']} · liquidados {val['settled']} · "
+                      f"acierto {val['hit_rate']} · exige {val['implied_by_odds']} · beneficio {val['profit_units_flat']}")
             for group, title in (("por_estado", "Pinnacle"), ("por_tramo", "Pinnacle, ventaja")):
                 for name, val in bk["pinnacle"][group].items():
                     print(f"  {title} {name}: registrados {val['registered']} · liquidados {val['settled']} · acierto "

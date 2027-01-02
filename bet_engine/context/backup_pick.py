@@ -73,6 +73,13 @@ MOTOR_WARNING_STRENGTH = ("P_MOTOR_NO_FIABLE_FUERZA_RELATIVA: el motor no ajusta
                           "favorito; a más de {gap:g} pp del mercado su p no es señal")
 MOTOR_WARNING_H1_GOALS = ("P_MOTOR_NO_FIABLE_SESGO_GOLES_1P: el modelo de 1.ª parte no lleva la recalibración de 90' "
                           "e infla el Menos; a más de {gap:g} pp del mercado su p no es señal")
+MOTOR_WARNING_FT_GOALS = ("P_MOTOR_NO_FIABLE_GOLES_90: en el ledger el motor no mejora al precio en el total de goles; "
+                          "a más de {gap:g} pp del mercado su p no es señal")
+
+
+# Relación del pick con lo que el propio cierre descarta (P1.1, 2026-12-31). Solo se mide: de 29 picks en el mismo
+# sentido que un veto ganaron 20, así que no hay motivo para prohibirlos.
+VETO_RELATIONS = ("SIN_RELACION", "SENTIDO_CONTRARIO", "MISMO_SENTIDO", "SIN_VETO")
 
 
 def _num(value: Any) -> float | None:
@@ -153,6 +160,13 @@ def strength_family(family: Any) -> bool:
     return bool(names & (RESULT_FAMILIES | TEAM_SPLIT_FAMILIES | {"MATCH_RESULT_1X2", "DRAW_NO_BET"}))
 
 
+def ft_goal_row(row: dict[str, Any]) -> bool:
+    """True en el total de goles del partido a 90' (2026-12-31): fuera de ±5 pp el motor no aporta al precio."""
+    from bet_engine.context.engine_numbers import FT_GOAL_FAMILIES
+
+    return str(row.get("familia") or "").upper() in FT_GOAL_FAMILIES
+
+
 def h1_goal_bias_row(row: dict[str, Any]) -> bool:
     """True si la fila depende del modelo de goles de 1.ª parte sin recalibración de tasa (2026-12-30)."""
     from bet_engine.context.engine_numbers import H1_GOAL_FAMILIES, is_h1_asian_total
@@ -168,22 +182,24 @@ def h1_goal_bias_row(row: dict[str, Any]) -> bool:
 def motor_signal(row: dict[str, Any]) -> tuple[float | None, str | None]:
     """La p del motor que cuenta para el respaldo y, si no cuenta, el aviso.
 
-    No cuenta con `aviso_motor` (cruce entre ligas sin Elo), ni en familias de fuerza relativa o de goles de 1.ª
-    parte sin recalibración si se aleja del precio sin margen (o del ancla, si no hay partición) más de
+    No cuenta con `aviso_motor` (cruce entre ligas sin Elo), ni en familias de fuerza relativa, tiros de un equipo o
+    goles (partido y 1.ª parte) si se aleja del precio sin margen (o del ancla, si no hay partición) más de
     `STRENGTH_MOTOR_MAX_GAP`."""
     p_motor = _num(row.get("p_motor"))
     if p_motor is None:
         return None, None
     if row.get("aviso_motor"):
         return None, str(row["aviso_motor"])
-    is_strength = strength_family(row.get("familia"))
-    is_h1_bias = not is_strength and h1_goal_bias_row(row)
-    if is_strength or is_h1_bias:
+    from bet_engine.context.engine_numbers import is_team_count_line
+
+    is_strength = strength_family(row.get("familia")) or is_team_count_line(row.get("familia"), row.get("canonical_key"))
+    tpl = (MOTOR_WARNING_STRENGTH if is_strength else MOTOR_WARNING_H1_GOALS if h1_goal_bias_row(row)
+           else MOTOR_WARNING_FT_GOALS if ft_goal_row(row) else None)
+    if tpl:
         ref = _num(row.get("p_mercado_sin_margen"))
         if ref is None:
             ref = _num((row.get("ancla") or {}).get("p"))
         if ref is not None and abs(p_motor - ref) > STRENGTH_MOTOR_MAX_GAP + 1e-9:
-            tpl = MOTOR_WARNING_STRENGTH if is_strength else MOTOR_WARNING_H1_GOALS
             return None, tpl.format(gap=STRENGTH_MOTOR_MAX_GAP * 100)
     return p_motor, None
 
@@ -308,7 +324,7 @@ def _with_missing_themes(ranked: list[dict[str, Any]], limit: int) -> list[dict[
 def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[str, Any]]:
     """Selecciones que cumplen las reglas, para el encargo. Orden: primero las que Pinnacle respalda
     (su justa >= ancla), luego las que el motor fiable ve por encima del ancla, y por ancla. La p del
-    motor silenciada por `motor_signal` en familias de fuerza relativa ordena como neutra (0 pp). Detrás de
+    motor silenciada por `motor_signal` ordena como neutra (0 pp). Detrás de
     las `limit` primeras (máximo `MAX_GOAL_ROWS` de goles) va la mejor de cada tema que falte (`_with_missing_themes`)."""
     out = []
     for r in rows or []:
@@ -330,7 +346,7 @@ def board(rows: Iterable[dict[str, Any]], limit: int = BOARD_SIZE) -> list[dict[
     def motor_key(b: dict[str, Any]) -> float:
         if b["motor_vs_ancla_pp"] is not None:
             return b["motor_vs_ancla_pp"]
-        # Motor silenciado por fuerza relativa o sesgo H1: neutro (0), ni premio ni castigo; sin modelo, al final.
+        # Motor silenciado por fuerza relativa o goles: neutro (0), ni premio ni castigo; sin modelo, al final.
         return 0.0 if str(b.get("aviso_motor") or "").startswith("P_MOTOR_NO_FIABLE_") else -99.0
 
     out.sort(key=lambda b: (
@@ -371,6 +387,8 @@ def board_lines(items: list[dict[str, Any]], status: dict[str, str] | None = Non
             motor = "motor sin p fiable (comprime al favorito)"
         elif str(b.get("aviso_motor") or "").startswith("P_MOTOR_NO_FIABLE_SESGO_GOLES_1P"):
             motor = "motor sin p fiable (sesgo al Menos en 1ª parte)"
+        elif str(b.get("aviso_motor") or "").startswith("P_MOTOR_NO_FIABLE_GOLES_90"):
+            motor = "motor sin p fiable (no mejora al precio en goles)"
         else:
             motor = "motor sin p fiable"
         pin = (f"Pinnacle {b['pinnacle_justa']:.0%} ({b['pinnacle_vs_ancla_pp']:+.1f} pp)"
@@ -399,7 +417,10 @@ INSTRUCTION = (
     "qué el rival (flojo, deja espacios, defensa caída) favorece el mecanismo. Un prop no puede ir contra tu guion. Escríbelo en el bloque como "
     '`"pick_respaldo": {{"selection_id": "<de catalogo_cierre.json>", "reason": "...", "context_factors": [...]}}` '
     "(los `context_factors` son opcionales, con el mismo formato que arriba, y su suma no puede ser negativa: "
-    "si el contexto va en contra, no es tu respaldo). En `reason` di por qué es lo más probable con hechos "
+    "si el contexto va en contra, no es tu respaldo). **Rachas, historial entre los dos y puesto en la tabla no son "
+    "`context_factors` a favor:** la cuota ya los conoce y, si la fuente del ancla es `MODELO` o acaba en `+DATOS`, el "
+    "motor ya los usó; ponlos con `en_precio: true` y cítalos solo en `reason` (2026-12-31). En `reason` di por qué es "
+    "lo más probable con hechos "
     "concretos (filas de la ficha, research) y qué lo rompería. **Coherencia con tu propio plan (2026-12-13; "
     "Napoli–Milan: el plan decía «0-0 al descanso frecuente en ambos» y el respaldo fue «Más de 0,5 goles 1.ª parte»):** "
     "el respaldo no puede ir contra el guion que tú mismo marcaste como más probable; si tu plan dice partido "
@@ -408,7 +429,7 @@ INSTRUCTION = (
     "respaldo se apoyó en esa misma sequía):** relee tus motivos de veto, tus hallazgos y los avisos del contraste "
     "automático de los informes, y añade al objeto `\"en_contra\": [\"...\"]` con los que perjudican a este pick y, en "
     "cada uno, por qué aun así se sostiene (`[]` si no hay ninguno). Un hecho no puede restar en el candidato y sumar "
-    "en el respaldo; si no puedes responder a uno, elige otro respaldo. **Freno anti-rotura en «Menos de» goles "
+    "en el respaldo; si no puedes responder a uno, elige otro respaldo. Añade también `\"relacion_con_veto\"`: `\"MISMO_SENTIDO\"` si el pick depende de lo mismo que descartaste (vetas «Más de 2,5» por falta de gol y eliges «Más de 1,5»), `\"SENTIDO_CONTRARIO\"`, `\"SIN_RELACION\"` o `\"SIN_VETO\"`; con `MISMO_SENTIDO`, explica en `en_contra` por qué aguanta. **Freno anti-rotura en «Menos de» goles "
     "(2026-12-30; Hapoel Petah Tikva–Maccabi Haifa 1-2 HT, 2-5 FT):** no elijas «Menos de 1,5 goles 1.ª parte» ni un "
     "«Menos de» corto de goles contra un favorito cuando tu propio cierre documente en el débil **portero suplente, "
     "defensa improvisada o goleada reciente encajada**; en ese escenario un error temprano rompe el guion y la lectura "

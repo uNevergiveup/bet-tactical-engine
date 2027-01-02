@@ -142,8 +142,13 @@ class StrengthMotorTest(TestCase):
         self.assertIsNone(backup_pick.motor_signal(team_far)[0])
 
     def test_totals_and_cross_league_warning_unchanged(self):
-        total = self._row("U35", "GOALS_FT", 1.58, 0.60, 0.45, fair=0.58)
+        total = self._row("C", "CORNERS_TOTAL", 1.58, 0.60, 0.45, fair=0.58)
         self.assertEqual(backup_pick.motor_signal(total), (0.45, None))
+        # Goles a 90' (2026-12-31): lejos del mercado el motor ni rechaza ni empuja; cerca sigue contando.
+        goals = self._row("U35", "GOALS_FT", 1.58, 0.60, 0.45, fair=0.58)
+        self.assertTrue(backup_pick.motor_signal(goals)[1].startswith("P_MOTOR_NO_FIABLE_GOLES_90"))
+        self.assertFalse(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(goals)))
+        self.assertEqual(backup_pick.motor_signal(self._row("U", "GOALS_FT", 1.58, 0.60, 0.61, fair=0.58)), (0.61, None))
         self.assertTrue(any("CONTRA_MOTOR" in r for r in backup_pick.rejection_reasons(total)))
         cross = {**self._row("X", "GOALS_FT", 1.58, 0.60, 0.45), "aviso_motor": "P_MOTOR_NO_FIABLE_INTERLIGA_SIN_ELO"}
         self.assertEqual(backup_pick.motor_signal(cross), (None, "P_MOTOR_NO_FIABLE_INTERLIGA_SIN_ELO"))
@@ -153,14 +158,34 @@ class StrengthMotorTest(TestCase):
         # Por equipo: ancla = precio sin margen aunque haya muestra (antes 59 % con +DATOS en Dinamo U2,5).
         self.assertEqual(anchor_for(0.7331, 0.55, None, sample_n=20, family="GOALS_TEAM"), (0.55, "MERCADO_SIN_MARGEN"))
         self.assertEqual(anchor_for(0.80, 0.55, None, sample_n=20, family="CORNERS_HANDICAP_3W")[1], "MERCADO_SIN_MARGEN")
-        # Totales a 90' conservan el empuje; los de 1.ª parte (2026-12-30) quedan en precio sin margen.
-        p, source = anchor_for(0.65, 0.55, None, sample_n=20, family="GOALS_FT")
+        # Goles a 90' (2026-12-31) y de 1.ª parte (2026-12-30): precio sin margen. Córners totales conservan el empuje.
+        self.assertEqual(anchor_for(0.65, 0.55, None, sample_n=20, family="GOALS_FT"), (0.55, "MERCADO_SIN_MARGEN"))
+        p, source = anchor_for(0.65, 0.55, None, sample_n=20, family="CORNERS_TOTAL")
         self.assertTrue(source.endswith("+DATOS") and p > 0.55)
         self.assertEqual(anchor_for(0.72, 0.59, None, sample_n=18, family="GOALS_H1"), (0.59, "MERCADO_SIN_MARGEN"))
         self.assertEqual(anchor_for(0.68, 0.55, None, sample_n=18, family="GOALS_BOTH_HALVES"),
                          (0.55, "MERCADO_SIN_MARGEN"))
         self.assertEqual(anchor_for(0.60, 0.50, None, sample_n=18, family="ASIAN_TOTAL",
                                     canonical_key="gd_asian_total_h1_under_125"), (0.50, "MERCADO_SIN_MARGEN"))
+
+    def test_families_added_on_2026_12_31_have_no_push(self):
+        from bet_engine.context.engine_numbers import anchor_for
+        for fam in ("TEAM_WIN_A_HALF", "WIN_EITHER_HALF", "ON_TARGET_MOST", "CARDS_MOST", "CARDS_MOST_H1",
+                    "CARDS_MOST_H2", "CLEAN_SHEET", "MULTIGOAL_TEAM"):
+            self.assertEqual(anchor_for(0.70, 0.55, None, sample_n=20, family=fam), (0.55, "MERCADO_SIN_MARGEN"), fam)
+            self.assertIsNone(backup_pick.motor_signal(self._row("X", fam, 1.6, 0.55, 0.70, fair=0.55))[0], fam)
+
+    def test_team_shot_lines_use_price_even_if_calibrated(self):
+        from bet_engine.context.engine_numbers import anchor_for
+        for fam in ("ON_TARGET_COLLECTIVE", "SHOTS_COLLECTIVE"):
+            self.assertEqual(anchor_for(0.70, 0.55, "LIMITADA", p_engine=0.62, sample_n=20, family=fam,
+                                        canonical_key="home_over_4_5_on_target"), (0.55, "MERCADO_SIN_MARGEN"))
+            # La línea del partido sigue con la p calibrada.
+            self.assertEqual(anchor_for(0.70, 0.55, "LIMITADA", p_engine=0.62, sample_n=20, family=fam,
+                                        canonical_key="over_8_5_on_target"), (0.62, "MODELO"))
+        row = self._row("T", "ON_TARGET_COLLECTIVE", 1.6, 0.55, 0.70, fair=0.55)
+        self.assertEqual(backup_pick.motor_signal({**row, "canonical_key": "over_8_5_on_target"}), (0.70, None))
+        self.assertIsNone(backup_pick.motor_signal({**row, "canonical_key": "away_over_3_5_on_target"})[0])
 
     def test_h1_under_1_5_bias_silenced_and_not_catapulted_to_top(self):
         """Auditoría 2026-12-30 (Hapoel PT–Maccabi Haifa): el motor de 1.ª parte inflaba Menos de 1,5 (+9,5 pp)
@@ -201,7 +226,7 @@ class BoardThemesTest(TestCase):
         return {**_fila(sid, fam, odd, anchor, p_motor=p_motor), "seleccion": sel}
 
     def test_missing_themes_are_added_after_the_first_ten(self):
-        goals = [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.80 - i / 1000) for i in range(12)]
+        goals = [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.689 - i / 1000) for i in range(12)]
         rest = [self._row("GU", "GOALS_FT", "Menos de 4,5", 0.66), self._row("C1", "CORNERS_TOTAL", "Más de 8,5", 0.65),
                 self._row("C2", "CORNERS_TOTAL", "Más de 7,5", 0.64), self._row("K1", "CARDS_TOTAL", "Menos de 5,5", 0.63),
                 self._row("K2", "CARDS_TOTAL", "Menos de 6,5", 0.62), self._row("KX", "CARDS_TOTAL", "Más de 2,5", 0.40)]
@@ -233,7 +258,7 @@ class BoardThemesTest(TestCase):
 
     def test_theme_already_present_is_not_repeated(self):
         rows = [self._row("K0", "CARDS_TOTAL", "Menos de 5,5", 0.90)]
-        rows += [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.80 - i / 1000) for i in range(9)]
+        rows += [self._row(f"G{i}", "GOALS_FT", "Más de 1,5", 0.689 - i / 1000) for i in range(9)]
         rows += [self._row("K1", "CARDS_TOTAL", "Menos de 6,5", 0.65)]
         self.assertEqual([b["selection_id"] for b in backup_pick.board(rows, limit=5)], ["K0", "G0", "G1", "G2", "G3"])
 
@@ -344,6 +369,19 @@ class BackupCheckCommandTest(TestCase):
                    perfil_rol=STABLE_ROLE)
         self.assertEqual(backup_pick.rejection_reasons(ok), [])
         self.assertEqual([b["selection_id"] for b in backup_pick.board([ok])], ["Y"])
+
+    def test_veto_relation_is_measured_never_blocks(self):
+        base = {"selection_id": "U45", "reason": "2-3 goles", "en_contra": []}
+        rc, out = self._run(_block(base))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("AVISO el respaldo no declara `relacion_con_veto`", out)
+        self.assertEqual(llm_pivots.backup_report(self.db)["veto_relation"], {})
+        rc, out = self._run(_block({**base, "relacion_con_veto": "MISMO_SENTIDO"}))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("relacion_con_veto", out)
+        self.assertEqual(llm_pivots.backup_report(self.db)["veto_relation"]["MISMO_SENTIDO"]["registered"], 1)
+        rc, _ = self._run(_block({**base, "relacion_con_veto": "otra cosa"}))
+        self.assertEqual(rc, 0)
 
     def test_missing_backup_only_warns(self):
         rc, out = self._run(_block(...))

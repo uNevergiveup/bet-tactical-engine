@@ -107,7 +107,11 @@ def ensure_table(db_path: Path | str) -> None:
                               ("lineup_wait", "INTEGER"), ("lineup_json", "TEXT"), ("lineup_confirmed_utc", "TEXT"),
                               # 2026-12-29: cuota frente al precio justo de Pinnacle, solo informativo (`pinnacle_mark`).
                               ("pinnacle_status", "TEXT"), ("pinnacle_p_fair", "REAL"), ("pinnacle_ev", "REAL"),
-                              ("pinnacle_captured_at_utc", "TEXT")):
+                              ("pinnacle_captured_at_utc", "TEXT"),
+                              # 2026-12-31: relación del respaldo con lo que el cierre veta; solo se mide.
+                              ("veto_relation", "TEXT"),
+                              # 2027-01-02: avisos del control de motivos (JSON, `reason_check`); solo se miden.
+                              ("reason_flags", "TEXT")):
             if col not in cols:
                 conn.execute(f"ALTER TABLE llm_pivots ADD COLUMN {col} {sql_type}")
         conn.commit()
@@ -171,6 +175,8 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
     counters = {"inserted": 0, "updated": 0}
     stamp = now_utc or _now()
     started = pick_validity.has_started(kickoff_utc, stamp)
+    from bet_engine.ledger import daily_pick
+
     group = _KIND_GROUPS.get(kind, (kind,))
     from bet_engine.analytics import analyst_mark
 
@@ -179,11 +185,14 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
     analyst_origin = analyst_origin or analyst_mark.ORIGIN_UNDECLARED
     keep_ids = {p["selection_id"] for p in pivots}
     with closing(store._connect(db_path)) as conn:
+        # 2027-01-02: la fija del día ya cerrada no cambia; la de cada lote, tampoco se borra (`daily_pick`).
+        closed_day = daily_pick.locked_pivots(conn, stamp, daily_pick.DAY)
+        closed_any = daily_pick.locked_pivots(conn, stamp)
         for p in pivots:
             existing = conn.execute(
                 "SELECT id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? AND selection_id = ?",
                 (int(fixture_id), str(refresh_id), p["selection_id"])).fetchone()
-            if existing and started:
+            if existing and (started or existing["id"] in closed_day):
                 counters["frozen"] = counters.get("frozen", 0) + 1
                 continue
             if existing:
@@ -202,6 +211,12 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                 if "lineup_wait" in p:
                     conn.execute("UPDATE llm_pivots SET lineup_wait = ?, lineup_json = ? WHERE id = ? "
                                  "AND settlement_status IS NULL", (p["lineup_wait"], p.get("lineup_json"), existing["id"]))
+                if "veto_relation" in p:
+                    conn.execute("UPDATE llm_pivots SET veto_relation = ? WHERE id = ? AND settlement_status IS NULL",
+                                 (p["veto_relation"], existing["id"]))
+                if "reason_flags" in p:
+                    conn.execute("UPDATE llm_pivots SET reason_flags = ? WHERE id = ? AND settlement_status IS NULL",
+                                 (p["reason_flags"], existing["id"]))
                 if "pinnacle_status" in p:
                     conn.execute("UPDATE llm_pivots SET pinnacle_status = ?, pinnacle_p_fair = ?, pinnacle_ev = ?, "
                                  "pinnacle_captured_at_utc = ? WHERE id = ? AND settlement_status IS NULL",
@@ -228,7 +243,8 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                    "p_llm": p.get("p_llm"), "p_anchor": p.get("p_anchor"),
                    "anchor_source": p.get("anchor_source"), "context_pp": p.get("context_pp"),
                    "p_price": p.get("p_price"), "lineup_wait": p.get("lineup_wait"),
-                   "lineup_json": p.get("lineup_json"),
+                   "lineup_json": p.get("lineup_json"), "veto_relation": p.get("veto_relation"),
+                   "reason_flags": p.get("reason_flags"),
                    **{k: p.get(k) for k in ("pinnacle_status", "pinnacle_p_fair", "pinnacle_ev",
                                             "pinnacle_captured_at_utc")},
                    **{k: p.get(k) for k in ("selection_id", "reason", "market_family", "canonical_key",
@@ -250,7 +266,7 @@ def record_pivots(db_path: Path | str, *, fixture_id: int, refresh_id: str, kick
                 f"SELECT id, selection_id FROM llm_pivots WHERE fixture_id = ? AND refresh_id = ? "
                 f"AND kind IN ({marks}) AND settlement_status IS NULL", (int(fixture_id), str(refresh_id), *group))
             for row in stale.fetchall():
-                if row["selection_id"] not in keep_ids:
+                if row["selection_id"] not in keep_ids and row["id"] not in closed_any:
                     conn.execute("DELETE FROM llm_pivots WHERE id = ?", (row["id"],))
                     counters["removed"] = counters.get("removed", 0) + 1
         if pivots:
@@ -779,6 +795,32 @@ def lineup_signals_report(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any
     return {k: _paper_summary(v) for k, v in sorted(groups.items())}
 
 
+def veto_relation_report(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Acierto de los respaldos vigentes según su relación declarada con el veto del propio cierre. Solo mide."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        if r.get("veto_relation"):
+            groups.setdefault(r["veto_relation"], []).append(r)
+    return {k: _paper_summary(v) for k, v in sorted(groups.items())}
+
+
+def reason_flags_report(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Acierto de los respaldos vigentes con y sin avisos del control de motivos (2027-01-02), y por tipo de aviso.
+    Un pick puede estar en varios tipos. Los anteriores al control no se revisaron y no aparecen. Solo mide."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        try:
+            doc = json.loads(r.get("reason_flags") or "null")
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict) or not doc.get("ficha"):
+            continue
+        codes = {a["codigo"] for a in doc.get("avisos") or []}
+        for key in ({"CON_AVISO"} | codes) if codes else {"SIN_AVISO"}:
+            groups.setdefault(key, []).append(r)
+    return {k: _paper_summary(v) for k, v in sorted(groups.items())}
+
+
 def _paper_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     out = _extra_summary(rows)
     if out["settled"] >= MIN_EXTRA_BACKUPS:
@@ -825,8 +867,14 @@ def backup_report(db_path: Path | str, casa: str | None = None, *, now_utc: str 
     scored_w = [r for r in withdrawn_all if r.get("result") in (0, 1)]
     settled = [r for r in rows if r.get("settlement_status") == "SETTLED" and r.get("result") in (0, 1)]
     # El freno es uno solo para todo el carril: no se parte por casa.
+    # 2027-01-02: desde la fecha de `config/fija_dia.json` solo cuenta la fija del día, con su propio freno desde 0.
+    from bet_engine.ledger import daily_pick
+
     lane_rows = [r for fid, r in pick_validity.current_backups(current_all, discarded).items()
-                 if fid not in paper and not pick_validity.waits_lineup(r)]
+                 if fid not in paper and not pick_validity.waits_lineup(r) and not daily_pick.in_force(r.get("kickoff_utc"))]
+    lane_v1 = backup_lane_status(lane_rows, reviews=lane_reviews(db_path), now_utc=now_utc)
+    lane_v2 = (backup_lane_status(daily_pick.lane_rows(db_path, now_utc), now_utc=now_utc,
+                                  reviews=lane_reviews(db_path, daily_pick.LANE_DAY)) if daily_pick.start() else None)
     n = len(settled)
     wins = sum(int(r["result"]) for r in settled)
     with_clv = [float(r["clv_pct"]) for r in rows if r.get("clv_pct") is not None]
@@ -876,7 +924,12 @@ def backup_report(db_path: Path | str, casa: str | None = None, *, now_utc: str 
         "by_family": by_family, "by_house": by_house(settled), "gate": gate,
         "extra_big_batches": _extra_summary(extra_rows), "pinnacle": pinnacle_mark.report(rows),
         "waiting_lineup": _paper_summary(waiting), "lineup_signals": lineup_signals_report(list(latest.values())),
-        "lane": backup_lane_status(lane_rows, reviews=lane_reviews(db_path), now_utc=now_utc),
+        "veto_relation": veto_relation_report(list(latest.values())),
+        "reason_flags": reason_flags_report(list(latest.values())),
+        # `lane` = el freno que manda hoy; los dos por separado y el balance, para la consola.
+        "lane": lane_v2 if daily_pick.in_force(now_utc or _now()) else lane_v1,
+        "lane_v1": lane_v1, "lane_v2": lane_v2,
+        "balance": daily_pick.balance(lane_rows, lane_v2, db_path, now_utc),
     }
 
 
@@ -901,7 +954,7 @@ CREATE TABLE IF NOT EXISTS lane_reviews (
 """
 
 
-def lane_reviews(db_path: Path | str) -> list[dict[str, Any]]:
+def lane_reviews(db_path: Path | str, lane: str = LANE_BACKUP) -> list[dict[str, Any]]:
     """Revisiones con las que el usuario reactivó el carril. Solo lectura; [] si aún no hay ninguna."""
     if not Path(db_path).is_file():
         return []
@@ -909,7 +962,7 @@ def lane_reviews(db_path: Path | str) -> list[dict[str, Any]]:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lane_reviews'").fetchone() is None:
             return []
         return [dict(r) for r in conn.execute("SELECT * FROM lane_reviews WHERE lane = ? ORDER BY reviewed_at_utc, id",
-                                              (LANE_BACKUP,))]
+                                              (lane,))]
 
 
 def backup_lane_status(rows: list[dict[str, Any]], *, reviews: Iterable[dict[str, Any]] = (),
@@ -981,6 +1034,8 @@ def resume_backup_lane(db_path: Path | str, note: str, *, now_utc: str | None = 
     PAUSADO: un RETENIDO se resuelve liquidando los resultados. El freno vuelve a contar desde aquí."""
     if not str(note or "").strip():
         raise ValueError("falta el motivo de la revisión")
+    from bet_engine.ledger import daily_pick
+
     lane = backup_report(db_path, now_utc=now_utc)["lane"]
     if lane["state"] != LANE_PAUSED:
         raise ValueError(f"el carril no está en pausa por el freno ({lane['status']})")
@@ -988,6 +1043,7 @@ def resume_backup_lane(db_path: Path | str, note: str, *, now_utc: str | None = 
     with closing(store._connect(db_path)) as conn:
         conn.execute("INSERT INTO lane_reviews (lane, reviewed_at_utc, note, balance_units, drawdown_units) "
                      "VALUES (?, ?, ?, ?, ?)",
-                     (LANE_BACKUP, now_utc or _now(), note.strip(), lane["balance_units"], lane["drawdown_units"]))
+                     (daily_pick.LANE_DAY if daily_pick.in_force(now_utc or _now()) else LANE_BACKUP,
+                      now_utc or _now(), note.strip(), lane["balance_units"], lane["drawdown_units"]))
         conn.commit()
     return backup_report(db_path, now_utc=now_utc)["lane"]

@@ -10,6 +10,7 @@ Todo lo de aquí es una capa fina por encima de los comandos existentes:
 - `day-run`: encadena discover → filter → bwin-scan → stats-fetch → patterns, saltando lo ya hecho.
 - `batch-list`: lotes por hora de una corrida con su estado.
 - `llm-export` / `llm-import`: encargo del LLM listo para copiar y entrada de la respuesta pegada.
+- `xi-read` / `xi-confirm`: lectura de la captura de una alineación y guardado de los 11 y 11 revisados.
 - `picks-list`: picks del ledger por partido y tipo (prefinalista, decisión final, respaldo, secundario, pivote).
 - `results-settle`: trae los marcadores finales que faltan (API-Football, solo con `--confirm-external`) y
   liquida en el ledger las selecciones y los pivotes de los partidos ya jugados.
@@ -1073,6 +1074,71 @@ def _research_contrast(dest: Path) -> dict[str, Any] | None:
         return None
 
 
+def _lineup_scope(args: argparse.Namespace, steps) -> tuple[Path, Path, Path, dict[str, Any] | None, dict[str, Any] | None]:
+    """(corrida, lote, paquete, fila del partido, ficha) para subir la alineación de un partido elegido."""
+    from prematch_hour_batch import _scope
+
+    _, run, slot, folder = _scope(_scope_args(args), steps, _now(steps, args))
+    packet, lot = _latest_packet(folder)
+    if packet is None:
+        raise steps.StepError(f"BATCH_NOT_PREPARED: lanza antes hour-batch-prepare --hour {slot:%H:%M}")
+    row = next((r for r in lot.get("fixtures") or [] if r.get("fixture_id") == args.fixture_id), None)
+    if args.fixture_id not in _prefinalist_ids(packet):
+        row = None
+    dossier_path = packet / "events" / str(args.fixture_id) / "ficha_partido.json"
+    dossier = json.loads(dossier_path.read_text(encoding="utf-8")) if dossier_path.is_file() else None
+    return run, folder, packet, row, dossier
+
+
+def _lineup_record(step: str, data: dict[str, Any], ok: bool, paths: dict[str, Any] | None = None) -> int:
+    _human([f"Alineación: {data['estado']}", *(f"- {n['texto']}" for n in data["avisos"])])
+    codes = [n["codigo"] for n in data["avisos"]]
+    record(step, "COMPLETED" if ok else NEEDS_MANUAL, data["estado"] if ok else (codes or [data["estado"]])[0], {},
+           paths, data=data)
+    return 0
+
+
+def _not_a_candidate(state: str, fixture_id: int) -> dict[str, Any]:
+    return {"estado": state, "fixture_id": fixture_id, "avisos": [{
+        "codigo": "PARTIDO_SIN_CANDIDATO", "texto": "Este partido no está entre los elegidos del lote."}]}
+
+
+def cmd_xi_read(args: argparse.Namespace, steps) -> int:
+    """Lee la captura o el texto de la alineación y devuelve los 11 y 11 para revisarlos. No guarda nada."""
+    from bet_engine.context import lineup_upload
+
+    *_, row, dossier = _lineup_scope(args, steps)
+    if row is None:
+        return _lineup_record("xi-read", _not_a_candidate("NO_VALE", args.fixture_id), False)
+    data = lineup_upload.read_upload(row=row, dossier=dossier, images=[p.expanduser().resolve() for p in args.image],
+                                     text_file=args.text_file and args.text_file.expanduser().resolve(),
+                                     now=_now(steps, args))
+    return _lineup_record("xi-read", data, data["estado"] == "LISTO")
+
+
+def cmd_xi_confirm(args: argparse.Namespace, steps) -> int:
+    """Guarda el once que el usuario ha revisado y devuelve el refresh que hay que lanzar."""
+    from bet_engine.context import lineup_upload
+
+    run, _, packet, row, dossier = _lineup_scope(args, steps)
+    if row is None:
+        return _lineup_record("xi-confirm", _not_a_candidate("NO_GUARDADA", args.fixture_id), False)
+    try:
+        doc = json.loads(args.file.expanduser().read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        doc = None
+    data = lineup_upload.confirm_upload(
+        packet=packet, row=row, dossier=dossier, doc=doc, images=[p.expanduser().resolve() for p in args.image],
+        text_file=args.text_file and args.text_file.expanduser().resolve(), now=_now(steps, args))
+    saved = data.pop("archivo", None)
+    if saved:
+        data["siguiente"] = {"command": "hour-batch-refresh", "args": [
+            "--eval-dir", str(run), "--hour", f"{args.hour:%H:%M}", *(["--date", args.date] if args.date else []),
+            "--shortlist", str(packet / "prefinalistas.json"), "--fixture-id", str(args.fixture_id),
+            "--lineup-mode", "xi-confirmado", "--manual-lineups-json", saved, "--confirm-external"]}
+    return _lineup_record("xi-confirm", data, bool(saved), {"lineup": saved})
+
+
 def _install_file(source: Path, dest: Path) -> None:
     """Copia `source` a `dest` sobrescribiendo la respuesta anterior, sin dejar copias `.bak` (decisión del usuario, 2026-12-09)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1281,6 +1347,22 @@ def add_parsers(sub, common: argparse.ArgumentParser, steps) -> None:
     p_rs.add_argument("--date", help="Pedir solo los marcadores de los partidos con picks hasta este día Madrid")
     p_rs.add_argument("--days", type=int, default=1, help="Días hacia atrás contando --date (con --date)")
     p_rs.set_defaults(func=lambda a: cmd_results_settle(a, steps), start=None, end=None, window=None)
+
+    for name, helptext, func in (
+            ("xi-read", "Leer la captura o el texto de una alineación, sin guardar nada", cmd_xi_read),
+            ("xi-confirm", "Guardar la alineación revisada por el usuario para un partido", cmd_xi_confirm)):
+        p = sub.add_parser(name, help=helptext)
+        p.add_argument("--root", type=Path, default=root_default)
+        p.add_argument("--eval-dir", required=True, type=Path)
+        p.add_argument("--hour", required=True, type=df.parse_hour, help="Hora del lote, HH:00 Madrid")
+        p.add_argument("--date", help="Fecha Madrid del lote si hace falta desambiguar")
+        p.add_argument("--fixture-id", required=True, type=int)
+        p.add_argument("--image", type=Path, action="append", default=[], help="Captura; opción repetible")
+        p.add_argument("--text-file", type=Path, help="Texto pegado de la alineación")
+        p.add_argument("--asof", help="Hora de referencia ISO-8601 con offset (pruebas/replay)")
+        if name == "xi-confirm":
+            p.add_argument("--file", required=True, type=Path, help="JSON con los 11 y 11 revisados")
+        p.set_defaults(func=lambda a, run=func: run(a, steps), start=None, end=None, window=None)
 
     for name, helptext in (("llm-export", "Encargo del LLM listo para copiar (preselección, research o cierre)"),
                            ("llm-import", "Guardar la respuesta del LLM en su ruta y validarla")):

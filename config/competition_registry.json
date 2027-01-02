@@ -4515,6 +4515,146 @@
       "national_tier": null,
       "level": "SENIOR",
       "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Thailand · FA Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 824,
+      "country": "Qatar",
+      "names": [
+        "Emir Cup"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Qatar · Emir Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 714,
+      "country": "Egypt",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Egypt · Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 942,
+      "country": "Italy",
+      "names": [
+        "Serie C - Girone B"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Serie C - Girone B"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 943,
+      "country": "Italy",
+      "names": [
+        "Serie C - Girone C"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Italy · Serie C - Girone C"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 391,
+      "country": "Malawi",
+      "names": [
+        "Super League"
+      ],
+      "gender": "M",
+      "season": null,
+      "type": "DISCARDED",
+      "national_tier": null,
+      "level": null,
+      "evidence": "User-discarded in phase1 review (all seasons): Descartada desde consola: Malawi · Super League"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 341,
+      "country": "Vietnam",
+      "names": [
+        "Cup"
+      ],
+      "gender": "M",
+      "season": 2027,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Vietnam · Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 435,
+      "country": "Spain",
+      "names": [
+        "Primera División RFEF - Group 1"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Spain · Primera División RFEF - Group 1"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 436,
+      "country": "Spain",
+      "names": [
+        "Primera División RFEF - Group 2"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 2,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Spain · Primera División RFEF - Group 2"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 516,
+      "country": "Algeria",
+      "names": [
+        "Super Cup"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "NATIONAL_CUP",
+      "national_tier": null,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: Algeria · Super Cup"
+    },
+    {
+      "provider": "API_FOOTBALL",
+      "league_id": 324,
+      "country": "India",
+      "names": [
+        "I-League"
+      ],
+      "gender": "M",
+      "season": 2026,
+      "type": "LEAGUE",
+      "national_tier": 1,
+      "level": "SENIOR",
+      "evidence": "User-confirmed in phase1 review: Clasificada a mano en bet-console: India · I-League"
     }
   ]
 }

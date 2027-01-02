@@ -41,6 +41,17 @@ LIMITED_DETAIL_PER_TEAM = 6
 # 6,21 en un partido de liga. Un xG por equipo de 4 o más en un partido es rarísimo y suele ser
 # un error del proveedor. Se marca XG_ATIPICO en la fila y no entra en las medias de xG.
 XG_EXTREME = 4.0
+# Puntería (P1.2 de la auditoría externa, 2026-12-31). En 6.318 rachas de 10 partidos de liga, cuando los goles van
+# 2,5 o más por debajo del xG el equipo marca después 0,36-0,39 goles más por partido que en su racha; cuando van por
+# encima, 0,36-0,58 menos. Con los encajados pasa lo mismo (0,38-0,45 más y 0,31-0,70 menos).
+XG_GAP_WINDOW = 10
+XG_GAP_MIN_N = 8
+XG_GAP_GOALS = 2.5
+SHARED_VENUE_MIN_N = 3
+# Partidos que empezaron y no acabaron (Petah Tikva, copa del 2026-12-25, abandonado 5-1): no cuentan como resultado,
+# pero sí cansan. `AWD` (resultado adjudicado) solo se enseña: puede no haberse jugado.
+INTERRUPTED = {"ABD": "abandonado", "SUSP": "suspendido", "INT": "interrumpido", "AWD": "resultado adjudicado"}
+INTERRUPTED_MAX_DAYS = 30
 
 _ALTITUDE_CACHE: dict[str, int] | None = None
 
@@ -108,6 +119,31 @@ def _avg(values: Iterable[Any], digits: int = 2) -> float | None:
 def _xg_extreme(view: dict) -> bool:
     """xG de 4 o más para cualquiera de los dos equipos: dato probablemente erróneo."""
     return any(isinstance(view.get(k), (int, float)) and view[k] >= XG_EXTREME for k in ("xg", "xg_opp"))
+
+
+def xg_gap(views: list[dict], goals_key: str = "gf", xg_key: str = "xg") -> dict | None:
+    """Goles (marcados, o encajados con "ga"/"xg_opp") frente a xG en los últimos partidos oficiales con dato, si la
+    distancia es grande."""
+    recent = [v for v in views if v.get(xg_key) is not None and not _xg_extreme(v)][:XG_GAP_WINDOW]
+    if len(recent) < XG_GAP_MIN_N:
+        return None
+    goals, xg = sum(v[goals_key] for v in recent), sum(v[xg_key] for v in recent)
+    if abs(goals - xg) < XG_GAP_GOALS:
+        return None
+    return {"n": len(recent), "goals": goals, "xg": round(xg, 1)}
+
+
+def _home_ground(views: list[dict]) -> Any:
+    """Estadio habitual como local (id de API-Football) o None si la muestra no lo deja claro."""
+    grounds = Counter(v["venue_id"] for v in views if v["venue"] == "H" and v.get("venue_id"))
+    top = grounds.most_common(1)
+    return top[0][0] if top and top[0][1] >= SHARED_VENUE_MIN_N and top[0][1] * 2 > sum(grounds.values()) else None
+
+
+def _main_league(views: list[dict]) -> tuple[Any, str | None] | None:
+    """Liga doméstica en la que más ha jugado el equipo en la muestra."""
+    leagues = Counter((v.get("league_id"), v.get("competition")) for v in views if v.get("comp_kind") == "LIGA")
+    return leagues.most_common(1)[0][0] if leagues else None
 
 
 def _minute(event: dict) -> float:
@@ -301,12 +337,12 @@ def _script_tags(v: dict) -> list[str]:
 # aparte (rotaciones, ritmo de pretemporada) y no entran en las medias, el perfil ni los habituales.
 # El motor ya los pondera aparte (`comp_weight`: misma competición 1,0, mismo estrato 0,5, resto 0,25).
 _CONTINENTAL_HINTS = ("uefa", "caf ", "afc ", "concacaf", "conmebol", "ofc ", "confederation cup",
-                      "champions", "europa league", "conference league", "libertadores", "sudamericana")
+                      "champions ", "europa league", "conference league", "libertadores", "sudamericana")
 COMP_KINDS = {"LIGA": "liga", "COPA": "copa", "CONTINENTAL": "continental", "SELECCION": "selección",
               "AMISTOSO": "amistoso", "OTRA": "otra"}
 
 
-_CUP_NAME_RE = re.compile(r"\b(beker|ta[cç]a|kupa|kup|cupa|puchar|pohar|pohár|bikar|cupen|taca|knockout)\b")
+_CUP_NAME_RE = re.compile(r"\b(beker|ta[cç]a|kupa|kup|cupa|kupas[ıi]|puchar|pohar|pohár|bikar|cupen|taca|knockout)\b")
 
 
 def competition_kind(league: dict | None) -> str:
@@ -375,7 +411,7 @@ def match_view(row: dict, team_id: int, ranks: dict[int, int] | None = None) -> 
         "competition": league.get("name"), "league_id": league.get("id"), "round": league.get("round"),
         "comp_kind": competition_kind(league),
         "venue": "H" if side == "home" else "A",
-        "city": venue.get("city"), "altitude_m": city_altitude(venue.get("city")),
+        "city": venue.get("city"), "altitude_m": city_altitude(venue.get("city")), "venue_id": venue.get("id"),
         "opponent": (teams.get(opp_side) or {}).get("name"), "opponent_id": opp_id,
         "opponent_rank_now": (ranks or {}).get(opp_id),
         "gf": gf, "ga": ga,
@@ -428,6 +464,68 @@ def absence_certainty(kind: Any, reason: Any) -> str:
     return "NO_VERIFICADA"
 
 
+def absence_recency(views: list[dict], player_id: Any) -> dict:
+    """Desde cuándo no juega (decisión del usuario, 2027-01-01; Burnley–Sheffield Utd: Hatate llevaba 2 partidos fuera y
+    el cierre lo contó como novedad). `views` va del partido más reciente al más antiguo; los partidos sin minutos de
+    jugadores en la API no se cuentan como ausencia y se informan aparte."""
+    missed = bench = unknown = 0
+    for v in views:
+        minutes = v.get("minutes") or {}
+        if not any(m for _, m in minutes.values()):
+            unknown += 1
+            continue
+        name_minutes = minutes.get(player_id)
+        if name_minutes and name_minutes[1] > 0:
+            status = ("ANTIGUA" if missed >= 2 else "DESDE_EL_PARTIDO_ANTERIOR" if missed else
+                      "SIN_CONFIRMAR" if unknown else "NUEVA")
+            return {"status": status, "missed": missed, "on_bench": bench, "matches_without_data": unknown,
+                    "last_played": v["date"], "last_minutes": name_minutes[1], "last_opponent": v.get("opponent")}
+        missed += 1
+        bench += player_id in minutes
+    return {"status": "NO_HA_JUGADO_EN_LA_MUESTRA" if missed else "SIN_CONFIRMAR", "missed": missed, "on_bench": bench,
+            "matches_without_data": unknown, "last_played": None, "last_minutes": None, "last_opponent": None}
+
+
+def _fmt_recency(rec: dict | None) -> str:
+    if not rec:
+        return ""
+    status, n = rec["status"], rec["missed"]
+    gap = f"; faltan datos de jugadores en {rec['matches_without_data']} partido(s) más" if rec["matches_without_data"] else ""
+    if status == "NO_HA_JUGADO_EN_LA_MUESTRA":
+        return f"no ha jugado en los {n} partidos oficiales con datos: no es novedad{gap}"
+    if not rec["last_played"]:
+        return "no se sabe desde cuándo: sin datos de jugadores"
+    last = f"jugó por última vez el {rec['last_played']} ({rec['last_minutes']}' ante {rec['last_opponent']})"
+    if status == "NUEVA":
+        return f"NUEVA: {last}, el partido anterior"
+    if status == "SIN_CONFIRMAR":
+        return f"no se sabe si es nueva: {last}{gap}"
+    return f"{'ANTIGUA' if status == 'ANTIGUA' else 'DESDE EL PARTIDO ANTERIOR'}: {n} partido{'s' if n > 1 else ''} sin jugar; {last}{gap}"
+
+
+def interrupted_matches(rows: Iterable[dict | None], team_id: int, kickoff: datetime | None) -> list[dict]:
+    """Partidos recientes del equipo que empezaron y no acabaron, o con resultado adjudicado."""
+    out = []
+    for row in rows:
+        fixture, teams = (row or {}).get("fixture") or {}, (row or {}).get("teams") or {}
+        status = (fixture.get("status") or {}).get("short")
+        when = _dt(fixture.get("date"))
+        ids = {side: (teams.get(side) or {}).get("id") for side in ("home", "away")}
+        if status not in INTERRUPTED or team_id not in ids.values() or not when or not kickoff:
+            continue
+        if not 0 < (kickoff - when).total_seconds() <= INTERRUPTED_MAX_DAYS * 86400:
+            continue
+        mine, rival = ("home", "away") if ids["home"] == team_id else ("away", "home")
+        goals = (row or {}).get("goals") or {}
+        known = isinstance(goals.get(mine), int) and isinstance(goals.get(rival), int)
+        out.append({"fixture_id": fixture.get("id"), "date": fixture["date"][:10], "kickoff_utc": fixture["date"],
+                    "status": status, "competition": (row.get("league") or {}).get("name"),
+                    "league_id": (row.get("league") or {}).get("id"), "opponent": (teams.get(rival) or {}).get("name"),
+                    "score": [goals[mine], goals[rival]] if known else None,
+                    "played": known and status != "AWD"})
+    return sorted(out, key=lambda m: m["kickoff_utc"], reverse=True)
+
+
 def _started(view: dict, player_id: Any) -> bool:
     return any(s and s[0] == player_id for s in view.get("starters") or [])
 
@@ -466,6 +564,7 @@ def absence_team_splits(views: list[dict], absentees: list[dict]) -> list[dict]:
             "usual_position": positions.most_common(1)[0][0] if positions else None,
             "with": _split_summary(started), "without": _split_summary(missing),
             "without_fixture_ids": [v["fixture_id"] for v in missing],
+            "recency": a.get("recency"),
             "status": "SUFICIENTE" if len(missing) >= MIN_ABSENCE_SPLIT_N else "MUESTRA_INSUFICIENTE",
         })
     return out
@@ -1085,7 +1184,9 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
                 views.append(view)
         views.sort(key=lambda v: v.get("kickoff_utc") or "", reverse=True)
         views = views[:history_cap]
-        sides[side] = {"team_id": team_id, "team": target.get(side), "views": views}
+        sides[side] = {"team_id": team_id, "team": target.get(side), "views": views,
+                       "interrupted": interrupted_matches((rows_by_id.get(fid) for fid in history_ids.get(side, [])),
+                                                          team_id, kickoff)}
 
     venue_city = (((target_row or {}).get("fixture") or {}).get("venue") or {}).get("city")
     out_sides = {}
@@ -1116,7 +1217,11 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
             "by_competition_kind": dict(Counter(v.get("comp_kind") or "OTRA" for v in all_views)),
             "current_coach_only": aggregate(regime.get("views") or []),
             "vs_opponent_strength_now": by_strength,
-            "rest": _rest([{**v, "league_id_target": target.get("league_id")} for v in all_views], kickoff),
+            # El descanso cuenta también los partidos empezados y abandonados; las medias, no.
+            "rest": _rest(sorted([{**v, "league_id_target": target.get("league_id")}
+                                  for v in [*all_views, *(m for m in data["interrupted"] if m["played"])]],
+                                 key=lambda v: v.get("kickoff_utc") or "", reverse=True), kickoff),
+            "interrupted_matches": data["interrupted"],
             "plays_home_at_altitude_m": max(home_altitudes) if home_altitudes else None,
             "regulars": _regulars(views),
             "squad": _squad(all_views),
@@ -1143,7 +1248,18 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
                                "type": player.get("type"), "reason": player.get("reason"),
                                "certainty": absence_certainty(player.get("type"), player.get("reason")),
                                "is_regular": bool(regular),
+                               "recency": absence_recency(official(sides[side]["views"]), player.get("id")),
                                "minutes_share_last10": regular.get("share") if regular else None})
+
+    absences_status = {side: "NO_CONSULTADAS" if injuries is None else "SIN_DATOS" if not any(absences.values())
+                       else "CON_DATOS" if absences[side] else "NINGUNA_INFORMADA" for side in ("home", "away")}
+    for side in ("home", "away"):
+        # Habituales que ya no jugaron el último partido y que la API no da de baja: nadie lo avisa.
+        known_ids = {a["player_id"] for a in absences[side]}
+        unseen = [{"player": reg["name"], "player_id": pid, "minutes_share_last10": reg["share"],
+                   "recency": absence_recency(official(sides[side]["views"]), pid)}
+                  for pid, reg in out_sides[side]["regulars"].items() if pid not in known_ids]
+        out_sides[side]["regulars_not_playing"] = [u for u in unseen if u["recency"]["missed"]]
 
     for side in ("home", "away"):
         regular_out = [a for a in absences[side] if a["is_regular"]]
@@ -1173,6 +1289,17 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
             f"SEDE_HOY_RARA: API-Football da {venue_city} y el local juega en casa en {usual_home}"
             + (" (es la ciudad del visitante: posible error de datos o partido en campo neutral/rival; verificar)"
                if rival_home else " (verificar: campo alternativo o error de datos)"))
+    ground = _home_ground(sides["home"]["views"])
+    if ground and ground == _home_ground(sides["away"]["views"]):
+        context_flags.append("SEDE_COMPARTIDA_SIN_VENTAJA_DE_CAMPO: los dos equipos juegan de local en el mismo estadio; "
+                             "las rachas «en casa» y «fuera» no describen el partido de hoy")
+    kind_today = competition_kind((target_row or {}).get("league")
+                                  or {"id": target.get("league_id"), "name": target.get("league")})
+    if kind_today in ("COPA", "CONTINENTAL"):
+        mine, theirs = _main_league(sides["home"]["views"]), _main_league(sides["away"]["views"])
+        if mine and theirs and mine[0] != theirs[0]:
+            context_flags.append(f"MUESTRAS_DE_LIGAS_DISTINTAS: el local viene de {mine[1]} y el visitante de {theirs[1]}; "
+                                 "sus rachas (goles, victorias, porterías a cero) no son comparables entre sí")
     if altitude_today:
         context_flags.append(f"HOY_EN_ALTITUD_{altitude_today}M ({venue_city})")
     for side in ("home", "away"):
@@ -1185,6 +1312,11 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
             context_flags.append(f"{side.upper()}_CAMBIO_DE_ENTRENADOR: {regime.get('previous')} (último partido "
                                  f"{regime.get('previous_last_match')}) -> {regime.get('current')} (primer partido en la "
                                  f"muestra {regime.get('since')}, {regime.get('matches')} partidos)")
+        for m in sides[side]["interrupted"]:
+            context_flags.append(
+                f"{side.upper()}_PARTIDO_SIN_TERMINAR: {m['date']} ante {m['opponent']} ({m['competition']}), "
+                f"{INTERRUPTED[m['status']]}" + (f" con {m['score'][0]}-{m['score'][1]}" if m["score"] else "")
+                + ("; cuenta para el cansancio, no en las medias" if m["played"] else "; no entra en las medias"))
         rest = out_sides[side]["rest"]
         if rest.get("days_since_last") is not None and rest["days_since_last"] < 4:
             context_flags.append(f"{side.upper()}_DESCANSO_CORTO_{rest['days_since_last']}_DIAS")
@@ -1202,17 +1334,36 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
                     continue
                 flagged.add((pid, name))
                 regular = out_sides[side]["regulars"].get(pid)
+                same = v.get("league_id") == target.get("league_id")
+                # Del 8-dic al 1-ene, expulsado en la misma competición: 82 de 86 no jugaron; en otra: jugaron 24 de 38.
                 context_flags.append(
-                    f"{side.upper()}_POSIBLE_SANCION: {name or '?'} expulsado el {v['date']} ante {v.get('opponent')} "
-                    f"({v.get('competition') or '?'}{'' if v.get('league_id') == target.get('league_id') else ', otra competición: puede no sancionar hoy'}, minuto {int(minute)}){' · HABITUAL' if regular else ''} · no figura en la API de bajas: verificar")
+                    f"{side.upper()}_{'POSIBLE_SANCION' if same else 'ROJA_EN_OTRA_COMPETICION'}: {name or '?'} expulsado "
+                    f"el {v['date']} ante {v.get('opponent')} ({v.get('competition') or '?'}, minuto {int(minute)})"
+                    f"{' · HABITUAL' if regular else ''} · "
+                    + ("no figura en la API de bajas: verificar" if same else
+                       "no lo cuentes como sancionado hoy: la mayoría de estos jugadores sí juega"))
+        for verb, keys in (("MARCA", ("gf", "xg")), ("ENCAJA", ("ga", "xg_opp"))):
+            gap = xg_gap(views_side, *keys)
+            if gap:
+                context_flags.append(
+                    f"{side.upper()}_{verb}_{'MENOS' if gap['goals'] < gap['xg'] else 'MAS'}_DE_LO_QUE_DICE_EL_XG: "
+                    f"{gap['goals']} goles con {gap['xg']} de xG en {gap['n']} partidos. Suele corregirse: no uses esa "
+                    "racha de goles como prueba; su ritmo esperable está más cerca del xG")
         kinds = out_sides[side].get("by_competition_kind") or {}
         if kinds.get("AMISTOSO"):
             context_flags.append(f"{side.upper()}_AMISTOSOS_EN_MUESTRA_{kinds['AMISTOSO']}: fuera de las medias, "
                                  "se ven aparte en la tabla y en la línea de amistosos")
         missing = [a for a in absences[side] if a["is_regular"]]
-        if missing:
-            context_flags.append(f"{side.upper()}_BAJAS_DE_HABITUALES: " + ", ".join(
-                f"{a['player'] or '?'} ({a['certainty']})" for a in missing))
+        for label, group in (("BAJAS_DE_HABITUALES", [a for a in missing if a["certainty"] != "DUDA"]),
+                             ("HABITUALES_EN_DUDA", [a for a in missing if a["certainty"] == "DUDA"])):
+            if group:
+                context_flags.append(f"{side.upper()}_{label}: " + "; ".join(
+                    f"{a['player'] or '?'} ({a['certainty']}, {_fmt_recency(a['recency'])})" for a in group))
+    if "SIN_DATOS" in absences_status.values() or "NO_CONSULTADAS" in absences_status.values():
+        context_flags.append(
+            "SIN_DATOS_DE_BAJAS: " + ("API-Football no informa de ninguna baja de ninguno de los dos equipos"
+                                      if absences_status["home"] == "SIN_DATOS" else "no se pudieron consultar las bajas")
+            + "; no significa que no haya: búscalas en el research y no escribas «sin bajas»")
     round_today = ((target_row or {}).get("league") or {}).get("round") or ""
     knockout_words = ("final", "semi", "quarter", "round of", "play", "knockout", "8th", "16th", "leg", "vuelta", "ida")
     if any(w in round_today.lower() for w in knockout_words):
@@ -1228,9 +1379,7 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
         context_flags.append("CRUCES_SEGUIDOS_EN_EL_MISMO_MES: posible eliminatoria o fase final; verificar formato y global")
 
     home_v, away_v = sides["home"]["views"], sides["away"]["views"]
-    suff = sufficiency(home_v, away_v, cup=competition_kind(
-        (target_row or {}).get("league") or {"id": target.get("league_id"), "name": target.get("league")})
-        in ("COPA", "CONTINENTAL"))
+    suff = sufficiency(home_v, away_v, cup=kind_today in ("COPA", "CONTINENTAL"))
     for side in suff.get("results_only_sides") or []:
         context_flags = [*context_flags,
                          f"{side.upper()}_SOLO_RESULTADOS: su liga no tiene alineaciones ni estadísticas en API-Football; "
@@ -1254,6 +1403,7 @@ def build_dossier(target: dict, rows_by_id: dict[int, dict], history_ids: dict[s
         "competition_today": competition_today(
             target, target_row, standings, h2h_rows, rows_by_id, domestic_standings),
         "absences": absences,
+        "absences_status": absences_status,
         "h2h": h2h[:10],
         "sides": out_sides,
         "commercial_use": False,
@@ -1319,7 +1469,8 @@ def _render_absence_splits(t: dict) -> list[str]:
     for sp in t.get("absence_splits") or []:
         note = "" if sp["status"] == "SUFICIENTE" else " · MUESTRA_INSUFICIENTE: no sacar conclusión"
         lines.append(f"- Sin {sp['player']} ({sp.get('certainty')}, suele jugar {sp.get('usual_position') or '?'}): "
-                     f"con él titular {_fmt_split(sp['with'])} | sin él {_fmt_split(sp['without'])}{note}")
+                     f"con él titular {_fmt_split(sp['with'])} | sin él {_fmt_split(sp['without'])}{note}"
+                     + (f" · {_fmt_recency(sp['recency'])}" if sp.get("recency") else ""))
     props = [p for p in t.get("absence_prop_splits") or []
              if (p.get("without") or {}).get("n", 0) >= 2 and (p.get("with") or {}).get("n", 0) >= 2]
     # Primero las de muestra suficiente; dentro, los cambios más grandes (relativos a la media con
@@ -1440,10 +1591,29 @@ def render_markdown(d: dict) -> str:
             lines.append("- Habituales (cuota de minutos, últimos 10): " + ", ".join(
                 f"{x['name']} {int(x['share'] * 100)}%" for x in list(regs.values())[:11]))
         abs_side = d["absences"][side]
-        lines.append("- Bajas informadas para hoy: " + (", ".join(
-            f"{a['player']} ({a.get('certainty') or '?'} · {a['type']}: {a['reason']}{', HABITUAL' if a['is_regular'] else ''})"
-            for a in abs_side)
-            or "ninguna en API-Football (no implica que no haya)"))
+        out_today = [a for a in abs_side if a.get("certainty") != "DUDA"]
+        doubts = [a for a in abs_side if a.get("certainty") == "DUDA"]
+
+        def item(a: dict) -> str:
+            return (f"{a['player']} ({a.get('certainty') or '?'} · {a['type']}: {a['reason']}"
+                    f"{', HABITUAL' if a['is_regular'] else ''} · {_fmt_recency(a.get('recency'))})")
+
+        status = (d.get("absences_status") or {}).get(side)
+        lines.append("- Bajas informadas para hoy: " + ("; ".join(item(a) for a in out_today) or {
+            "SIN_DATOS": "SIN DATOS: API-Football no informa de bajas de ninguno de los dos equipos. No significa que no haya",
+            "NO_CONSULTADAS": "SIN DATOS: no se pudieron consultar",
+        }.get(status, "ninguna en API-Football para este equipo (no implica que no haya)")))
+        if doubts:
+            lines.append("- En duda (no son bajas: del 8-dic al 1-ene jugó la mitad de los habituales en duda): "
+                         + "; ".join(item(a) for a in doubts))
+        if t.get("regulars_not_playing"):
+            lines.append("- Habituales que no jugaron el último partido oficial y que la API no da de baja (lesión, descanso o "
+                         "decisión del entrenador: averígualo): " + "; ".join(
+                             f"{u['player']} ({_fmt_recency(u['recency'])}"
+                             f"{', en el banquillo en ' + str(u['recency']['on_bench']) if u['recency']['on_bench'] else ''})"
+                             for u in t["regulars_not_playing"]))
+        if any((a.get("recency") or {}).get("status") in ("ANTIGUA", "NO_HA_JUGADO_EN_LA_MUESTRA") for a in abs_side):
+            lines.append("  - Una baja ANTIGUA no es novedad: el equipo ya jugó sin él y la cuota lo recoge.")
         lines += _render_absence_splits(t)
         lines += ["", "| Fecha | Comp. | Sede | Rival (puesto actual) | Res. | Desc. | 60' | Goles/rojas (minuto) | Sistema vs rival | Entrenador | xG | Tiros | Posesión | Córners | Guion |",
                   "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]

@@ -1,0 +1,5 @@
+{
+  "desde": "2027-01-03",
+  "margen_minutos": 10,
+  "motivo": "Decisión del usuario, 2027-01-02: solo la fija del día suma o resta unidades; los demás picks principales van en papel. Empieza el 2027-01-03, elegido por el usuario el 2027-01-02. Con \"desde\": null todo funcionaría como antes. La fecha es AAAA-MM-DD, jornada de Madrid; una vez empezada no se adelanta ni se retrasa."
+}

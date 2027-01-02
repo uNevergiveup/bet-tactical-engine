@@ -47,11 +47,24 @@ DATE = re.compile(r"\b(\d{1,2})(?:[/-](\d{1,2})(?:[/-]20\d\d)?|\s+(?:de\s+)?([A-
 XI_HEAD = re.compile(r"^\W*(?:[\d.]+\W+)?(?:XI|once)\s+(?:titular\s+)?probable\b", re.I)
 # «A sancionado 3 partidos»; «vuelve de sanción» o «cumplió» no son una baja de hoy.
 BANNED_WORD = re.compile(r"sancionad|suspendid|suspensi[oó]n|sanci[oó]n", re.I)
-NOT_BANNED = re.compile(r"vuelv|regres|recuper|cumpli|tras (?:la |su )?(?:sanci|suspens)|sin sanci|no (?:est[aá]|hay|tiene)|"
+NOT_BANNED = re.compile(r"vuelv|regres|recuper|cumpli|tras (?:la |su )?(?:sanci|suspens)|sin sanci|\bno (?:est[aá]|hay|tiene)|"
                         r"apercib|riesgo|evit|si ve|a una amarilla|levant|para el partido de|copp?a|liga|cuando|no afecta", re.I)
 NAME = re.compile(r"[A-ZÀ-ÞĀ-Ž][\w'’\-]+(?:\s+(?:(?:de|da|do|dos|van|der|den|el|al|bin|di|la|le)\s+)*[A-ZÀ-ÞĀ-Ž][\w'’\-]+)*")
 BANNED = re.compile(rf"(?P<a>{NAME.pattern})\s+(?:est[aá]\s+|sigue\s+|fue\s+)?(?:sancionado|suspendido|\d+ partidos?\b(?=$|\s*(?:de |y multa)))"
                     rf"|(?:[Ss]anción|[Ss]uspensión)\s+(?:oficial\s+)?(?:de|a)\s+(?P<b>{NAME.pattern})")
+# Una sanción que el informe no da por segura no contradice el once (Jagiellonia–Crystal Palace: «Confirmación oficial de la
+# sanción de Pino: no se encontró»). La duda debe ir pegada a la sanción: «Navarro está sancionado y no se encontró quién lo
+# sustituye» sigue siendo una sanción dada por cierta.
+_BAN = r"(?:sancionad|suspendid|suspensi[oó]n|sanci[oó]n)\w*"
+BAN_IN_DOUBT = re.compile(
+    rf"\b(?:posibles?|presunt[oa]s?|supuest[oa]s?|eventual|probable|podr[ií]an?|estar[ií]an?|(?:falta|queda|pendiente|sin|por|hay que|habr[aá] que)"
+    rf"(?:\s+\w+){{0,2}}\s+(?:confirm|verific|aclar|comprob)\w*)\s+(?:[\w'’\-]+\s+){{0,6}}?{_BAN}"
+    rf"|{_BAN}(?:\s+(?:de|a)(?:\s+[\w'’\-]+){{1,4}}?)?\W{{1,4}}(?:(?:a[uú]n|todav[ií]a|est[aá]|sigue|queda)\s+){{0,2}}"
+    r"(?:sin (?:confirm|verific)\w*|por (?:confirm|verific)\w*|pendiente de (?:confirm|verific)\w*|NOVERIFICAD[OA])", re.I)
+NOT_FOUND = re.compile(r"\bno (?:se )?(?:ha |han |pudo |pudieron )?(?:podido |sido )?(?:encontr|localiz|hall|verific|confirm|consta)\w*", re.I)
+MISSING_HEAD = re.compile(r"^#.*(?:faltante|por confirmar|sin confirmar|no verificad|pendiente)", re.I)
+# «jugó sin su columna titular (Vila, Spenhay y Gonzales sancionados…)» habla de un partido pasado.
+PAST_BAN = re.compile(rf"\bjug(?:[oó]|aron)\s+sin\b.*{_BAN}", re.I)
 URL = re.compile(r"https?://[^\s<>\]\"]+")
 
 
@@ -114,11 +127,28 @@ SAME_XI = re.compile(r"\W*(?:(?:ser[ií]a|repetir[ií]a)\s+)?(?:(?:el|la)\s+(?:m
 LINED_UP = re.compile(r"\b(?:jugaron|aline[oó] a|form[oó] con|sali[oó] con|salieron)\s*:?\s+(.+?)(?=\.\s|\.?$)")
 
 
-# «Ausentes confirmados: Salech (sanción)…» bajo el once probable, en su línea o tras un punto, no son titulares
-# (Southampton–Cardiff, 2026-12-31).
-_OUT = r"(?:(?:posibles?|otras?|principales)\s+)?(?:bajas?|ausen(?:tes?|cias?)|lesionados?|sancionados?"
-OUT_LINE = re.compile(rf"^\s*(?:[-•–]\s*)?{_OUT}|fuera|no (?:est[aá]n?|juegan?))\b[^.;:]{{0,40}}:", re.I)
-OUT_TAIL = re.compile(rf"[.;]\s+{_OUT})\b[^.;:]{{0,40}}:.*$", re.I)
+# Lo que se escribe junto al once no siempre son titulares (Southampton–Cardiff, 2026-12-31: «Ausentes: Salech»;
+# Al-Qadisiyah–Al Khaleej, 2027-01-02: «Kanabah no aparece como titular»). Reglas que no dependen de una redacción:
+# cubiertos los once puestos, lo que sigue es comentario; una frase que habla de ausencias no añade titulares; y en
+# «Sano: pivote, baja entre centrales» el titular es Sano, no quien salga en su descripción. Quien está en la propia
+# lista sigue contando aunque después se le dé por sancionado: esa contradicción es la que hay que avisar.
+OUT = re.compile(r"\b(?:no|tampoco|ni|nunca)\s+(?:\w+\s+){0,2}?(?:aparec\w*|figura\w*|est[aá]n?|estar[aá]n?|jueg\w*|jugar\w*|"
+                 r"entra\w*|viaj\w*|cuenta\w*|disponib\w*|titular\w*|incluy\w*)\b|"
+                 r"\b(?:ausentes?|lesionad[oa]s?|sancionad[oa]s?|suspendid[oa]s?|descartad[oa]s?|indisponibles?|excluid[oa]s?|"
+                 r"se (?:lo )?pierden?|(?:sigue|est[aá]|queda)n? fuera|ausencias?\s+(?:de|del|por|confirmad\w+)|"
+                 r"(?:las?|es|son|ser[aá]n?|sigue|siguen|como)\s+bajas?|bajas?\s+(?:confirmad\w+|segur\w+|por\s+(?:lesi|sanci|enferm|tarjet)\w*))\b",
+                 re.I)
+OTHERS_ABSENCE = re.compile(r"\bsi\s.*$|(?<=\w\s)(?:ante|por|tras|dada|debido a|pese a)\s+(?:las?|el|una)\s+"
+                            r"(?:bajas?|ausencias?|sancionad|lesionad|suspendid)\w*.*$|"
+                            r"(?<=\w\s)(?:sustitu|reempla|relev|en lugar de)\w*\s.*$", re.I)
+# «Bajas:», «Ausencias confirmadas, en ambos once:», «Fuera:».
+OUT_LABEL = re.compile(r"^\W*(?:\w+\s+){0,2}?(?:bajas?|ausen(?:tes?|cias?)|lesionad[oa]s?|sancionad[oa]s?|suspendid[oa]s?|"
+                       r"descartad[oa]s?|fuera|no (?:est[aá]n?|juegan?))\b[^.;:]{0,60}:", re.I)
+POSITION = re.compile(r"^\W*(?:porter|arquer|guardameta|defens|zaga|l[ií]nea|later|central|carriler|medi|centrocamp|pivot|doble|"
+                      r"interior|volant|extrem|banda|delant|ataque|atac|punta|arriba|atr[aá]s)", re.I)
+SENTENCE_END = re.compile(r"(?<=[^\W\d_]{3}[.])\s+|(?<=[)\d][.])\s+")
+LABEL = re.compile(r"^(?P<label>[^.;:]{2,70}?)(?P<sep>:|\s[–—-])\s+(?P<rest>.+)$")
+STARTERS = 11
 
 
 class ReferredXI(list):
@@ -133,6 +163,46 @@ def _names(parts: Iterable[str], split: str = "") -> list[str]:
             if (m := NAME.search(piece)) and len(piece.split()) <= 6:
                 names.append(m.group(0).strip())
     return list(dict.fromkeys(names))
+
+
+def _is_out(text: str) -> bool:
+    """Habla de alguien que no juega. «… o Gudmundsson si Zac no está al 100 %» es una condición y «Arrey, titular ante
+    la baja de Niakaté» habla de Arrey."""
+    return bool(OUT.search(OTHERS_ABSENCE.sub("", text)))
+
+
+def _player_line(text: str) -> list[str] | None:
+    """«Sano (MC): pivote…» -> [«Sano (MC)»]; vacío si esa línea lo da por ausente y None si no describe a un jugador."""
+    m = LABEL.match(text)
+    if (not m or not NAME.search(m["label"]) or POSITION.match(m["label"]) or len(_names([m["rest"]])) >= 4
+            or not (m["rest"][0].islower() or m["sep"] == ":" and m["label"].rstrip().endswith(")"))):
+        return None
+    return [] if _is_out(re.split(r"[,;.]", m["rest"])[0]) else [m["label"]]
+
+
+def _lineup_parts(lines: Iterable[str]) -> list[str]:
+    """Los trozos que forman el once: hasta cubrir los once puestos y sin lo que habla de ausencias."""
+    kept, filled = [], 0
+    for line in lines:
+        line = re.sub(r"\([^)]*\)", "()", line)
+        if OUT_LABEL.match(line):
+            continue
+        whole = _player_line(line)
+        for sentence in [line] if whole is not None else SENTENCE_END.split(line):
+            if OUT_LABEL.match(sentence):
+                continue
+            parts = whole if whole is not None else _player_line(sentence)
+            if parts is None:
+                parts = [p for p in re.split(r";\s", sentence) if not _is_out(p) or len(_names([p])) >= 4]
+            kept += parts
+            if sentence.rstrip().endswith(":"):  # «Según la previa local, el once es:»
+                continue
+            # «A / B» y «A o B» son un solo puesto; «Defensa:» y «PROBABLE» no son ninguno.
+            slots = [re.sub(r"[^;,.:]*:\s", " ", re.sub(r"(?:/|\s[ou]\s)[^;,.]*", " ", p) + " ") for p in parts]
+            filled += sum(not n.isupper() for n in _names(slots))
+            if filled >= STARTERS:
+                return kept
+    return kept
 
 
 def _referred_xi(lines: list[str], i: int, chunk: str) -> list[str]:
@@ -154,8 +224,7 @@ def _referred_xi(lines: list[str], i: int, chunk: str) -> list[str]:
 
 def probable_xi(text: str) -> list[list[str]]:
     """Nombres de cada bloque «XI probable» (sin alternativas ni paréntesis), en el orden del informe."""
-    lines = [OUT_TAIL.sub(".", x) for x in _plain(text).splitlines() if not OUT_LINE.match(x)]
-    blocks = []
+    lines, blocks = _plain(text).splitlines(), []
     for i, line in enumerate(lines):
         if not XI_HEAD.match(line):
             continue
@@ -170,7 +239,7 @@ def probable_xi(text: str) -> list[list[str]]:
             column = next((j for row in table for j, cell in enumerate(row) if "jugador" in cell.lower()), 1)
             source = [row[column] for row in table if len(row) > column and "jugador" not in row[column].lower()]
         else:
-            source = [re.split(r"alternativ", s, maxsplit=1, flags=re.I)[0] for s in chunk]
+            source = _lineup_parts(re.split(r"alternativ", s, maxsplit=1, flags=re.I)[0] for s in chunk)
         names = _names(source)
         if len(names) < 9 and SAME_XI.match(chunk[0]) and (base := _referred_xi(lines, i, " ".join(chunk))):
             names = ReferredXI(base)
@@ -187,6 +256,15 @@ def _sides(blocks: list[list[str]], squads: dict[str, list[str]]) -> dict[str, l
         if hits[best] >= 3 and list(hits.values()).count(hits[best]) == 1 and best not in out:
             out[best] = names
     return out
+
+
+def _ban_is_certain(clause: str, sentence: str, missing: bool) -> bool:
+    """El informe da la sanción por hecha para hoy; `missing`: está en su lista de datos que faltan."""
+    doubt = BAN_IN_DOUBT.search(sentence[sentence.find(clause):])  # «la sanción de Navarro, sin confirmar»
+    if doubt and doubt.start() < len(clause) or PAST_BAN.search(sentence):
+        return False
+    noun = re.search(r"(?:sanci[oó]n|suspensi[oó]n)\b", clause, re.I)
+    return not noun or not (NOT_FOUND.search(sentence) or missing and re.search(r"confirmaci[oó]n|resoluci[oó]n", clause, re.I))
 
 
 def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any], add: Callable) -> tuple[int, list[str]]:
@@ -215,14 +293,24 @@ def _check_players(plain: str, blocks: list[list[str]], dossier: dict[str, Any],
     # Contradicción interna: el propio informe dice que está sancionado y aun así lo alinea. La frase debe unir
     # directamente al jugador con la sanción; solo se miran nombres que la ficha reconoce.
     known = [(n, REVISAR if isinstance(names, ReferredXI) else GRAVE) for names in xi.values() for n in names if any(same_player(n, p) for ps in squads.values() for p in ps)]
+    missing = False
     for line in plain.splitlines():
+        if line.startswith("#"):
+            missing = bool(MISSING_HEAD.match(line))
         if not BANNED_WORD.search(line) or NOT_BANNED.search(line):
             continue
-        for clause in re.split(r"[;.,]\s|\s[—–]\s|:\s", line):
+        for sentence, clause in ((s, c) for s in re.split(r"[;.]\s", line) for c in re.split(r",\s|\s[—–]\s|:\s", s)):
             hit = BANNED.search(clause)
+            if hit and not _ban_is_certain(clause, sentence, missing):
+                continue
             for name, severity in known if hit else ():
-                if same_player(name, hit.group("a") or hit.group("b")):
-                    add(severity, "SANCIONADO_EN_EL_ONCE",
+                said = hit.group("a") or hit.group("b")
+                if same_player(name, said):
+                    # «Cardona sancionado» era Edwin, del rival, y el titular Jorge (Nacional–Once Caldas): con otro del mismo
+                    # apellido en la ficha no se sabe de cuál habla.
+                    twin = len(_tokens(name)) > len(_tokens(said)) and any(
+                        same_player(p, said) and not same_player(p, name) for ps in squads.values() for p in ps)
+                    add(DUDOSO if twin else severity, "SANCIONADO_EN_EL_ONCE",
                         f"Pone a {name} en el once probable, pero el propio informe lo da por sancionado: "
                         f"«{clause.strip()[:120]}».")
     return sum(len(n) for n in xi.values()), [dossier.get(s) or s for s in ("home", "away") if s not in xi]

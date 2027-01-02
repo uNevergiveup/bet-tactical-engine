@@ -111,10 +111,17 @@ def record_placed_bet(db_path: Path | str, *, fixture_id: int, selection_id: str
 def _lane_warnings(db_path: Path | str, fixture_id: int, selection_id: str) -> list[str]:
     """Avisos del freno al registrar una apuesta. No impiden el registro: la apuesta ya está hecha y no apuntarla
     falsearía tu saldo (auditoría, 2026-12-25: dos apuestas entraron con el freno puesto y sin aviso)."""
-    from bet_engine.ledger import llm_pivots, pick_validity
+    from bet_engine.ledger import daily_pick, llm_pivots, pick_validity
 
     try:
-        lane = llm_pivots.backup_report(db_path)["lane"]
+        report = llm_pivots.backup_report(db_path)
+        lane, fixed = report["lane"], []
+        mine = llm_pivots.pivots(db_path, "fixture_id = ?", (fixture_id,))
+        by_day = bool(mine) and daily_pick.in_force(mine[-1].get("kickoff_utc"))
+        if by_day:
+            lane = report["lane_v2"]
+            fixed = [d for d in daily_pick.view(db_path)["fijas_dia"] if d["fixture_id"] == fixture_id
+                     and d["selection_id"] == selection_id]
         dropped = llm_pivots.discarded_backups(db_path).get(fixture_id)
         rows = llm_pivots.pivots(db_path, "fixture_id = ? AND selection_id = ? AND kind = ?",
                                  (fixture_id, selection_id, llm_pivots.KIND_BACKUP))
@@ -123,6 +130,10 @@ def _lane_warnings(db_path: Path | str, fixture_id: int, selection_id: str) -> l
     out = []
     if not lane["playable"]:
         out.append(f"CARRIL_EN_PAUSA: con el freno puesto no toca apostar. {lane['status']}")
+    if by_day and not fixed:
+        out.append("NO_ES_LA_FIJA_DEL_DIA: este pick va en papel y no suma ni resta en el balance")
+    elif by_day and fixed[0]["estado"] == daily_pick.PROVISIONAL:
+        out.append("FIJA_PROVISIONAL: la fija del día aún no ha cerrado y puede cambiar con otro análisis")
     if dropped and rows:
         out.append(f"RESPALDO_DESCARTADO: un cierre posterior descartó este pick ({dropped.get('reason') or 'sin motivo'})")
     current = pick_validity.current_backups(rows, [fixture_id] if dropped else []).get(fixture_id)

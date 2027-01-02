@@ -15,7 +15,7 @@ Regla del ancla (decisión del usuario, 2026-12-06: que las estadísticas cuente
 - familia sin calibrar: el precio sin margen (mercado de dos vías o, si no hay apuesta contraria,
   la cuota menos el mayor margen de dos vías del partido) movido hacia los datos de API-Football
   con un peso que crece con la muestra (0 % con n < 10, hasta 50 % con n >= 20) y un
-  desplazamiento máximo de ±6 pp; en familias de resultado (`RESULT_FAMILIES`) no hay empuje. Antes el ancla era el precio puro y las estadísticas no
+  desplazamiento máximo de ±6 pp; en `NO_DATA_PUSH_FAMILIES` (resultado, por equipo y goles) no hay empuje. Antes el ancla era el precio puro y las estadísticas no
   contaban: todo salía NO BET por construcción.
 """
 
@@ -50,13 +50,13 @@ DATA_MAX_SHIFT = 0.06
 # partidos) el Brier empeora de forma monótona con el peso de los datos (precio 0,1443, mitad
 # 0,1452, actual 0,1463; en 1X2/DC/DNB 0,2011 frente a 0,2043). Su ancla es el precio sin margen.
 # Las derivadas que dependen de quién gana (descanso/final, margen, gana sin recibir...) siguen la
-# misma regla por extensión. El resto de familias (goles, córners, tarjetas) no empeora y conserva
-# el empuje.
+# misma regla por extensión.
 RESULT_FAMILIES = frozenset({
     "1X2", "1X2_H1", "1X2_H2", "DNB", "DNB_H1", "DNB_H2", "DOUBLE_CHANCE", "DOUBLE_CHANCE_H1",
     "DOUBLE_CHANCE_H2", "EUROPEAN_HANDICAP_1X2", "EUROPEAN_HANDICAP_1X2_H1", "HANDICAP_1_2", "RESULT_AND_GOALS", "RESULT_AND_BTTS", "WIN_AND_BTTS",
     "RESULT_AND_MULTIGOAL", "H1_RESULT_AND_TOTAL", "DOUBLE_CHANCE_AND_BTTS", "DOUBLE_CHANCE_AND_MULTIGOAL",
     "DOUBLE_CHANCE_AND_TOTAL", "BTTS_AND_ANY_WIN", "HT_FT", "HT_OR_FT", "HT_LEAD_NOT_WIN", "WIN_EITHER_HALF",
+    "TEAM_WIN_A_HALF",  # «gana al menos una parte» Sí/No de YoSports: otra familia, faltaba (2026-12-31)
     "WIN_BOTH_HALVES", "WIN_TO_NIL", "WIN_TO_NIL_HALF", "WINNING_MARGIN", "WIN_BY_EXACTLY", "TEAM_EXCLUDED", "COMEBACK_WIN",
     "ANY_COMEBACK", "RESULT_AT_MINUTE", "MATCH_FLOW", "FIRST_TO_SCORE", "FIRST_TO_SCORE_H1", "FIRST_TO_SCORE_H2", "LEADS_AT_ANY_TIME",
 })
@@ -69,6 +69,9 @@ TEAM_SPLIT_FAMILIES = frozenset({
     "GOALS_TEAM", "GOALS_TEAM_H1", "GOALS_TEAM_H2", "TEAM_TO_SCORE", "CORNERS_TEAM", "CORNERS_TEAM_H1",
     "CORNERS_TEAM_H2", "CORNERS_RANGE_TEAM", "CORNERS_MOST", "CORNERS_MOST_H1", "CORNERS_MOST_H2",
     "CORNERS_HANDICAP_3W",
+    # 2026-12-31 (revisión de la auditoría externa): también reparten la fuerza y se habían quedado fuera.
+    # CLEAN_SHEET es «el rival no marca» (= TEAM_TO_SCORE) y MULTIGOAL_TEAM son goles de un equipo (= GOALS_TEAM).
+    "ON_TARGET_MOST", "CARDS_MOST", "CARDS_MOST_H1", "CARDS_MOST_H2", "CLEAN_SHEET", "MULTIGOAL_TEAM",
 })
 # Familias que dependen del modelo de goles de 1.ª parte sin recalibración de tasa (auditoría del lote
 # 2026-12-29, Hapoel Petah Tikva–Maccabi Haifa y Gil Vicente–Arouca): `GOALS_H1` quedó sin el `level`/`stretch`
@@ -78,7 +81,22 @@ TEAM_SPLIT_FAMILIES = frozenset({
 H1_GOAL_FAMILIES = frozenset({
     "GOALS_H1", "BTTS_H1", "GOAL_IN_HALF", "GOALS_BOTH_HALVES",
 })
-NO_DATA_PUSH_FAMILIES = RESULT_FAMILIES | TEAM_SPLIT_FAMILIES | H1_GOAL_FAMILIES
+# Goles del partido a 90' (decisión del usuario, 2026-12-31): en 8.637 observaciones de 790 partidos el empuje
+# +DATOS empeora el Brier frente al precio sin margen (-0,0014, IC 95 % por partido de -0,0025 a -0,0003), antes y
+# después del 21-dic. Con el motor >= 5 pp por encima del mercado: motor 65,9 %, mercado 56,5 %, real 54,4 %.
+FT_GOAL_FAMILIES = frozenset({"GOALS_FT", "GOALS_TOTAL"})
+NO_DATA_PUSH_FAMILIES = RESULT_FAMILIES | TEAM_SPLIT_FAMILIES | H1_GOAL_FAMILIES | FT_GOAL_FAMILIES
+
+# Tiros y tiros a puerta: la misma familia lleva líneas del partido y de un equipo, y la calibración se acreditó sin
+# compararlas con el mercado. En las de equipo la p con la que decide el motor empeora el precio en a puerta (91 partidos,
+# -0,0142, IC de -0,0246 a -0,0038) y en remates apunta igual (64 partidos, -0,0101, IC hasta +0,0039).
+TEAM_LINE_FAMILIES = frozenset({"ON_TARGET_COLLECTIVE", "SHOTS_COLLECTIVE"})
+
+
+def is_team_count_line(family: Any, canonical_key: Any = None) -> bool:
+    """True en los tiros o tiros a puerta de un solo equipo (claves `home_…` / `away_…`)."""
+    return (str(family or "").upper() in TEAM_LINE_FAMILIES
+            and str(canonical_key or "").startswith(("home_", "away_")))
 
 
 def is_h1_asian_total(family: Any, canonical_key: Any = None, market_header: Any = None) -> bool:
@@ -137,7 +155,8 @@ def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_l
     `sample_n` la muestra que da peso a los datos en familias sin calibrar; `price_p` el precio
     sin margen alternativo cuando no hay par de dos vías para quitar el margen.
     """
-    if str(calibration_level or "") in CALIBRATED_LEVELS:
+    team_line = is_team_count_line(family, canonical_key)
+    if str(calibration_level or "") in CALIBRATED_LEVELS and not team_line:
         p = p_engine if p_engine is not None else p_model
         if p is not None:
             return round(float(p), 4), ANCHOR_MODEL
@@ -147,8 +166,8 @@ def anchor_for(p_model: float | None, p_market_fair: float | None, calibration_l
         base, source = float(price_p), price_source
     else:
         return None, None
-    if str(family or "").upper() in NO_DATA_PUSH_FAMILIES or is_h1_asian_total(family, canonical_key, market_header):
-        sample_n = None  # resultado, por equipo o goles 1.ª parte: sin empuje de datos (ver NO_DATA_PUSH_FAMILIES)
+    if team_line or str(family or "").upper() in NO_DATA_PUSH_FAMILIES or is_h1_asian_total(family, canonical_key, market_header):
+        sample_n = None  # resultado, por equipo o goles: sin empuje de datos (ver NO_DATA_PUSH_FAMILIES)
     p, weight = blend_with_data(base, p_model, sample_n)
     return p, (source + ANCHOR_BLEND_SUFFIX if weight > 0 else source)
 
@@ -306,6 +325,7 @@ def build_engine_numbers(
             "mercado": entry.get("market_header_literal"),
             "seleccion": entry.get("selection_literal"),
             "familia": entry.get("market_family"),
+            "canonical_key": key,
             "cuota": round(odd, 3),
             "p_equilibrio": round(1.0 / odd, 4),
             "p_mercado_sin_margen": p_fair,
@@ -338,7 +358,7 @@ def build_engine_numbers(
             f"Familia calibrada ({'/'.join(sorted(CALIBRATED_LEVELS))}): ancla = p con la que decide el motor "
             "(ya acercada al mercado). Sin calibrar: precio sin margen (mercado de dos vías; si no hay apuesta "
             "contraria, la cuota menos el mayor margen de dos vías del partido) movido hacia los datos de "
-            "API-Football (salvo familias de resultado —1X2, DNB, doble oportunidad y derivadas— y por equipo —goles y córners por equipo—, donde el ancla "
+            "API-Football (salvo familias de resultado —1X2, DNB, doble oportunidad y derivadas—, por equipo —goles, córners, tiros— y goles del partido y de 1.ª parte, donde el ancla "
             f"es el precio sin margen) con peso {DATA_MAX_WEIGHT:.0%} x min(1, n/{DATA_FULL_WEIGHT_N}) (0 si n < {DATA_MIN_N}) "
             f"y empuje máximo ±{DATA_MAX_SHIFT * 100:g} pp; la fuente acaba en '{ANCHOR_BLEND_SUFFIX}' cuando "
             "los datos pesan. Props: PICK_LLM solo con titular confirmado (solo se listan candidatos o "

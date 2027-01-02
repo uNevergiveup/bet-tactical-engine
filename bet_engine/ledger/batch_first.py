@@ -23,6 +23,12 @@ from bet_engine.ledger import epoch, store
 MIN_LOTES = 30       # lotes con 2+ respaldos liquidados antes de dar un veredicto
 MAX_CHANCE_P = 0.10  # probabilidad máxima de igualarlo eligiendo al azar para decir que el orden aporta
 
+# Tres reglas de la auditoría externa del 2026-12-30, en papel (2026-12-31). Sus cortes se eligieron mirando
+# resultados ya conocidos, así que aquí quedan fijos y solo cuentan los lotes que empiezan desde RULES_FROM.
+RULES_FROM = datetime(2027, 1, 1, tzinfo=timezone.utc)
+LOW_ODD = 1.35
+MIN_GROUP = 30       # respaldos liquidados por grupo antes de comparar
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS batch_first_picks (
     packet_id TEXT PRIMARY KEY,
@@ -119,9 +125,10 @@ def _rows(db_path: Path | str) -> list[dict[str, Any]]:
             r["candidates"] = json.loads(r.pop("candidates_json"))
             for c in r["candidates"]:
                 hit = conn.execute(
-                    "SELECT settlement_status, result FROM llm_pivots WHERE fixture_id = ? AND selection_id = ? "
+                    "SELECT settlement_status, result, p_anchor, p_llm, p_price FROM llm_pivots WHERE fixture_id = ? AND selection_id = ? "
                     "AND kind = 'RESPALDO' ORDER BY id DESC LIMIT 1", (c["fixture_id"], c["selection_id"])).fetchone()
                 status, result = (hit["settlement_status"], hit["result"]) if hit else (None, None)
+                c["p"] = {k: hit[k] for k in ("p_anchor", "p_llm", "p_price")} if hit else {}
                 c["resultado"] = ("RETIRADA" if status == "WITHDRAWN" else "NULA" if status == "VOID"
                                   else "GANADA" if result == 1 else "PERDIDA" if result == 0 else None)
     return rows
@@ -154,6 +161,48 @@ def _chance_at_least(hits: int, rates: list[float]) -> float:
     return sum(dist[hits:])
 
 
+def _prudent_ev(c: dict[str, Any]) -> float | None:
+    """EV con la probabilidad más baja entre precio sin margen, ancla y ancla con contexto."""
+    known = [float(p) for p in (c.get("p") or {}).values() if p is not None]
+    return min(known) * float(c["cuota"]) - 1 if known else None
+
+
+def _group(items: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(items)
+    wins = sum(c["resultado"] == "GANADA" for c in items)
+    return {"liquidados": n, "aciertos": wins, "acierto": round(wins / n, 4) if n else None,
+            "exige_la_cuota": round(sum(1 / c["cuota"] for c in items) / n, 4) if n else None,
+            "unidades": round(sum(c["cuota"] - 1 if c["resultado"] == "GANADA" else -1 for c in items), 2)}
+
+
+def rules_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Cuota baja, contexto a favor y orden por EV prudente, en papel. No cambia ningún pick ni el orden."""
+    rows = [r for r in rows if _dt(r["lock_utc"]) >= RULES_FROM]
+    done = [c for r in rows for c in r["candidates"] if c["resultado"] in ("GANADA", "PERDIDA")]
+    low = [c for c in done if c["cuota"] <= LOW_ODD]
+    high = [c for c in done if c["cuota"] > LOW_ODD]
+    known = [c for c in done if c["p"].get("p_anchor") is not None and c["p"].get("p_llm") is not None]
+    plus = [c for c in known if c["p"]["p_llm"] - c["p"]["p_anchor"] > 1e-6]
+    rest = [c for c in known if c["p"]["p_llm"] - c["p"]["p_anchor"] <= 1e-6]
+    current, prudent = [], []
+    for r in rows:
+        first = _first(r)
+        # Mismos lotes para los dos órdenes: todos los respaldos liquidados y con probabilidad guardada.
+        if (first is None or len(r["candidates"]) < 2
+                or any(c["resultado"] not in ("GANADA", "PERDIDA") or _prudent_ev(c) is None for c in r["candidates"])):
+            continue
+        current.append(first)
+        prudent.append(max(r["candidates"], key=_prudent_ev))
+
+    def ready(*groups: list) -> str:
+        return ("LISTO_PARA_REVISAR" if min(len(g) for g in groups) >= MIN_GROUP else "SIN_DATOS_SUFICIENTES")
+
+    return {"desde_utc": RULES_FROM.isoformat(), "minimo_por_grupo": MIN_GROUP,
+            "cuota": {f"hasta_{LOW_ODD}": _group(low), f"mas_de_{LOW_ODD}": _group(high), "estado": ready(low, high)},
+            "contexto": {"a_favor": _group(plus), "sin_contexto_a_favor": _group(rest), "estado": ready(plus, rest)},
+            "orden": {"actual": _group(current), "ev_prudente": _group(prudent), "estado": ready(current)}}
+
+
 def report(db_path: Path | str, now: datetime | None = None) -> dict[str, Any]:
     """¿El primero del lote acierta más que elegir al azar entre los respaldos de ese mismo lote?"""
     now = now or datetime.now(timezone.utc)
@@ -178,4 +227,4 @@ def report(db_path: Path | str, now: datetime | None = None) -> dict[str, Any]:
             "unidades": round(sum(f["cuota"] - 1 if f["resultado"] == "GANADA" else -1 for f, _ in settled), 2),
             "comparables": {"lotes": len(rates), "aciertos_primero": compared,
                             "aciertos_esperados_al_azar": round(sum(rates), 2), "p_azar": p},
-            "minimo_lotes": MIN_LOTES, "veredicto": verdict}
+            "minimo_lotes": MIN_LOTES, "veredicto": verdict, "reglas_en_papel": rules_report(rows)}

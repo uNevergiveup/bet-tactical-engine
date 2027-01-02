@@ -457,3 +457,123 @@ class CupNameWithoutTypeTest(TestCase):
     def test_leagues_stay_leagues(self):
         for league_id, name in ((88, "Eredivisie"), (94, "Primeira Liga")):
             assert md.competition_kind({"id": league_id, "name": name}) == "LIGA", name
+
+    def test_championship_is_not_champions_league(self):
+        """«Championship» contiene «champions»: la ficha lo trataba como continental (2027-01-01)."""
+        for league_id, name in ((40, "Championship"), (180, "Championship"), (255, "USL Championship")):
+            assert md.competition_kind({"id": league_id, "name": name}) == "LIGA", name
+        for league_id, name in ((2, "UEFA Champions League"), (12, "CAF Champions League"), (None, "Champions League")):
+            assert md.competition_kind({"id": league_id, "name": name}) == "CONTINENTAL", name
+
+
+class ExternalAuditFlagsTest(TestCase):
+    """P1.2 de la auditoría externa (2026-12-31): puntería, estadio compartido y ligas distintas."""
+
+    def _build(self, home_rows, away_rows, league):
+        rows = {r["fixture"]["id"]: r for r in home_rows + away_rows}
+        hist = {"home": [r["fixture"]["id"] for r in home_rows], "away": [r["fixture"]["id"] for r in away_rows]}
+        target = {"fixture_id": 1, "home": "Local", "away": "Visita", "home_id": HOME, "away_id": AWAY,
+                  "kickoff_utc": "2026-12-05T01:30:00+00:00", "league_id": league["id"], "league": league["name"]}
+        d = md.build_dossier(target, rows, hist, target_row={"league": league}, now_utc="2026-12-04T00:00:00+00:00")
+        return " ".join(d["context_flags"])
+
+    def test_shared_ground_and_different_leagues(self):
+        home, away = _history(HOME, 12), _history(AWAY, 12, league_id=282)
+        for r in home + away:
+            r["fixture"]["venue"]["id"] = 7
+        for r in away:
+            r["league"]["name"] = "Segunda"
+        flags = self._build(home, away, {"id": 206, "name": "Türkiye Kupası"})
+        self.assertIn("SEDE_COMPARTIDA_SIN_VENTAJA_DE_CAMPO", flags)
+        self.assertIn("el local viene de Liga y el visitante de Segunda", flags)
+        for r in away:
+            r["fixture"]["venue"]["id"] = 8
+        flags = self._build(home, away, {"id": 281, "name": "Liga"})
+        self.assertNotIn("SEDE_COMPARTIDA", flags)
+        self.assertNotIn("MUESTRAS_DE_LIGAS_DISTINTAS", flags)
+
+    def test_xg_gap_needs_sample_and_distance(self):
+        views = [{"gf": 0, "xg": 1.0, "ga": 1, "xg_opp": 1.0}] * 8
+        self.assertEqual(md.xg_gap(views), {"n": 8, "goals": 0, "xg": 8.0})
+        self.assertIsNone(md.xg_gap(views, "ga", "xg_opp"))
+        self.assertIsNone(md.xg_gap(views[:7]))
+        # 1 gol por partido de local con 1,9 de xG y 0 de visitante con 0,4: marca menos de lo que genera.
+        flags = self._build(_history(HOME, 12), _history(AWAY, 12), {"id": 281, "name": "Liga"})
+        self.assertIn("HOME_MARCA_MENOS_DE_LO_QUE_DICE_EL_XG", flags)
+
+    def test_turkish_cup_is_a_cup(self):
+        self.assertEqual(md.competition_kind({"id": 206, "name": "Türkiye Kupası"}), "COPA")
+
+
+class AbsenceRecencyTest(TestCase):
+    """2027-01-01: la ficha dice desde cuándo falta cada baja, separa las dudas y avisa cuando no hay datos."""
+
+    TARGET = {"fixture_id": 1, "home": "Local", "away": "Visita", "home_id": HOME, "away_id": AWAY,
+              "kickoff_utc": "2026-10-20T18:00:00+00:00", "league_id": 281}
+
+    def _build(self, injuries, minutes=None, extra_home=(), edit=None):
+        """12 partidos por equipo (1 al 12 de octubre); `minutes` = {jugador: [minutos, del más reciente al más antiguo]}."""
+        home, away = _history(HOME, 12), _history(AWAY, 12)
+        for i, row in enumerate(reversed(home)):
+            row["players"] = [{"team": {"id": HOME}, "players": [
+                {"player": {"id": pid, "name": f"J{pid}"}, "statistics": [{"games": {"minutes": mins[i]}}]}
+                for pid, mins in {99: [90] * 12, **(minutes or {})}.items() if mins[i] is not None]}]
+        if edit:
+            edit(home)
+        home += list(extra_home)
+        hist = {"home": [r["fixture"]["id"] for r in reversed(home)], "away": [r["fixture"]["id"] for r in reversed(away)]}
+        return md.build_dossier(self.TARGET, {r["fixture"]["id"]: r for r in home + away}, hist, injuries=injuries,
+                                now_utc="2026-10-20T00:00:00+00:00")
+
+    @staticmethod
+    def _injury(pid, kind="Missing Fixture"):
+        return {"team": {"id": HOME}, "player": {"id": pid, "name": f"J{pid}", "type": kind, "reason": "Injury"}}
+
+    def test_new_and_old_absences_are_told_apart(self):
+        d = self._build([self._injury(5), self._injury(6), self._injury(7)],
+                        {5: [90] * 12, 6: [0, None] + [90] * 10, 7: [None] * 12})
+        rec = {a["player_id"]: a["recency"] for a in d["absences"]["home"]}
+        assert rec[5]["status"] == "NUEVA" and rec[5]["missed"] == 0
+        assert (rec[6]["status"], rec[6]["missed"], rec[6]["on_bench"]) == ("ANTIGUA", 2, 1)
+        assert rec[6]["last_played"] == "2026-10-10"
+        assert rec[7]["status"] == "NO_HA_JUGADO_EN_LA_MUESTRA"
+        text = md.render_markdown(d)
+        assert "ANTIGUA: 2 partidos sin jugar" in text and "Una baja ANTIGUA no es novedad" in text
+
+    def test_last_match_without_player_data_is_not_called_new(self):
+        d = self._build([self._injury(5)], {5: [90] * 12}, edit=lambda rows: rows[-1].update(players=[]))
+        assert d["absences"]["home"][0]["recency"]["status"] == "SIN_CONFIRMAR"
+
+    def test_doubt_is_not_listed_as_absence(self):
+        d = self._build([self._injury(5, "Questionable")], {5: [90] * 12})
+        flags = " ".join(d["context_flags"])
+        assert "HOME_HABITUALES_EN_DUDA: J5" in flags and "BAJAS_DE_HABITUALES" not in flags
+        text = md.render_markdown(d)
+        assert "En duda (no son bajas" in text
+        assert "J5" not in next(line for line in text.splitlines() if line.startswith("- Bajas informadas para hoy"))
+
+    def test_no_injury_data_is_declared_and_missing_regular_is_listed(self):
+        d = self._build([], {5: [0, 0] + [90] * 10})
+        assert d["absences_status"] == {"home": "SIN_DATOS", "away": "SIN_DATOS"}
+        assert any(f.startswith("SIN_DATOS_DE_BAJAS") for f in d["context_flags"])
+        assert [u["player_id"] for u in d["sides"]["home"]["regulars_not_playing"]] == [5]
+        assert "que la API no da de baja" in md.render_markdown(d)
+        assert self._build(None)["absences_status"]["home"] == "NO_CONSULTADAS"
+        assert self._build([self._injury(5)])["absences_status"] == {"home": "CON_DATOS", "away": "NINGUNA_INFORMADA"}
+
+    def test_abandoned_match_counts_for_rest_but_not_for_averages(self):
+        row = _row(9999, "2026-10-18", HOME, 500, (1, 5), status="ABD")
+        d = self._build([], extra_home=[row])
+        side = d["sides"]["home"]
+        assert any(f.startswith("HOME_PARTIDO_SIN_TERMINAR: 2026-10-18") and "1-5" in f for f in d["context_flags"])
+        assert side["rest"]["days_since_last"] < 4 and side["windows"]["last_20"]["n"] == 12
+
+    def test_red_card_in_another_competition_is_not_a_suspension(self):
+        def red(rows, league):
+            rows[-1]["league"]["id"] = league
+            rows[-1]["events"] = [*rows[-1]["events"], {"type": "Card", "detail": "Red Card", "time": {"elapsed": 50},
+                                                        "team": {"id": HOME}, "player": {"id": 5, "name": "J5"}}]
+        same = " ".join(self._build([], edit=lambda rows: red(rows, 281))["context_flags"])
+        other = " ".join(self._build([], edit=lambda rows: red(rows, 999))["context_flags"])
+        assert "HOME_POSIBLE_SANCION: J5 expulsado el" in same
+        assert "HOME_ROJA_EN_OTRA_COMPETICION: J5" in other and "POSIBLE_SANCION" not in other
